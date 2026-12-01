@@ -132,7 +132,11 @@ export function checkedHttpOrigin(raw: string | undefined, label: string): strin
 }
 
 export interface RequestOriginGuard {
-  dispose(): Promise<void>;
+  /**
+   * Closes the one guarded browser context. Fetch interception stays enabled
+   * until the target closes; this guard never detaches or releases a live page.
+   */
+  close(): Promise<void>;
 }
 
 function normalizedOrigins(origins: readonly string[]): Set<string> {
@@ -155,8 +159,12 @@ function normalizedOrigins(origins: readonly string[]): Set<string> {
  * Fetch pauses each hop at Request stage, so an allowed request is continued
  * unchanged (cookies, headers, CORS and redirects keep their native behavior)
  * and an off-list hop, including a redirect target, is failed before it leaves
- * the browser. The guard fails closed: setup, command or session failures are
- * recorded and surfaced on dispose instead of silently allowing traffic.
+ * the browser.
+ *
+ * The only supported shutdown is closing the guarded context itself. Fetch is
+ * never disabled, the session is never detached and the paused-request
+ * listener is never removed while the context can still issue requests. An
+ * unexpected session or command failure closes the same context fail-closed.
  */
 export async function installRequestOriginGuard(
   page: Page,
@@ -167,32 +175,51 @@ export async function installRequestOriginGuard(
   try {
     session = await page.context().newCDPSession(page);
   } catch {
+    void page
+      .context()
+      .close()
+      .catch(() => {});
     throw new Error('The disposable PTO browser guard could not attach to the page.');
   }
 
-  let disposing = false;
+  let closing = false;
+  let sessionClosed = false;
   let failure: Error | undefined;
+  let resolveClosed: (() => void) | undefined;
   const pending = new Set<Promise<void>>();
 
+  const closed = new Promise<void>((resolve) => {
+    if (sessionClosed) resolve();
+    else resolveClosed = resolve;
+  });
+
   const failClosed = (): void => {
-    if (!failure) {
-      failure = new Error('The disposable PTO browser guard stopped enforcing request origins.');
-    }
+    if (failure) return;
+    failure = new Error('The disposable PTO browser guard stopped enforcing request origins.');
+    // Keep Fetch enabled, but end the one guarded context so a lost session
+    // can never leave a live page issuing unchecked requests.
+    void page
+      .context()
+      .close()
+      .catch(() => {});
   };
 
   const requestIsGone = (error: unknown): boolean =>
     String(error).includes('Invalid InterceptionId');
+  const terminal = (): boolean => closing || page.isClosed();
 
   const failRequest = async (requestId: string): Promise<void> => {
+    if (terminal()) return;
     try {
       await session.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
     } catch (error) {
       // A request the page already cancelled has no interception left to fail.
-      if (!requestIsGone(error)) failClosed();
+      if (!requestIsGone(error) && !terminal()) failClosed();
     }
   };
 
   const handleRequest = async (requestId: string, requestUrl: string): Promise<void> => {
+    if (terminal()) return;
     if (failure) {
       await failRequest(requestId);
       return;
@@ -212,7 +239,7 @@ export async function installRequestOriginGuard(
     try {
       await session.send('Fetch.continueRequest', { requestId });
     } catch (error) {
-      if (!requestIsGone(error)) {
+      if (!requestIsGone(error) && !terminal()) {
         failClosed();
         await failRequest(requestId);
       }
@@ -221,12 +248,17 @@ export async function installRequestOriginGuard(
 
   const onRequestPaused = (event: { requestId: string; request: { url: string } }): void => {
     const task = handleRequest(event.requestId, event.request.url)
-      .catch(() => failClosed())
+      .catch(() => {
+        if (!terminal()) failClosed();
+      })
       .finally(() => pending.delete(task));
     pending.add(task);
   };
   const onClose = (): void => {
-    if (!disposing) failClosed();
+    sessionClosed = true;
+    resolveClosed?.();
+    resolveClosed = undefined;
+    if (!closing && !page.isClosed()) failClosed();
   };
 
   session.on('Fetch.requestPaused', onRequestPaused);
@@ -236,35 +268,36 @@ export async function installRequestOriginGuard(
       patterns: [{ urlPattern: '*', requestStage: 'Request' }],
     });
   } catch {
-    session.off('Fetch.requestPaused', onRequestPaused);
-    session.off('close', onClose);
-    try {
-      await session.detach();
-    } catch {
-      // The page may already be gone; the setup failure is the useful answer.
-    }
+    // The guard never became active. End the context rather than leaving a
+    // half-attached session; no target can issue traffic after closure.
+    void page
+      .context()
+      .close()
+      .catch(() => {});
     throw new Error('The disposable PTO browser guard could not start.');
   }
 
   return {
-    async dispose(): Promise<void> {
-      if (disposing) {
+    async close(): Promise<void> {
+      if (closing) {
         if (failure) throw failure;
         return;
       }
-      disposing = true;
-      await Promise.allSettled([...pending]);
+      closing = true;
+      let closeError: unknown;
       try {
-        await session.send('Fetch.disable');
-      } catch {
+        await page.context().close();
+      } catch (error) {
+        closeError = error;
+      }
+      if (closeError !== undefined && !page.isClosed() && !sessionClosed) {
         failClosed();
       }
-      await Promise.allSettled([...pending]);
-      session.off('Fetch.requestPaused', onRequestPaused);
-      session.off('close', onClose);
-      try {
-        await session.detach();
-      } catch {
+      if (page.isClosed() || sessionClosed) {
+        await closed;
+        await Promise.allSettled([...pending]);
+      }
+      if (!page.isClosed()) {
         failClosed();
       }
       if (failure) throw failure;

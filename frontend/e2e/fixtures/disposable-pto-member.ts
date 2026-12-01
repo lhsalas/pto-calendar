@@ -50,7 +50,9 @@ async function deleteDisposableMember(
  * Writing journeys also set `serviceWorkers: 'block'` in their describe. The
  * request guard attaches to the one page the journey uses before the first
  * database write or navigation, so an origin that differs from the checked UI
- * or API target cannot receive traffic.
+ * or API target cannot receive traffic. The guard is closed only by closing
+ * that guarded context; Fetch is never disabled or detached while it can issue
+ * requests, and the context closes before member rows are removed.
  */
 export const test = base.extend<DisposablePtoFixtures>({
   disposablePtoMember: async ({ page, baseURL }, provide) => {
@@ -91,19 +93,19 @@ export const test = base.extend<DisposablePtoFixtures>({
       completed = true;
     } finally {
       try {
-        if (prisma && member.id !== '') await deleteDisposableMember(prisma, member);
-      } catch (error) {
-        teardownFailed = true;
-        teardownError = error;
-      }
-      try {
-        await prisma?.$disconnect();
+        await guard.close();
       } catch (error) {
         teardownFailed = true;
         teardownError ??= error;
       }
       try {
-        await guard.dispose();
+        if (prisma && member.id !== '') await deleteDisposableMember(prisma, member);
+      } catch (error) {
+        teardownFailed = true;
+        teardownError ??= error;
+      }
+      try {
+        await prisma?.$disconnect();
       } catch (error) {
         teardownFailed = true;
         teardownError ??= error;

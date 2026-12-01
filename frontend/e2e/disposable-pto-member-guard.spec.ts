@@ -48,6 +48,10 @@ test.describe('browser request origin guard', () => {
   let allowedHits = 0;
   let blockedHits = 0;
   let redirectHits = 0;
+  let delayedStarted = Promise.resolve();
+  let delayedStartedResolve: (() => void) | undefined;
+  let releaseDelayed = Promise.resolve();
+  let releaseDelayedResolve: (() => void) | undefined;
 
   test.beforeAll(async () => {
     allowedApi = await startServer((request, response) => {
@@ -92,6 +96,17 @@ test.describe('browser request origin guard', () => {
             .then(() => { window.__sw = 'settled'; })
             .catch(() => { window.__sw = 'settled'; });
         </script></body></html>`);
+        return;
+      }
+      if (request.url === '/delayed-redirect') {
+        delayedStartedResolve?.();
+        void releaseDelayed.then(() => {
+          if (!response.writableEnded && !response.destroyed) {
+            response.statusCode = 302;
+            response.setHeader('Location', `${blocked.origin}/shutdown-redirect`);
+            response.end();
+          }
+        });
         return;
       }
       if (request.url === '/slow') {
@@ -146,10 +161,64 @@ test.describe('browser request origin guard', () => {
     allowedHits = 0;
     blockedHits = 0;
     redirectHits = 0;
+    delayedStarted = new Promise((resolve) => {
+      delayedStartedResolve = resolve;
+    });
+    releaseDelayed = new Promise((resolve) => {
+      releaseDelayedResolve = resolve;
+    });
   });
+
+  const teardownTest = test.extend<{ teardownGuard: true }>({
+    teardownGuard: [
+      async ({ page }, provide) => {
+        const guard = await installRequestOriginGuard(page, [
+          checkedHttpOrigin(ui.origin, 'test UI origin'),
+        ]);
+        let failed = false;
+        let failure: unknown;
+        let closeFailure: unknown;
+        try {
+          await provide(true);
+        } catch (error) {
+          failed = true;
+          failure = error;
+        } finally {
+          try {
+            const closing = guard.close();
+            releaseDelayedResolve?.();
+            await closing;
+          } catch (error) {
+            closeFailure = error;
+          } finally {
+            releaseDelayedResolve?.();
+          }
+        }
+        if (failed) throw failure;
+        if (closeFailure !== undefined) throw closeFailure;
+        if (!page.isClosed() || blockedHits !== 0) {
+          throw new Error('The guarded context did not close before the delayed redirect.');
+        }
+      },
+      { auto: false },
+    ],
+  });
+
+  teardownTest(
+    'closes the guarded context from fixture teardown before a delayed redirect',
+    async ({ page, teardownGuard }) => {
+      void teardownGuard;
+      await page.goto(`${ui.origin}/`);
+      await page.evaluate(() => {
+        void window.fetch('/delayed-redirect').catch(() => {});
+      });
+      await delayedStarted;
+    },
+  );
 
   test('allows checked UI and API origins and blocks an unchecked runtime API origin', async ({
     page,
+    browser,
   }) => {
     const guard = await installRequestOriginGuard(page, [
       checkedHttpOrigin(ui.origin, 'test UI origin'),
@@ -163,23 +232,25 @@ test.describe('browser request origin guard', () => {
       expect(allowedHits).toBe(1);
       expect(blockedHits).toBe(0);
     } finally {
-      await guard.dispose();
+      await guard.close();
     }
 
-    const afterDispose = await page.evaluate(
-      (url) =>
-        window
-          .fetch(url)
-          .then((response) => response.text())
-          .catch(() => 'error'),
-      `${blocked.origin}/after-dispose`,
-    );
-    expect(afterDispose).toBe('blocked');
-    expect(blockedHits).toBe(1);
+    expect(page.isClosed()).toBe(true);
+    expect(blockedHits).toBe(0);
+
+    const control = await browser.newContext();
+    try {
+      const controlPage = await control.newPage();
+      await controlPage.goto(`${blocked.origin}/after-close`);
+      expect(blockedHits).toBeGreaterThan(0);
+    } finally {
+      await control.close();
+    }
   });
 
   test('blocks an unchecked cross-origin UI redirect before its target is reached', async ({
     page,
+    browser,
   }) => {
     const guard = await installRequestOriginGuard(page, [
       checkedHttpOrigin(ui.origin, 'test UI origin'),
@@ -190,15 +261,55 @@ test.describe('browser request origin guard', () => {
     } catch (error) {
       navigationError = error;
     } finally {
-      await guard.dispose();
+      await guard.close();
     }
     expect(navigationError).toBeDefined();
     expect(redirectHits).toBe(1);
     expect(blockedHits).toBe(0);
+    expect(page.isClosed()).toBe(true);
 
-    // Control: once the guard is disposed, the same redirect reaches the target.
-    await page.goto(`${ui.origin}/redirect`);
-    expect(blockedHits).toBe(1);
+    const control = await browser.newContext();
+    try {
+      const controlPage = await control.newPage();
+      await controlPage.goto(`${ui.origin}/redirect`);
+      expect(blockedHits).toBeGreaterThan(0);
+    } finally {
+      await control.close();
+    }
+  });
+
+  test('keeps the guard engaged while the guarded context closes during a delayed redirect', async ({
+    page,
+    browser,
+  }) => {
+    const guard = await installRequestOriginGuard(page, [
+      checkedHttpOrigin(ui.origin, 'test UI origin'),
+    ]);
+    try {
+      await page.goto(`${ui.origin}/`);
+      await page.evaluate(() => {
+        void window.fetch('/delayed-redirect').catch(() => {});
+      });
+      await delayedStarted;
+      const closing = guard.close();
+      releaseDelayedResolve?.();
+      await closing;
+    } finally {
+      releaseDelayedResolve?.();
+      await guard.close().catch(() => {});
+    }
+
+    expect(page.isClosed()).toBe(true);
+    expect(blockedHits).toBe(0);
+
+    const control = await browser.newContext();
+    try {
+      const controlPage = await control.newPage();
+      await controlPage.goto(`${ui.origin}/delayed-redirect`);
+      expect(blockedHits).toBeGreaterThan(0);
+    } finally {
+      await control.close();
+    }
   });
 
   test('writing contexts block service worker registration before the page starts', async ({
@@ -220,8 +331,9 @@ test.describe('browser request origin guard', () => {
       await page.waitForURL(`${ui.origin}/final`);
       await expect(page.locator('body')).toHaveText('final');
     } finally {
-      await guard.dispose();
+      await guard.close();
     }
+    expect(page.isClosed()).toBe(true);
   });
 });
 
