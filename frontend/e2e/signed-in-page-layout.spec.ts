@@ -4,6 +4,12 @@
  * 360/768/1440 px) and the document never scrolls sideways, in light and
  * dark mode, with empty and populated lists and with long data.
  *
+ * The narrow case is about reach, not about geometry only: every long-row
+ * action is scrolled into the whole viewport and trial-clicked, so the
+ * browser must be able to target and act on it, and the long token opens
+ * its scoped confirmation, which Cancel and Escape dismiss without a
+ * delete.
+ *
  * Pure layout: every read is answered from a fixture and the two
  * setup-link writes from synthetic strings, so the spec never reaches a
  * database. Any other request is refused, recorded, and fails the test.
@@ -24,14 +30,32 @@ const LEAD = account(
   'lead@example.com',
   'team_lead',
 );
-/** No space to break on: the worst case for a row. */
-const LONG_NAME = 'Bartholomewkonstantinopolouswhitfieldvandenberghe';
-const LONG_EMAIL = 'e2e-layout-very-long-address-part-very-long-address-part-01@example.com';
+/** The schema allows 120 characters: this name is exactly that long. */
+const LONG_NAME = 'Bartholomewkonstantinopolouswhitfieldvandenberghe'.repeat(3).slice(0, 120);
+/**
+ * The schema allows 254 characters. A realistic address stays within the
+ * 64-character local-part and 63-character DNS-label limits, so this fixture
+ * uses exactly 254 characters without an impossible local part.
+ */
+const LONG_EMAIL_LOCAL_PART = 'e2e.layout.long.address.probe.member.with.a.really.long.name'.padEnd(
+  64,
+  'x',
+);
+const LONG_EMAIL_DOMAIN = [
+  'e2e-layout-subdomain-probe-0001'.padEnd(40, 'a'),
+  'e2e-layout-subdomain-probe-0002'.padEnd(40, 'b'),
+  'e2e-layout-subdomain-probe-0003'.padEnd(40, 'c'),
+  'e2e-layout-subdomain-probe-0004'.padEnd(40, 'd'),
+  'e2e-layout-probe-tld-0001',
+].join('.');
+const LONG_EMAIL = `${LONG_EMAIL_LOCAL_PART}@${LONG_EMAIL_DOMAIN}`;
 const MEMBER = account('22222222-2222-2222-2222-222222222222', LONG_NAME, LONG_EMAIL, 'member');
 const TOKEN_ID = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+/** The schema allows 120 code points: this token name is exactly that long. */
+const TOKEN_NAME = 'E2ELayoutTokenNameThatNeverBreaks'.repeat(4).slice(0, 120);
 const TOKEN: TokenMetadata = {
   id: TOKEN_ID,
-  name: `E2ELayoutTokenNameThatNeverBreaks${'x'.repeat(50)}`,
+  name: TOKEN_NAME,
   displayPrefix: `pto_pat_${TOKEN_ID}`,
   scopes: ['pto:read'],
   createdAt: '2026-06-01T10:00:00.000Z',
@@ -45,6 +69,11 @@ const VIEWPORTS = [
   { width: 360, gutter: 16 },
   { width: 768, gutter: 24 },
   { width: 1440, gutter: 32 },
+] as const;
+/** The narrow widths the long-content acceptance names. */
+const NARROW = [
+  { width: 360, gutter: 16 },
+  { width: 768, gutter: 24 },
 ] as const;
 const ROUTES = [
   { path: '/calendar', heading: /^calendar$/i, section: 'main > div' },
@@ -168,21 +197,57 @@ async function expectGutters(page: Page, section: string, gutter: number): Promi
   );
 }
 
-/** Every match is on screen and inside the page content. */
-async function expectOnScreen(locator: Locator, what: string): Promise<void> {
-  const boxes = await locator.evaluateAll((elements) => {
-    const width = document.documentElement.clientWidth;
-    return elements.map((element) => {
+/**
+ * Asserts that a control is genuinely reachable, not merely rendered: it
+ * has a non-empty box inside the page, it scrolls into the whole viewport
+ * (so neither the viewport edge nor a clipping ancestor can hide it), and
+ * the browser can hit it. The trial click runs the same hit-target and
+ * actionability checks as a real click without firing the action.
+ */
+async function expectReachable(locator: Locator, what: string): Promise<void> {
+  const count = await locator.count();
+  expect(count, `${what} is rendered`).toBeGreaterThan(0);
+  for (let index = 0; index < count; index += 1) {
+    const control = locator.nth(index);
+    await expect(control, `${what} is visible`).toBeVisible();
+    // The horizontal page bounds and the non-empty box, measured before the
+    // vertical reach step scrolls anything.
+    const box = await control.evaluate((element) => {
       const rect = element.getBoundingClientRect();
-      return { left: rect.left, right: rect.right, area: rect.width * rect.height, width };
+      return {
+        left: rect.left,
+        right: rect.right,
+        area: rect.width * rect.height,
+        width: document.documentElement.clientWidth,
+      };
     });
-  });
-  expect(boxes.length, `${what} is rendered`).toBeGreaterThan(0);
-  for (const box of boxes) {
     expect(box.area, `${what} has a box`).toBeGreaterThan(0);
     expect(box.left, `${what} starts inside the page`).toBeGreaterThanOrEqual(0);
     expect(box.right, `${what} ends inside the page`).toBeLessThanOrEqual(box.width + 1);
+    // The control is scrolled into the whole viewport, not merely rendered.
+    await control.evaluate((element) =>
+      element.scrollIntoView({ block: 'center', inline: 'nearest' }),
+    );
+    await expect(control, `${what} is fully in the viewport`).toBeInViewport({ ratio: 1 });
+    // A trial click proves the browser can target and act on the control.
+    await control.click({ trial: true });
   }
+}
+
+/** The element shows its whole content instead of clipping it. */
+async function expectNotClipped(locator: Locator, what: string): Promise<void> {
+  const box = await locator.first().evaluate((element) => ({
+    scrollWidth: element.scrollWidth,
+    clientWidth: element.clientWidth,
+    scrollHeight: element.scrollHeight,
+    clientHeight: element.clientHeight,
+  }));
+  expect(box.scrollWidth, `${what} is not clipped sideways`).toBeLessThanOrEqual(
+    box.clientWidth + 1,
+  );
+  expect(box.scrollHeight, `${what} is not clipped vertically`).toBeLessThanOrEqual(
+    box.clientHeight + 1,
+  );
 }
 
 /** Opens a route and waits until the lead and the route's data are rendered. */
@@ -223,21 +288,33 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
-test('long data keeps its actions on screen at 360px', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 800 });
-  const refused = await stubApi(page, POPULATED);
-  await openRoute(page, USERS);
-  const row = page.getByRole('listitem').filter({ hasText: LONG_NAME });
-  await expectOnScreen(row.getByRole('button', { name: /reset password/i }), 'the reset');
-  await expectGutters(page, 'main section', 16);
-  await openRoute(page, TOKENS);
-  const card = page.getByTestId(`token-card-${TOKEN_ID}`);
-  await expectOnScreen(card.getByRole('button', { name: /^revoke/i }), 'the revoke');
-  await expectGutters(page, 'main section', 16);
-  expect(refused, 'the long-data check reached a request that writes').toEqual([]);
-});
+for (const narrow of NARROW) {
+  test(`the long rows keep their actions reachable at ${narrow.width}px`, async ({ page }) => {
+    await page.setViewportSize({ width: narrow.width, height: 800 });
+    const refused = await stubApi(page, POPULATED);
+    for (const theme of ['light', 'dark'] as const) {
+      await openRoute(page, USERS);
+      await setTheme(page, theme);
+      const row = page.getByRole('listitem').filter({ hasText: LONG_NAME });
+      await expectNotClipped(row.getByText(LONG_NAME), 'the long member name');
+      await expectNotClipped(row.getByText(LONG_EMAIL), 'the long address');
+      await expectReachable(
+        row.getByRole('button', { name: /reset password/i }),
+        'the reset action',
+      );
+      await expectGutters(page, 'main section', narrow.gutter);
 
-test('the setup link keeps both fields and Copy on screen at 360px', async ({ page }) => {
+      await openRoute(page, TOKENS);
+      await setTheme(page, theme);
+      const card = page.getByTestId(`token-card-${TOKEN_ID}`);
+      await expectReachable(card.getByRole('button', { name: /^revoke/i }), 'the revoke action');
+      await expectGutters(page, 'main section', narrow.gutter);
+    }
+    expect(refused, 'the narrow check reached a request that writes').toEqual([]);
+  });
+}
+
+test('the setup link fields and Copy controls stay reachable', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   const refused = await stubApi(page, POPULATED);
   await openRoute(page, USERS);
@@ -252,10 +329,68 @@ test('the setup link keeps both fields and Copy on screen at 360px', async ({ pa
   await member.getByRole('button', { name: /reset password/i }).click();
   await expect(page.getByRole('heading', { name: /new password setup link/i })).toBeVisible();
   await expect(fields).toHaveCount(2);
-  await expectOnScreen(fields, 'the setup link fields');
-  await expectOnScreen(page.getByTestId('copy-setup-url-button'), 'the copy controls');
-  await expectGutters(page, 'main section', 16);
+
+  for (const narrow of NARROW) {
+    await page.setViewportSize({ width: narrow.width, height: 800 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expectReachable(fields, 'the setup link fields');
+      await expectReachable(page.getByTestId('copy-setup-url-button'), 'the copy controls');
+      await expectGutters(page, 'main section', narrow.gutter);
+    }
+  }
   expect(refused, 'the setup-link check reached a request that writes').toEqual([]);
+});
+
+test('the long token opens its confirmation and dismisses it without a delete', async ({
+  page,
+}) => {
+  const refused = await stubApi(page, POPULATED);
+  // No DELETE is allowed by the fixture, so any attempt is both recorded
+  // here and refused before it can reach a server.
+  const deletes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'DELETE') deletes.push(new URL(request.url()).pathname);
+  });
+
+  for (const narrow of NARROW) {
+    await page.setViewportSize({ width: narrow.width, height: 800 });
+    for (const theme of ['light', 'dark'] as const) {
+      await openRoute(page, TOKENS);
+      await setTheme(page, theme);
+      const card = page.getByTestId(`token-card-${TOKEN_ID}`);
+      const revoke = card.getByRole('button', { name: /^revoke/i });
+      await expectReachable(revoke, 'the revoke action');
+      await revoke.click();
+
+      const dialog = page.getByRole('dialog', { name: /^revoke token$/i });
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText(TOKEN_NAME);
+      await expect(dialog.getByRole('button', { name: /^confirm revocation$/i })).toBeVisible();
+      const cancel = dialog.getByRole('button', { name: /^cancel$/i });
+      await expectReachable(cancel, 'the cancel action');
+      await cancel.click();
+      await expect(dialog).toHaveCount(0);
+      // The token was only dismissed from the confirmation, not revoked.
+      await expect(card.getByTestId('token-status')).toHaveText(/^active$/i);
+    }
+  }
+
+  // The keyboard dismiss path closes the scoped confirmation too.
+  await page.setViewportSize({ width: 360, height: 800 });
+  await openRoute(page, TOKENS);
+  const card = page.getByTestId(`token-card-${TOKEN_ID}`);
+  await card.getByRole('button', { name: /^revoke/i }).click();
+  const dialog = page.getByRole('dialog', { name: /^revoke token$/i });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(TOKEN_NAME);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(card.getByTestId('token-status')).toHaveText(/^active$/i);
+
+  expect(deletes, 'dismissing the confirmation issued a delete').toEqual([]);
+  // A delete would also have been refused by the fixture and recorded here.
+  expect(refused, 'the revoke check reached a request that writes').toEqual([]);
 });
 
 test('empty user and token lists keep the gutters', async ({ page }) => {
