@@ -1,7 +1,7 @@
 name: Verify and publish production base images
 
 on:
-  # Bootstrap the PostgreSQL image for #326 before its production pin exists.
+  # Bootstrap the reviewed #326/#328 images before their production pins exist.
   # The bootstrap trigger is removed before the remediation is merged.
   push:
     branches: [fix/326-postgres-image]
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: ${{ fromJSON(github.event_name == 'push' && '["postgres"]' || '["postgres","nginx","node"]') }}
+        kind: [postgres, nginx, node]
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -102,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: ${{ fromJSON(github.event_name == 'push' && '["postgres"]' || '["postgres","nginx","node"]') }}
+        kind: [postgres, nginx, node]
     permissions:
       packages: write
     steps:
@@ -168,11 +168,11 @@ jobs:
           case "$KIND" in postgres|nginx|node) ;; *) exit 1 ;; esac
           readonly image="ghcr.io/lhsalas/pto-calendar-$KIND"
           readonly tag="$VERIFIED_TAG"
-          [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpine3\.24(-slim)?-openssl-r2-[a-f0-9]{12}-[0-9]+-[0-9]+$ ]]
+          [[ "$tag" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?-alpine3\.24(-slim)?-openssl-r2-[a-f0-9]{12}-[0-9]+-[0-9]+$ ]]
           export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/base-image-registry.XXXXXX")
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           unset GHCR_TOKEN
           declare -A digests=()
           for arch in amd64 arm64; do

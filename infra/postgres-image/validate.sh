@@ -501,7 +501,8 @@ report_jq -e '
       ((.PkgName | type) != "string") or ((.PkgName | length) == 0) or
       ((.InstalledVersion | type) != "string") or ((.InstalledVersion | length) == 0) or
       ((.Severity | type) != "string") or ((.Severity | valid_severity) | not) or
-      (has("FixedVersion") and ((.FixedVersion | type) != "string"))
+       (has("FixedVersion") and ((.FixedVersion | type) != "string")) or
+       ((.Status? == "fixed") and ((.FixedVersion // "") | length == 0))
     )] | length == 0) and
   ([.Results[]? | (.Secrets // [])[] | select(
       (type != "object") or
