@@ -1,9 +1,16 @@
-import { test, expect, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { expect, test } from './fixtures/disposable-pto-member';
 
-const SEED = {
-  lead: { email: 'lead@example.com', password: 'lead-dev-password' },
-  dev1: { email: 'dev1@example.com', password: 'dev1-dev-password' },
-};
+function formatWeekday(date: Date): { iso: string; label: string } {
+  return {
+    iso: date.toISOString().slice(0, 10),
+    label: date.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    }),
+  };
+}
 
 function nextWeekdayFromToday(offsetDays: number): { iso: string; label: string } {
   const now = new Date();
@@ -13,13 +20,21 @@ function nextWeekdayFromToday(offsetDays: number): { iso: string; label: string 
   while (candidate.getUTCDay() === 0 || candidate.getUTCDay() === 6) {
     candidate.setUTCDate(candidate.getUTCDate() + 1);
   }
-  const iso = candidate.toISOString().slice(0, 10);
-  const label = candidate.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    timeZone: 'UTC',
-  });
-  return { iso, label };
+  return formatWeekday(candidate);
+}
+
+/**
+ * The edit always lands on a weekday at least `days` after the create date.
+ * This stays strictly later when the create offset rolls over a weekend, and
+ * both dates remain inside the 90-day list window.
+ */
+function weekdayAtLeastDaysAfter(startIso: string, days: number): { iso: string; label: string } {
+  const candidate = new Date(`${startIso}T00:00:00Z`);
+  candidate.setUTCDate(candidate.getUTCDate() + days);
+  while (candidate.getUTCDay() === 0 || candidate.getUTCDay() === 6) {
+    candidate.setUTCDate(candidate.getUTCDate() + 1);
+  }
+  return formatWeekday(candidate);
 }
 
 async function login(page: Page, email: string, password: string): Promise<void> {
@@ -34,10 +49,11 @@ test.describe('Sprint 4 — list view', () => {
   test.describe.configure({ retries: 0 });
   test('switching to list shows upcoming PTOs, clicking a row opens the modal, editing updates the row', async ({
     page,
+    disposablePtoMember,
   }) => {
-    await login(page, SEED.dev1.email, SEED.dev1.password);
+    await login(page, disposablePtoMember.email, disposablePtoMember.password);
     const day = nextWeekdayFromToday(20);
-    const newDay = nextWeekdayFromToday(22);
+    const newDay = weekdayAtLeastDaysAfter(day.iso, 5);
 
     await page.getByRole('button', { name: /^add pto$/i }).click();
     await page.getByLabel(/start date/i).fill(day.iso);
@@ -55,7 +71,7 @@ test.describe('Sprint 4 — list view', () => {
     const row = page
       .locator('[data-testid^="upcoming-row-"]')
       .filter({ hasText: day.label })
-      .filter({ hasText: 'Developer One' });
+      .filter({ hasText: disposablePtoMember.name });
     await expect(row).toBeVisible();
     await row.locator('button').first().click();
     const viewModal = page.getByRole('dialog', { name: /pto details/i });
@@ -72,7 +88,7 @@ test.describe('Sprint 4 — list view', () => {
       page
         .locator('[data-testid^="upcoming-row-"]')
         .filter({ hasText: newDay.label })
-        .filter({ hasText: 'Developer One' }),
+        .filter({ hasText: disposablePtoMember.name }),
     ).toBeVisible();
   });
 });
