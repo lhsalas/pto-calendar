@@ -45,11 +45,11 @@ FROM docker.io/library/postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e7
 LABEL org.opencontainers.image.base.name="docker.io/library/postgres:16-alpine" \
       org.opencontainers.image.base.digest="sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d" \
       org.opencontainers.image.title="PTO Calendar PostgreSQL 16" \
-      org.opencontainers.image.description="PostgreSQL 16.16 Alpine 3.24.4 with signed upstream libxml2 2.13.9-r5, OpenSSL 3.5.9-r2 and gosu 1.20 rebuilt from exact source with Go 1.26.11" \
+      org.opencontainers.image.description="PostgreSQL 16.16 Alpine 3.24.4 with signed upstream libxml2 2.13.9-r5, OpenSSL 3.5.10-r0 and gosu 1.20 rebuilt from exact source with Go 1.26.11" \
       org.opencontainers.image.source="https://github.com/lhsalas/pto-calendar" \
       io.pto.postgres-image.base="postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d" \
       io.pto.postgres-image.libxml2="2.13.9-r5" \
-      io.pto.postgres-image.openssl="3.5.9-r2" \
+      io.pto.postgres-image.openssl="3.5.10-r0" \
       io.pto.postgres-image.gosu.version="1.20" \
       io.pto.postgres-image.gosu.commit="29b939aa5bd4dc588af765b8248f6e39150d2565" \
       io.pto.postgres-image.go.version="go1.26.11"
@@ -60,21 +60,21 @@ LABEL org.opencontainers.image.base.name="docker.io/library/postgres:16-alpine" 
 # provenance directory so validate.sh can re-verify their signatures offline.
 RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 \
  && apk info -e 'libxml2=2.13.9-r5' >/dev/null \
- && apk info -e 'libcrypto3=3.5.9-r2' >/dev/null \
- && apk info -e 'libssl3=3.5.9-r2' >/dev/null \
+ && apk info -e 'libcrypto3=3.5.10-r0' >/dev/null \
+ && apk info -e 'libssl3=3.5.10-r0' >/dev/null \
  && install -d -m 0755 /usr/share/postgres-image/provenance \
  && apk fetch --no-cache -o /usr/share/postgres-image/provenance \
         libxml2 libcrypto3 libssl3 \
  && test -f /usr/share/postgres-image/provenance/libxml2-2.13.9-r5.apk \
- && test -f /usr/share/postgres-image/provenance/libcrypto3-3.5.9-r2.apk \
- && test -f /usr/share/postgres-image/provenance/libssl3-3.5.9-r2.apk \
+ && test -f /usr/share/postgres-image/provenance/libcrypto3-3.5.10-r0.apk \
+ && test -f /usr/share/postgres-image/provenance/libssl3-3.5.10-r0.apk \
  && apk verify /usr/share/postgres-image/provenance/libxml2-2.13.9-r5.apk \
- && apk verify /usr/share/postgres-image/provenance/libcrypto3-3.5.9-r2.apk \
- && apk verify /usr/share/postgres-image/provenance/libssl3-3.5.9-r2.apk \
+ && apk verify /usr/share/postgres-image/provenance/libcrypto3-3.5.10-r0.apk \
+ && apk verify /usr/share/postgres-image/provenance/libssl3-3.5.10-r0.apk \
  && cd /usr/share/postgres-image/provenance \
  && sha256sum libxml2-2.13.9-r5.apk \
-               libcrypto3-3.5.9-r2.apk \
-               libssl3-3.5.9-r2.apk > packages.sha256
+               libcrypto3-3.5.10-r0.apk \
+               libssl3-3.5.10-r0.apk > packages.sha256
 
 RUN install -d -m 0755 \
         /usr/share/licenses/pto-postgres \
@@ -121,8 +121,8 @@ RUN chmod 0755 /usr/local/bin/gosu \
  && test -s /usr/share/licenses/pto-postgres/golang-x-sys-PATENTS.txt \
  && test -s /usr/share/postgres-image/gosu-buildinfo.txt \
  && test -d /usr/share/postgres-image/provenance \
- && apk info -e 'libcrypto3=3.5.9-r2' >/dev/null \
- && apk info -e 'libssl3=3.5.9-r2' >/dev/null \
+ && apk info -e 'libcrypto3=3.5.10-r0' >/dev/null \
+ && apk info -e 'libssl3=3.5.10-r0' >/dev/null \
  && test -s /usr/share/postgres-image/provenance/libxml2-2.13.9-r5.apk \
- && test -s /usr/share/postgres-image/provenance/libcrypto3-3.5.9-r2.apk \
- && test -s /usr/share/postgres-image/provenance/libssl3-3.5.9-r2.apk
+ && test -s /usr/share/postgres-image/provenance/libcrypto3-3.5.10-r0.apk \
+ && test -s /usr/share/postgres-image/provenance/libssl3-3.5.10-r0.apk

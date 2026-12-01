@@ -20,26 +20,26 @@ FROM docker.io/library/node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdb
 LABEL org.opencontainers.image.base.name="docker.io/library/node:24.23.0-alpine3.24" \
       org.opencontainers.image.base.digest="sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c" \
       org.opencontainers.image.title="PTO Calendar Node.js runtime base" \
-      org.opencontainers.image.description="Node.js 24.23.0 on Alpine 3.24.4 with the signed upstream libcrypto3/libssl3 3.5.9-r2 pair" \
+      org.opencontainers.image.description="Node.js 24.23.0 on Alpine 3.24.4 with the signed upstream libcrypto3/libssl3 3.5.10-r0 pair" \
       org.opencontainers.image.source="https://github.com/lhsalas/pto-calendar" \
-      io.pto.node-image.openssl="3.5.9-r2"
+      io.pto.node-image.openssl="3.5.10-r0"
 
 # Upgrade only the paired OpenSSL packages from the signed Alpine v3.24 main
 # repository already configured in the base. The exact assertions fail closed
-# if the repository stops resolving 3.5.9-r2. No repository, key, URL,
+# if the repository stops resolving 3.5.10-r0. No repository, key, URL,
 # --repository, or --allow-untrusted option is added. The two APKs are retained
 # so validate.sh can re-verify signatures and payload hashes offline.
 RUN apk upgrade --no-cache libcrypto3 libssl3 \
  && test "$(cat /etc/alpine-release)" = "3.24.4" \
  && test "$(node -v)" = "v24.23.0" \
- && apk info -e 'libcrypto3=3.5.9-r2' >/dev/null \
- && apk info -e 'libssl3=3.5.9-r2' >/dev/null \
+ && apk info -e 'libcrypto3=3.5.10-r0' >/dev/null \
+ && apk info -e 'libssl3=3.5.10-r0' >/dev/null \
  && install -d -m 0755 /usr/share/node-image/provenance \
  && apk fetch --no-cache -o /usr/share/node-image/provenance libcrypto3 libssl3 \
- && test -f /usr/share/node-image/provenance/libcrypto3-3.5.9-r2.apk \
- && test -f /usr/share/node-image/provenance/libssl3-3.5.9-r2.apk \
- && apk verify /usr/share/node-image/provenance/libcrypto3-3.5.9-r2.apk \
- && apk verify /usr/share/node-image/provenance/libssl3-3.5.9-r2.apk \
+ && test -f /usr/share/node-image/provenance/libcrypto3-3.5.10-r0.apk \
+ && test -f /usr/share/node-image/provenance/libssl3-3.5.10-r0.apk \
+ && apk verify /usr/share/node-image/provenance/libcrypto3-3.5.10-r0.apk \
+ && apk verify /usr/share/node-image/provenance/libssl3-3.5.10-r0.apk \
  && cd /usr/share/node-image/provenance \
- && sha256sum libcrypto3-3.5.9-r2.apk \
-               libssl3-3.5.9-r2.apk > packages.sha256
+ && sha256sum libcrypto3-3.5.10-r0.apk \
+               libssl3-3.5.10-r0.apk > packages.sha256

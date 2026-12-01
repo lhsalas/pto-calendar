@@ -12,7 +12,7 @@ postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff5563251
 ```
 
 It upgrades only the signed Alpine `libxml2 2.13.9-r5` package and the matching
-`libcrypto3`/`libssl3 3.5.9-r2` OpenSSL pair, and rebuilds
+`libcrypto3`/`libssl3 3.5.10-r0` OpenSSL pair, and rebuilds
 upstream `gosu 1.20` from commit
 `29b939aa5bd4dc588af765b8248f6e39150d2565` with signed Alpine
 `go 1.26.11-r0`. It preserves the base entrypoint, PostgreSQL user/group,
@@ -99,7 +99,7 @@ The exact success shape is:
     "alpine": "3.24.4",
     "postgres": "16.16",
     "libxml2": "2.13.9-r5",
-    "openssl": "3.5.9-r2",
+    "openssl": "3.5.10-r0",
     "krb5Libs": "1.22.3-r0",
     "libxslt": "1.1.43-r4",
     "gosu": "1.20",
@@ -153,7 +153,7 @@ The script fails closed unless all of the following pass:
   libxml2, OpenSSL, gosu, Go and
   `org.opencontainers.image.source=https://github.com/lhsalas/pto-calendar`.
 - The final image has Alpine/PostgreSQL versions, exactly 45 packages,
-  `libxml2 2.13.9-r5` and `libcrypto3`/`libssl3 3.5.9-r2` (old versions
+  `libxml2 2.13.9-r5` and `libcrypto3`/`libssl3 3.5.10-r0` (old versions
   absent), the expected krb5/libxslt versions, and an `/etc/apk/world`
   identical to the base (targeted upgrades do not add world pins).
 - The gosu binary reports `1.20 (go1.26.11 on linux/<arch>; gc)`. Its full Go
@@ -222,6 +222,14 @@ The script fails closed unless all of the following pass:
   credentials are copied or referenced. Public upstream URLs, signed packages,
   public licenses, and the built binary are the only inputs.
 
+Exact signed Alpine v3.24 OpenSSL 3.5.10-r0 APK SHA-256 values
+(verified in both official architecture indexes and with `apk verify`):
+
+| APK                        | amd64                                                              | arm64                                                              |
+| -------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `libcrypto3-3.5.10-r0.apk` | `4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817` | `98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2` |
+| `libssl3-3.5.10-r0.apk`    | `f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4` | `48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4` |
+
 ## Fresh-advisory fail-safe
 
 The scan is not a replay of an old cache: `validate.sh` uses a fresh temp cache
@@ -230,7 +238,7 @@ secret finding at any severity, missing DB metadata, malformed scan arrays or
 severities, or inventory/identity mismatch. The verifier was tightened after a
 fresh database found `CVE-2026-124709` (HIGH) in the base
 `libcrypto3`/`libssl3 3.5.9-r0`; this candidate now pins the signed
-`3.5.9-r2` pair. If fresh data later finds another base or upstream blocker,
+`3.5.10-r0` pair. If fresh data later finds another base or upstream blocker,
 validation fails and emits no artifacts. Do not waive, ignore, or downgrade the
 check.
 

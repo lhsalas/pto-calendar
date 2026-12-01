@@ -20,7 +20,7 @@ readonly POSTGRES_VERSION="16.16"
 readonly LIBXML2_VERSION="2.13.9-r5"
 readonly KRB5_VERSION="1.22.3-r0"
 readonly LIBSXLT_VERSION="1.1.43-r4"
-readonly OPENSSL_VERSION="3.5.9-r2"
+readonly OPENSSL_VERSION="3.5.10-r0"
 readonly GOSU_VERSION="1.20"
 readonly GOSU_COMMIT="29b939aa5bd4dc588af765b8248f6e39150d2565"
 readonly GO_VERSION="go1.26.11"
@@ -32,10 +32,10 @@ readonly X86_64_APK_SHA="b7d56295eab909875e724992b53ccc242fa792b40d682f303595f95
 readonly ARM64_APK_SHA="1b955e97abfb07f24a1d6d4b7699be8f4f55fc180fd1f8191408335c36bf603c"
 readonly X86_64_PAYLOAD_SHA="935bad9ffae678864f5d562b02a5b89f9b5b33c6a63d80cb5f33dbfc5fe2fe33"
 readonly ARM64_PAYLOAD_SHA="21a80d1b288cd022d2fea099d2cf7360a2b0b28427c75d2d6630e9b645bd06c6"
-readonly X86_64_LIBCRYPTO3_APK_SHA="aeefa2c86329553f6303cec6eeff7a36fd4045828ad94116d6a0cbf1e3d1fef5"
-readonly X86_64_LIBSSL3_APK_SHA="d7650314d10804e342c36b73f7258c3420376933689ebe985a65627767666daa"
-readonly ARM64_LIBCRYPTO3_APK_SHA="80d6fd375a428a828742f094ef2211adc0fb1d7307fbb70ffb3e8064782bbc6a"
-readonly ARM64_LIBSSL3_APK_SHA="0c9b58b12c5f26c0b59cae1c1d88b2c8357d0c327abf1769647147ab2109a269"
+readonly X86_64_LIBCRYPTO3_APK_SHA="4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817"
+readonly X86_64_LIBSSL3_APK_SHA="f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4"
+readonly ARM64_LIBCRYPTO3_APK_SHA="98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2"
+readonly ARM64_LIBSSL3_APK_SHA="48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4"
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
@@ -172,8 +172,8 @@ esac
 [ "$(grep -Fc "FROM docker.io/library/postgres:16-alpine@sha256:${BASE_INDEX_SHA}" "$DOCKERFILE")" -eq 2 ] \
   || fail "Dockerfile must contain exactly two FROM lines pinned to the base index"
 grep -Fq "libxml2=2.13.9-r5" "$DOCKERFILE" || fail "Dockerfile must assert libxml2=2.13.9-r5"
-grep -Fq "libcrypto3=3.5.9-r2" "$DOCKERFILE" || fail "Dockerfile must assert libcrypto3=3.5.9-r2"
-grep -Fq "libssl3=3.5.9-r2" "$DOCKERFILE" || fail "Dockerfile must assert libssl3=3.5.9-r2"
+grep -Fq "libcrypto3=3.5.10-r0" "$DOCKERFILE" || fail "Dockerfile must assert libcrypto3=3.5.10-r0"
+grep -Fq "libssl3=3.5.10-r0" "$DOCKERFILE" || fail "Dockerfile must assert libssl3=3.5.10-r0"
 grep -Fq "go=1.26.11-r0" "$DOCKERFILE" || fail "Dockerfile must pin go=1.26.11-r0"
 grep -Fq "$GOSU_COMMIT" "$DOCKERFILE" || fail "Dockerfile must pin gosu commit $GOSU_COMMIT"
 grep -Fq "apk verify" "$DOCKERFILE" || fail "Dockerfile must verify the signed libxml2 APK"
@@ -316,17 +316,17 @@ grep -Eq 'dep[[:space:]]+golang.org/x/sys[[:space:]]+v0\.1\.0' /usr/share/postgr
 grep -Fq 'CGO_ENABLED=0' /usr/share/postgres-image/gosu-buildinfo.txt
 
 test -f /usr/share/postgres-image/provenance/libxml2-2.13.9-r5.apk
-test -f /usr/share/postgres-image/provenance/libcrypto3-3.5.9-r2.apk
-test -f /usr/share/postgres-image/provenance/libssl3-3.5.9-r2.apk
+test -f /usr/share/postgres-image/provenance/libcrypto3-3.5.10-r0.apk
+test -f /usr/share/postgres-image/provenance/libssl3-3.5.10-r0.apk
 apk verify /usr/share/postgres-image/provenance/libxml2-2.13.9-r5.apk >/dev/null
-apk verify /usr/share/postgres-image/provenance/libcrypto3-3.5.9-r2.apk >/dev/null
-apk verify /usr/share/postgres-image/provenance/libssl3-3.5.9-r2.apk >/dev/null
+apk verify /usr/share/postgres-image/provenance/libcrypto3-3.5.10-r0.apk >/dev/null
+apk verify /usr/share/postgres-image/provenance/libssl3-3.5.10-r0.apk >/dev/null
 (
   cd /usr/share/postgres-image/provenance
   sha256sum -c packages.sha256 >/dev/null
   test "$(sha256sum libxml2-2.13.9-r5.apk | awk '{print $1}')" = "$EXPECTED_APK_SHA"
-  test "$(sha256sum libcrypto3-3.5.9-r2.apk | awk '{print $1}')" = "$EXPECTED_LIBCRYPTO3_APK_SHA"
-  test "$(sha256sum libssl3-3.5.9-r2.apk | awk '{print $1}')" = "$EXPECTED_LIBSSL3_APK_SHA"
+  test "$(sha256sum libcrypto3-3.5.10-r0.apk | awk '{print $1}')" = "$EXPECTED_LIBCRYPTO3_APK_SHA"
+  test "$(sha256sum libssl3-3.5.10-r0.apk | awk '{print $1}')" = "$EXPECTED_LIBSSL3_APK_SHA"
 )
 test "$(sha256sum /usr/lib/libxml2.so.2.13.9 | awk '{print $1}')" = "$EXPECTED_PAYLOAD_SHA"
 

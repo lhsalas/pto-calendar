@@ -21,7 +21,7 @@ readonly NODE_BASE_INDEX_SHA="da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca432
 readonly NODE_BASE_REF="docker.io/library/node:24.23.0-alpine3.24@sha256:${NODE_BASE_INDEX_SHA}"
 
 readonly ALPINE_VERSION="3.24.4"
-readonly OPENSSL_VERSION="3.5.9-r2"
+readonly OPENSSL_VERSION="3.5.10-r0"
 readonly NGINX_VERSION="1.30.8"
 readonly NGINX_PACKAGE_VERSION="1.30.8-r1"
 readonly NGINX_BASE_OPENSSL_VERSION="3.5.9-r1"
@@ -37,16 +37,16 @@ readonly X86_64_TRIVY_SHA="6a972c69606c7b3ea4c6bdcc6fc9332ea9ad38381624310c1e85c
 readonly ARM64_TRIVY_SHA="7844c3851b28470b6d7f0975fa0b3262c5b2272c9a54a91f522801bb8926f51f"
 
 # Signed Alpine v3.24 main APK files for the exact patch release.
-readonly X86_64_LIBCRYPTO3_APK_SHA="aeefa2c86329553f6303cec6eeff7a36fd4045828ad94116d6a0cbf1e3d1fef5"
-readonly X86_64_LIBSSL3_APK_SHA="d7650314d10804e342c36b73f7258c3420376933689ebe985a65627767666daa"
-readonly ARM64_LIBCRYPTO3_APK_SHA="80d6fd375a428a828742f094ef2211adc0fb1d7307fbb70ffb3e8064782bbc6a"
-readonly ARM64_LIBSSL3_APK_SHA="0c9b58b12c5f26c0b59cae1c1d88b2c8357d0c327abf1769647147ab2109a269"
+readonly X86_64_LIBCRYPTO3_APK_SHA="4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817"
+readonly X86_64_LIBSSL3_APK_SHA="f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4"
+readonly ARM64_LIBCRYPTO3_APK_SHA="98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2"
+readonly ARM64_LIBSSL3_APK_SHA="48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4"
 
 # Installed shared-object payloads from those APKs.
-readonly X86_64_LIBCRYPTO3_PAYLOAD_SHA="6dbb104b8a0aa6a0e675de2904936ff5a174c85e1b6d56ee5f1bc6661cb4a2fd"
-readonly X86_64_LIBSSL3_PAYLOAD_SHA="ca23284d04fa5b36dc5f53896fa03805aade5d4b5ab8700624fe8cdc82f0b43e"
-readonly ARM64_LIBCRYPTO3_PAYLOAD_SHA="3843c15650a86bcdbbc69e4c6f7867069b5ab2eaacd4bc4f2559d428a1c03cff"
-readonly ARM64_LIBSSL3_PAYLOAD_SHA="ef1a2b4ea026b701c4401a48d0dbcbe429fd74567f23c88fdcd101e0249c928f"
+readonly X86_64_LIBCRYPTO3_PAYLOAD_SHA="aafc347fdec4462d6162b962b30d82f07f84ecd1e771bac783be8d89a940b11d"
+readonly X86_64_LIBSSL3_PAYLOAD_SHA="8209a47c8a56c45ff5499e34b4e4a583520eb920ed3da76650bd3185ffe1b31c"
+readonly ARM64_LIBCRYPTO3_PAYLOAD_SHA="73665c2991da3d1c731e3b3d90416d469deb7366d1e52ab8af350f498721bd8b"
+readonly ARM64_LIBSSL3_PAYLOAD_SHA="57dd4c130e3b490ecb8c282beda1e45acc1ad07e7fa831a0823dc7a4f2b546a6"
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
@@ -106,7 +106,7 @@ case "$IMAGE_NAME" in
     PACKAGE_COUNT="$NGINX_PACKAGE_COUNT"
     EXPECTED_BASE_NAME="docker.io/library/nginx:1.30-alpine-slim"
     EXPECTED_TITLE="PTO Calendar Nginx runtime base"
-    EXPECTED_DESCRIPTION="Nginx 1.30.8 on Alpine 3.24.4 with the signed upstream libcrypto3/libssl3 3.5.9-r2 pair"
+    EXPECTED_DESCRIPTION="Nginx 1.30.8 on Alpine 3.24.4 with the signed upstream libcrypto3/libssl3 3.5.10-r0 pair"
     EXPECTED_LABEL_KEYS="io.pto.nginx-image.openssl,maintainer,org.opencontainers.image.base.digest,org.opencontainers.image.base.name,org.opencontainers.image.description,org.opencontainers.image.source,org.opencontainers.image.title"
     EXPECTED_BASE_ENTRYPOINT='["/docker-entrypoint.sh"]'
     EXPECTED_BASE_CMD='["nginx","-g","daemon off;"]'
@@ -148,7 +148,7 @@ NGINX_BASE_PACKAGES
     PACKAGE_COUNT="$NODE_PACKAGE_COUNT"
     EXPECTED_BASE_NAME="docker.io/library/node:24.23.0-alpine3.24"
     EXPECTED_TITLE="PTO Calendar Node.js runtime base"
-    EXPECTED_DESCRIPTION="Node.js 24.23.0 on Alpine 3.24.4 with the signed upstream libcrypto3/libssl3 3.5.9-r2 pair"
+    EXPECTED_DESCRIPTION="Node.js 24.23.0 on Alpine 3.24.4 with the signed upstream libcrypto3/libssl3 3.5.10-r0 pair"
     EXPECTED_LABEL_KEYS="io.pto.node-image.openssl,org.opencontainers.image.base.digest,org.opencontainers.image.base.name,org.opencontainers.image.description,org.opencontainers.image.source,org.opencontainers.image.title"
     EXPECTED_BASE_ENTRYPOINT='["docker-entrypoint.sh"]'
     EXPECTED_BASE_CMD='["node"]'
@@ -857,7 +857,7 @@ jq -e --arg arch "$PLATFORM" --arg platform "linux/$PLATFORM" \
   .image.archive == "image.tar" and
   .image.archiveSha256 == $sha and
   .versions == $versions and
-  .versions.openssl == "3.5.9-r2" and
+  .versions.openssl == "3.5.10-r0" and
   .scan.tool == "trivy" and
   .scan.ignoreFile == false and
   .scan.ignoreUnfixed == false and

@@ -126,7 +126,7 @@ jobs:
             *) exit 1 ;;
           esac
           readonly image="ghcr.io/lhsalas/pto-calendar-$KIND"
-          readonly tag="$version-$variant-openssl-r2-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          readonly tag="$version-$variant-openssl-3.5.10-r0-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           for arch in amd64 arm64; do
             dir="$RUNNER_TEMP/base-image-artifacts/verified-$KIND-$arch"
             cd "$dir"
@@ -139,7 +139,7 @@ jobs:
               .status == "passed" and .nativeArchitecture.verified == true and
               .nativeArchitecture.arch == $arch and .nativeArchitecture.platform == ("linux/" + $arch) and
               .image.tag == $tag and .image.archive == "image.tar" and .image.archiveSha256 == $sha and
-              .versions[$kind] == $version and .versions.openssl == "3.5.9-r2" and
+              .versions[$kind] == $version and .versions.openssl == "3.5.10-r0" and
               ($kind != "postgres" or (.versions.libxml2 == "2.13.9-r5" and
                 .versions.gosu == "1.20" and .versions.go == "go1.26.11")) and
               .scan.tool == "trivy" and .scan.version == "0.76.2" and
@@ -153,6 +153,7 @@ jobs:
             config=$(docker image inspect "$verified" --format '{{.Id}}')
             [[ "$config" =~ ^sha256:[0-9a-f]{64}$ ]]
             jq -e --arg config "$config" '.image.configID == $config' verification.json >/dev/null
+            printf '%s\n' "$config" >"$RUNNER_TEMP/$arch-verified-config-id"
             docker tag "$verified" "$image:$tag-$arch"
           done
           printf 'tag=%s\n' "$tag" >>"$GITHUB_OUTPUT"
@@ -168,7 +169,7 @@ jobs:
           case "$KIND" in postgres|nginx|node) ;; *) exit 1 ;; esac
           readonly image="ghcr.io/lhsalas/pto-calendar-$KIND"
           readonly tag="$VERIFIED_TAG"
-          [[ "$tag" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?-alpine3\.24(-slim)?-openssl-r2-[a-f0-9]{12}-[0-9]+-[0-9]+$ ]]
+          [[ "$tag" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?-alpine3\.24(-slim)?-openssl-3\.5\.10-r0-[a-f0-9]{12}-[0-9]+-[0-9]+$ ]]
           export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/base-image-registry.XXXXXX")
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
@@ -179,6 +180,11 @@ jobs:
             docker push "$image:$tag-$arch" | tee "$RUNNER_TEMP/$arch-push.log"
             digest=$(sed -nE "s/^$tag-$arch: digest: (sha256:[0-9a-f]{64}) size: [0-9]+$/\1/p" "$RUNNER_TEMP/$arch-push.log")
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            expected=$(cat "$RUNNER_TEMP/$arch-verified-config-id")
+            [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
+            docker buildx imagetools inspect --raw "$image@$digest" |
+              jq -e --arg expected "$expected" '.schemaVersion == 2 and
+                .config.digest == $expected and (.layers | type == "array" and length > 0)' >/dev/null
             digests[$arch]=$digest
           done
           docker buildx imagetools create --tag "$image:$tag" \

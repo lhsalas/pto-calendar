@@ -6,23 +6,23 @@ images patched for `CVE-2026-124709`. This directory deliberately performs
 threshold change, or workflow edit**. The CI publisher owns upload and must
 keep deployment **OFF**.
 
-| Image                       | Immutable base                                                                                    | Patched packages                    |
-| --------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| `pto-nginx-verified:<arch>` | `nginx:1.30-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900`  | `libcrypto3` / `libssl3` `3.5.9-r2` |
-| `pto-node-verified:<arch>`  | `node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c` | `libcrypto3` / `libssl3` `3.5.9-r2` |
+| Image                       | Immutable base                                                                                    | Patched packages                     |
+| --------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `pto-nginx-verified:<arch>` | `nginx:1.30-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900`  | `libcrypto3` / `libssl3` `3.5.10-r0` |
+| `pto-node-verified:<arch>`  | `node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c` | `libcrypto3` / `libssl3` `3.5.10-r0` |
 
 Both bases are the immutable Docker Official multi-arch indexes observed on
 2026-12-01 and both select the native Alpine `3.24.4` child. The official
 Nginx image still ships `libcrypto3`/`libssl3 3.5.9-r1` and the official Node
 image still ships `3.5.9-r0`; the Alpine 3.23 Node image lacks the finding in
 the feed but still ships `3.5.9-r0`, which is not evidence of a fix. Alpine
-3.24 publishes the signed `3.5.9-r2` pair for both architectures, so each
+3.24 publishes the signed `3.5.10-r0` pair for both architectures, so each
 derivative upgrades only that pair from the base's already configured signed
 Alpine repository. No package, repository, key, URL, or toolchain is added or
 replaced. Everything else in each image is unchanged upstream content.
 
 The APK upgrade patches only the OS `libcrypto3`/`libssl3` packages to
-`3.5.9-r2`. Node's official musl build statically links its own OpenSSL
+`3.5.10-r0`. Node's official musl build statically links its own OpenSSL
 `3.5.9`; this change does not patch that bundle, and neither OpenSSL backport
 is present in the official v24.23.0 source. The native Node runtime check
 requires the pinned official binary to report both Node QUIC feature flags as
@@ -103,7 +103,7 @@ The exact success shape is:
   "versions": {
     "alpine": "3.24.4",
     "nginx": "1.30.8",
-    "openssl": "3.5.9-r2"
+    "openssl": "3.5.10-r0"
   },
   "scan": {
     "tool": "trivy",
@@ -130,7 +130,7 @@ The exact success shape is:
 ```
 
 For the Node image, `versions` is
-`{"alpine":"3.24.4","node":"24.23.0","openssl":"3.5.9-r2"}`, the tag is
+`{"alpine":"3.24.4","node":"24.23.0","openssl":"3.5.10-r0"}`, the tag is
 `pto-node-verified:<arch>`, and the base reference is the pinned Node index.
 Architecture-specific values are `arm64`/`linux/arm64` when run natively on
 ARM64.
@@ -153,7 +153,7 @@ The script fails closed unless all of the following pass:
 - The built image is native architecture, has a different config ID from the
   base, and its `/etc/apk/world` is byte-identical to the base.
 - The installed inventory is exactly the base inventory with **only** the
-  `libcrypto3` and `libssl3` lines replaced by `3.5.9-r2` (21/19 packages, the
+  `libcrypto3` and `libssl3` lines replaced by `3.5.10-r0` (21/19 packages, the
   old versions absent).
 - Image runtime config is unchanged from the base: entrypoint, command, env,
   user, working directory, exposed ports, volumes, stop signal/timeout and
@@ -195,7 +195,7 @@ The script fails closed unless all of the following pass:
 - The raw report is structurally complete: valid schema/artifact type, matching
   image ID, native architecture, Alpine `3.24.4`, no result errors, no
   `ExperimentalModifiedFindings` anywhere (even empty), exactly one Alpine OS
-  result, the expected package count, the `3.5.9-r2` inventory in both the
+  result, the expected package count, the `3.5.10-r0` inventory in both the
   installed and raw views, and every finding has a non-empty
   `VulnerabilityID`/`PkgName`/`InstalledVersion` and a known severity;
   `FixedVersion` is a string when present (absent or empty is legal and
@@ -216,7 +216,7 @@ The script fails closed unless all of the following pass:
 - **Base**: immutable Docker Official multi-arch index; the native Docker
   engine selects its own child. No architecture-specific child substitution,
   tag fallback, or emulation.
-- **OpenSSL**: only `libcrypto3` and `libssl3` are upgraded to `3.5.9-r2`
+- **OpenSSL**: only `libcrypto3` and `libssl3` are upgraded to `3.5.10-r0`
   through the base's signed Alpine v3.24 main repository. No
   `--allow-untrusted`, no extra repository, no arbitrary `apk upgrade`. The
   exact packages are retained in the image's provenance directory and verified
@@ -237,7 +237,7 @@ secrets), malformed findings, `ExperimentalModifiedFindings` at any level (even
 empty), a `fixed` status without a fixed version, missing DB metadata, or
 inventory/identity mismatch. The verifier was tightened after a fresh database
 found `CVE-2026-124709` (HIGH) in the base `libcrypto3`/`libssl3` packages;
-these candidates pin the signed `3.5.9-r2` pair. If fresh data later finds
+these candidates pin the signed `3.5.10-r0` pair. If fresh data later finds
 another blocker, validation fails and emits no artifacts. Do not waive, ignore,
 or downgrade the check.
 
@@ -286,7 +286,7 @@ diagnosis and is not part of the publication set.
   libraries are mapped, but it does not perform a TLS handshake (the slim image
   has no `openssl` CLI and no certificate fixture is added).
 - Node's official musl build statically links its own OpenSSL (`3.5.9`). This
-  change patches only the OS `libcrypto3`/`libssl3` packages to `3.5.9-r2`; it
+  change patches only the OS `libcrypto3`/`libssl3` packages to `3.5.10-r0`; it
   does not modify that bundled library, and neither OpenSSL backport is present
   in the official v24.23.0 source.
   [#329](https://github.com/lhsalas/pto-calendar/issues/329) tracks the bundled
