@@ -45,6 +45,8 @@ async function login(page: Page, email: string, password: string): Promise<void>
   await expect(page.getByRole('heading', { name: /calendar/i })).toBeVisible();
 }
 
+test.use({ serviceWorkers: 'block' });
+
 test.describe('Sprint 4 — list view', () => {
   test.describe.configure({ retries: 0 });
   test('switching to list shows upcoming PTOs, clicking a row opens the modal, editing updates the row', async ({
