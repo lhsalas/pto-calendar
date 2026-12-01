@@ -6,6 +6,19 @@ export const EXPIRY = '2026-12-15';
 const severities = ['UNKNOWN', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 const blocking = (finding) =>
   ['HIGH', 'CRITICAL'].includes(finding.severity) && Boolean(finding.fixedVersion);
+// The scanner's existing warning-only class: HIGH/CRITICAL without any
+// reported fix. Boolean() is deliberate; a whitespace-only FixedVersion stays
+// blocking exactly as before.
+const warningOnly = (finding) =>
+  ['HIGH', 'CRITICAL'].includes(finding.severity) && !finding.fixedVersion;
+const projectWarnings = (list) =>
+  list.filter(warningOnly).map((finding) => ({
+    id: finding.id,
+    package: finding.package,
+    target: finding.target,
+    installedVersion: finding.installedVersion,
+    severity: finding.severity,
+  }));
 
 function object(value, label) {
   assert.ok(value && typeof value === 'object' && !Array.isArray(value), `malformed ${label}`);
@@ -279,7 +292,7 @@ function validateReportEnvelope(report) {
   assert.ok(Array.isArray(report.Results), 'malformed report Results');
 }
 
-function validateReport(image, report, entry) {
+function validateRawReport(image, report) {
   validateReportEnvelope(report);
   assert.equal(report.SchemaVersion, 2, 'unsupported Trivy report schema');
   assert.equal(report.ArtifactType, 'container_image');
@@ -305,6 +318,17 @@ function validateReport(image, report, entry) {
     assert.ok(!targets.has(result.Target), 'duplicate report target');
     targets.add(result.Target);
   }
+}
+
+function assertRawUnsuppressed(report) {
+  assert.ok(
+    report.Results.every((result) => !result.ExperimentalModifiedFindings?.length),
+    'raw report must not suppress findings',
+  );
+}
+
+function validateReport(image, report, entry) {
+  validateRawReport(image, report);
   for (const target of entry.targets) {
     const result = report.Results.find((candidate) => candidate.Target === target);
     assert.ok(
@@ -368,6 +392,40 @@ function findings(report, suppressed = false, legacySource) {
   return entries;
 }
 
+// Policy-independent warning evidence from a strict, unsuppressed raw report.
+// This must run before conversion/policy so verified warnings survive later
+// failures; it never changes acceptance or exit decisions.
+export function rawWarningOnly(image, report) {
+  validateRawReport(image, report);
+  assertRawUnsuppressed(report);
+  for (const result of report.Results) {
+    for (const secret of result.Secrets ?? []) {
+      assert.ok(severities.includes(secret.Severity), 'unknown secret severity');
+    }
+  }
+  return projectWarnings(findings(report));
+}
+
+// Expected-inventory coverage is separate from warning observation: only this
+// full, policy-bound validation may mark raw warning coverage verified. Call it
+// only after rawWarningOnly(image, raw) succeeds; it never influences
+// acceptance or exit decisions.
+export function verifyRawInventory(image, raw, policy, today) {
+  try {
+    validatePolicy(policy, today);
+  } catch {
+    return { status: 'incomplete', reason: 'policy invalid or expired' };
+  }
+  const entry = policy.images.find((candidate) => candidate.image === image);
+  if (!entry) return { status: 'incomplete', reason: 'image missing from policy inventory' };
+  try {
+    validateReport(image, raw, entry);
+  } catch {
+    return { status: 'incomplete', reason: 'expected inventory coverage missing' };
+  }
+  return { status: 'verified' };
+}
+
 export function evaluateImage(image, raw, legacy, policy, legacySource, today) {
   validatePolicy(policy, today);
   const entry = policy.images.find((candidate) => candidate.image === image);
@@ -379,10 +437,7 @@ export function evaluateImage(image, raw, legacy, policy, legacySource, today) {
     legacy.Metadata.ImageID,
     'converted image identity differs from raw',
   );
-  assert.ok(
-    raw.Results.every((result) => !result.ExperimentalModifiedFindings?.length),
-    'raw report must not suppress findings',
-  );
+  assertRawUnsuppressed(raw);
   const all = findings(raw);
   const remaining = findings(legacy);
   const ignored = findings(legacy, true, legacySource);
@@ -435,6 +490,9 @@ export function evaluateImage(image, raw, legacy, policy, legacySource, today) {
   return {
     image,
     rawBlocking: all.filter(blocking).length,
+    // Raw, unfiltered HIGH/CRITICAL findings the scanner reports without a
+    // FixedVersion. They never affect exit status; the runner surfaces them.
+    warningOnly: projectWarnings(all),
     accepted,
     legacyAccepted: ignored.filter(blocking),
     rejected,

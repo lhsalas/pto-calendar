@@ -69,7 +69,8 @@ const compose = readFileSync(files.compose, 'utf8');
 const caddy = readFileSync(files.caddy, 'utf8');
 
 console.log('\nOCI runtime contract:');
-check('Compose uses PostgreSQL 16 digest', /postgres:16-alpine@sha256:[0-9a-f]{64}/.test(compose));
+check('Compose uses the reviewed PostgreSQL 16 package by immutable digest',
+  /^\s+image: ghcr\.io\/lhsalas\/pto-calendar-postgres:16\.\d+-alpine3\.24-openssl-3\.5\.10-r0-[0-9a-f]{12}-[0-9]+-[0-9]+@sha256:[0-9a-f]{64}$/m.test(compose));
 check('Compose uses Caddy digest', /caddy:2-alpine@sha256:[0-9a-f]{64}/.test(compose));
 check('Compose trusts exactly two proxy hops', /TRUST_PROXY_HOPS:\s+['"]2['"]/.test(compose));
 check('Compose requires Upstash Redis URL', /RATE_LIMIT_REDIS_URL:\s+\$\{RATE_LIMIT_REDIS_URL:\?/.test(compose));

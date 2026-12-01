@@ -60,7 +60,8 @@ check('backend uses secure lax host cookies', /COOKIE_SECURE: 'true'[\s\S]*?COOK
 check('backend uses the Upstash URL', /RATE_LIMIT_REDIS_URL: \$\{RATE_LIMIT_REDIS_URL:\?/.test(compose));
 check('backend trusts Caddy and nginx', /TRUST_PROXY_HOPS: '2'/.test(compose));
 check('production image bases are digest-pinned',
-  /postgres:16-alpine@sha256:[0-9a-f]{64}/.test(compose) && /caddy:2-alpine@sha256:[0-9a-f]{64}/.test(compose));
+  /^\s+image: ghcr\.io\/lhsalas\/pto-calendar-postgres:16\.\d+-alpine3\.24-openssl-3\.5\.10-r0-[0-9a-f]{12}-[0-9]+-[0-9]+@sha256:[0-9a-f]{64}$/m.test(compose) &&
+  /caddy:2-alpine@sha256:[0-9a-f]{64}/.test(compose));
 
 const inlineScript = indexHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 if (inlineScript !== undefined) {
