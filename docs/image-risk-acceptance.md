@@ -90,11 +90,27 @@ not cleared or reused.
   threshold, expired policy, missing/malformed reports and scanner/conversion
   failures fail the job. Individual scan failures do not stop later images.
   Enumeration errors fail rather than becoming an empty successful scan.
-- `summary.json` records all temporary/legacy accepted and rejected tuples.
-  `accepted-risk.md`, CI logs and the job summary say **accepted risk, NOT
-  remediated**. CI always attempts to upload the `production-image-security`
-  artifact, including failed-run evidence, for 30 days under existing read
-  permissions. All eleven CI jobs, npm audits and coverage gates remain required.
+- `summary.json` records all temporary/legacy accepted and rejected tuples, a
+  per-image `warningOnly` list when raw observation succeeded, and a top-level
+  `warningEvidence` block for every enumerated image (`status`, `images`,
+  `warnings`, `rendered`, `omitted`). Positive warning observations are collected from each
+  strict-validated, unsuppressed raw report before conversion and policy and
+  remain visible even if expected inventory, conversion or policy fails. An
+  image's coverage is marked `verified` only after a valid, matching policy
+  entry passes the unchanged full `validateReport` target and
+  package/version/path inventory check; missing/malformed/expired policy,
+  unknown digests, missing targets, missing/empty `Packages` or missing
+  expected tuples leave coverage **incomplete**, with observations retained and
+  no unqualified "none" result. These findings do not block because the scanner
+  reports no fix; `accepted-risk.md`, CI logs and the job summary list their
+  image, target, package, installed version and advisory as **not remediated**,
+  tracked in #247, and still say **accepted risk, NOT remediated**. The step
+  summary renders a bounded number of rows and per-field values, reports any
+  overflow count explicitly, and points to `summary.json` and the unfiltered
+  `production-image-security` artifact for full details. CI always attempts to
+  upload that artifact, including failed-run evidence, for 30 days under
+  existing read permissions. All eleven CI jobs, npm audits and coverage gates
+  remain required.
 
 For an offline repeat of already reviewed local evidence, share one existing
 Trivy cache using `TRIVY_CACHE_DIR`; use `TRIVY_SKIP_DB_UPDATE=true` and

@@ -17,7 +17,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { evaluateImage, validatePolicy } from '../security/image-risk-policy.mjs';
+import {
+  evaluateImage,
+  rawWarningOnly,
+  validatePolicy,
+  verifyRawInventory,
+} from '../security/image-risk-policy.mjs';
 import { productionImages } from '../security/production-images.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -913,6 +918,156 @@ test('global threshold stays HIGH/CRITICAL with a published fix', () => {
   );
 });
 
+for (const [label, fixedVersion] of [
+  ['absent', undefined],
+  ['empty', ''],
+]) {
+  test(`HIGH/CRITICAL ${label} FixedVersion is warning-only, never blocking`, () => {
+    const raw = clone(report);
+    const warning = { ...finding, VulnerabilityID: 'CVE-2026-116587' };
+    if (fixedVersion === undefined) delete warning.FixedVersion;
+    else warning.FixedVersion = fixedVersion;
+    raw.Results[0].Vulnerabilities.push(warning);
+    const result = evaluate(raw);
+    assert.equal(result.rawBlocking, 1);
+    assert.equal(result.accepted.length, 1);
+    assert.equal(result.rejected.length, 0);
+    assert.deepEqual(result.warningOnly, [
+      {
+        id: 'CVE-2026-116587',
+        package: 'undici',
+        target,
+        installedVersion: '6.28.0',
+        severity: 'HIGH',
+      },
+    ]);
+  });
+}
+
+test('warning-only includes CRITICAL but not lower severities without a fix', () => {
+  const raw = clone(report);
+  raw.Results[0].Vulnerabilities.push(
+    { ...finding, VulnerabilityID: 'CVE-2026-116588', Severity: 'CRITICAL', FixedVersion: '' },
+    { ...finding, VulnerabilityID: 'CVE-2026-116589', Severity: 'MEDIUM', FixedVersion: '' },
+    { ...finding, VulnerabilityID: 'CVE-2026-116590', Severity: 'LOW', FixedVersion: '' },
+  );
+  assert.deepEqual(
+    evaluate(raw).warningOnly.map((item) => item.id),
+    ['CVE-2026-116588'],
+  );
+});
+
+test('unexpected whitespace-only FixedVersion stays blocking and is not warning-only', () => {
+  const raw = clone(report);
+  raw.Results[0].Vulnerabilities[0].FixedVersion = '   ';
+  const result = evaluate(raw);
+  assert.equal(result.rawBlocking, 1);
+  assert.deepEqual(result.warningOnly, []);
+});
+
+test('warning-only exposes raw findings that legacy conversion suppresses', () => {
+  const raw = clone(report);
+  const old = { ...finding, VulnerabilityID: 'CVE-2026-19534', FixedVersion: '' };
+  raw.Results[0].Vulnerabilities.push(old);
+  const legacy = clone(report);
+  legacy.Results[0].ExperimentalModifiedFindings = [
+    { Type: 'vulnerability', Status: 'ignored', Source: legacySource, Finding: old },
+  ];
+  const result = evaluate(raw, legacy);
+  assert.equal(result.rawBlocking, 1);
+  assert.equal(result.legacyAccepted.length, 0);
+  assert.deepEqual(
+    result.warningOnly.map((item) => item.id),
+    ['CVE-2026-19534'],
+  );
+});
+
+test('raw warning evidence is policy-independent, strict and read-only', () => {
+  const raw = clone(report);
+  raw.Results[0].Vulnerabilities.push({
+    ...finding,
+    VulnerabilityID: 'CVE-2026-116587',
+    FixedVersion: '',
+  });
+  const before = JSON.stringify(raw);
+  assert.deepEqual(
+    rawWarningOnly(image, raw).map((item) => item.id),
+    ['CVE-2026-116587'],
+  );
+  assert.equal(JSON.stringify(raw), before);
+
+  const suppressed = clone(raw);
+  suppressed.Results[0].ExperimentalModifiedFindings = [{}];
+  assert.throws(() => rawWarningOnly(image, suppressed), /must not suppress/);
+
+  const malformed = clone(raw);
+  delete malformed.Metadata.RepoDigests;
+  assert.throws(() => rawWarningOnly(image, malformed));
+
+  const withSecret = clone(raw);
+  withSecret.Results.push(clone(secretResult));
+  assert.deepEqual(
+    rawWarningOnly(image, withSecret).map((item) => item.id),
+    ['CVE-2026-116587'],
+  );
+  withSecret.Results[1].Secrets[0].Severity = 'NONE';
+  assert.throws(() => rawWarningOnly(image, withSecret), /unknown secret severity/);
+});
+
+test('raw inventory coverage requires the full expected policy inventory', () => {
+  const raw = clone(report);
+  assert.deepEqual(verifyRawInventory(image, raw, policy, '2026-11-15'), { status: 'verified' });
+  for (const [label, mutate] of [
+    [
+      'missing packages',
+      (candidate) => {
+        delete candidate.Results[0].Packages;
+      },
+    ],
+    [
+      'empty packages',
+      (candidate) => {
+        candidate.Results[0].Packages = [];
+      },
+    ],
+    [
+      'missing target',
+      (candidate) => {
+        candidate.Results[0].Target = 'unrelated-target';
+      },
+    ],
+    [
+      'missing tuple',
+      (candidate) => {
+        candidate.Results[0].Packages[0].Version = '6.29.0';
+      },
+    ],
+  ]) {
+    const changed = clone(raw);
+    mutate(changed);
+    assert.deepEqual(
+      verifyRawInventory(image, changed, policy, '2026-11-15'),
+      { status: 'incomplete', reason: 'expected inventory coverage missing' },
+      label,
+    );
+  }
+  assert.deepEqual(verifyRawInventory(image, raw, committed, '2026-11-15'), {
+    status: 'incomplete',
+    reason: 'image missing from policy inventory',
+  });
+  assert.deepEqual(verifyRawInventory(image, raw, policy, '2026-12-15'), {
+    status: 'incomplete',
+    reason: 'policy invalid or expired',
+  });
+  assert.deepEqual(
+    verifyRawInventory(image, raw, { ...policy, owner: 'someone else' }, '2026-11-15'),
+    {
+      status: 'incomplete',
+      reason: 'policy invalid or expired',
+    },
+  );
+});
+
 test('expiry starts at 00:00 UTC; approval and expiry cannot silently move', () => {
   validatePolicy(policy, '2026-12-14');
   for (const today of ['2026-11-14', '2026-12-15', '2027-01-01']) {
@@ -1310,6 +1465,18 @@ if (args[0] === 'image') {
   assert.ok(args.includes('--ignore-unfixed=false'));
   const reference = args.at(-1);
   const raw = JSON.parse(readFileSync('reports.json'))[reference];
+  const addWarning = (fixedVersion, overrides = {}) => {
+    const warning = {
+      VulnerabilityID: 'CVE-2026-116587',
+      PkgName: 'undici',
+      PkgPath: 'usr/local/lib/node_modules/npm/node_modules/undici/package.json',
+      InstalledVersion: '6.28.0',
+      Severity: 'HIGH',
+      ...overrides,
+    };
+    if (fixedVersion !== undefined) warning.FixedVersion = fixedVersion;
+    raw.Results[0].Vulnerabilities.push(warning);
+  };
   if (reference.startsWith('fixture:')) {
     if (mode === 'missing-report') process.exit(0);
     if (mode === 'malformed-report') {
@@ -1317,6 +1484,62 @@ if (args[0] === 'image') {
       process.exit(0);
     }
     if (mode === 'new-advisory') raw.Results[0].Vulnerabilities[0].VulnerabilityID = 'CVE-2026-999999';
+    if (mode === 'warning-missing-fixed') addWarning();
+    if (mode === 'warning-empty-fixed') addWarning('');
+    if (mode === 'warning-convert-error') addWarning();
+    if (mode === 'warning-mixed-new') {
+      addWarning('');
+      raw.Results[0].Vulnerabilities[0].VulnerabilityID = 'CVE-2026-999999';
+    }
+    if (mode === 'warning-secret') {
+      addWarning();
+      raw.Results.push({
+        Target: 'settings.py',
+        Class: 'secret',
+        Secrets: [
+          {
+            RuleID: 'schema-test-rule',
+            Category: 'general',
+            Severity: 'HIGH',
+            Title: 'Synthetic schema test marker (not credentials)',
+            StartLine: 1,
+            EndLine: 1,
+            Code: { Lines: [{ Number: 1, Content: 'SYNTHETIC_SECRET_CODE_9f3c' }] },
+            Match: 'SYNTHETIC_SECRET_MATCH_9f3c',
+          },
+        ],
+      });
+    }
+    if (mode === 'warning-overflow') {
+      const longName = 'x'.repeat(2000);
+      for (let index = 0; index < 150; index += 1) {
+        addWarning('', {
+          VulnerabilityID: 'CVE-2026-' + (200000 + index),
+          PkgName: longName,
+          InstalledVersion: '6.28.' + index,
+        });
+      }
+    }
+    if (mode === 'warning-missing-packages') {
+      addWarning();
+      delete raw.Results[0].Packages;
+    }
+    if (mode === 'warning-empty-packages') {
+      addWarning();
+      raw.Results[0].Packages = [];
+    }
+    if (mode === 'warning-missing-target') {
+      addWarning();
+      raw.Results[0].Target = 'unrelated-target';
+    }
+    if (mode === 'warning-missing-tuple') {
+      addWarning();
+      raw.Results[0].Packages[0].Version = '6.29.0';
+    }
+    if (mode === 'missing-packages') delete raw.Results[0].Packages;
+    if (mode === 'empty-packages') raw.Results[0].Packages = [];
+    if (mode === 'missing-target') raw.Results[0].Target = 'unrelated-target';
+    if (mode === 'missing-tuple') raw.Results[0].Packages[0].Version = '6.29.0';
     if (mode === 'identity-missing') delete raw.Metadata.RepoDigests;
     if (mode === 'identity-mismatch') raw.Metadata.RepoDigests = ['fixture@sha256:' + 'f'.repeat(64)];
     if (mode === 'schema-unsupported-type') raw.Results[0].Type = 'future-package-format';
@@ -1325,14 +1548,21 @@ if (args[0] === 'image') {
       delete raw.Results[0].Vulnerabilities;
     }
   }
+  if (mode === 'warning-scan-error' && !reference.startsWith('fixture:')) addWarning();
   writeFileSync(flag('--output'), JSON.stringify(raw));
   if (mode === 'scan-error' && reference.startsWith('fixture:')) process.exit(7);
+  if (mode === 'warning-scan-error' && reference.startsWith('fixture:')) process.exit(7);
 } else {
   assert.equal(args[0], 'convert');
   assert.ok(args.includes('--show-suppressed'));
   assert.ok(flag('--ignorefile').endsWith('.trivyignore.yaml'));
   const raw = JSON.parse(readFileSync(args.at(-1)));
-  if (mode === 'convert-error' && raw.ArtifactName.startsWith('fixture:')) process.exit(8);
+  if (
+    (mode === 'convert-error' || mode === 'warning-convert-error') &&
+    raw.ArtifactName.startsWith('fixture:')
+  ) {
+    process.exit(8);
+  }
   writeFileSync(flag('--output'), JSON.stringify(raw));
 }
 `,
@@ -1342,19 +1572,41 @@ if (args[0] === 'image') {
     'trivy-stub',
     `#!/bin/sh\nexec "${process.execPath}" "${join(directory, 'trivy-stub.mjs')}" "$@"\n`,
   );
+  // Test-only clock for the owner-approved expiry boundary; production dates
+  // are never changed.
+  put(
+    'date-preload.cjs',
+    `const RealDate = Date;
+const fixed = new RealDate('2026-12-15T00:00:00.000Z').getTime();
+global.Date = class extends RealDate {
+  constructor(...args) {
+    super(...(args.length === 0 ? [fixed] : args));
+  }
+  static now() {
+    return fixed;
+  }
+};
+`,
+  );
   const output = join(directory, 'evidence');
-  const run = (mode) =>
-    spawnSync(process.execPath, [join(directory, 'infra/security/scan-production-images.mjs')], {
-      cwd: directory,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        IMAGE_SCAN_OUTPUT: output,
-        TRIVY_BIN: join(directory, 'trivy-stub'),
-        IMAGE_RISK_TEST_MODE: mode ?? '',
-        GITHUB_STEP_SUMMARY: join(directory, 'step-summary.md'),
-      },
-    });
+  const run = (mode, options = {}) => {
+    const env = {
+      ...process.env,
+      IMAGE_SCAN_OUTPUT: output,
+      TRIVY_BIN: join(directory, 'trivy-stub'),
+      IMAGE_RISK_TEST_MODE: mode ?? '',
+      GITHUB_STEP_SUMMARY: join(directory, 'step-summary.md'),
+    };
+    if (options.fixedDate) {
+      env.NODE_OPTIONS =
+        `${env.NODE_OPTIONS ?? ''} --require ${join(directory, 'date-preload.cjs')}`.trim();
+    }
+    return spawnSync(
+      process.execPath,
+      [join(directory, 'infra/security/scan-production-images.mjs')],
+      { cwd: directory, encoding: 'utf8', env },
+    );
+  };
   chmodSync(join(directory, 'trivy-stub'), 0o700);
   const calls = () =>
     readFileSync(join(directory, 'calls.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
@@ -1362,20 +1614,38 @@ if (args[0] === 'image') {
   return { directory, output, put, acceptance, savePolicy, run, calls, summary };
 }
 
+function warningEvidenceOf(f, target = image) {
+  return f.summary().warningEvidence.images.find((item) => item.image === target);
+}
+
 test('runner retains complete evidence, logs and conspicuous accepted-risk summaries', (t) => {
   const f = fixture(t);
   const result = f.run();
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(f.summary().passedPolicy, true);
+  const summary = f.summary();
+  assert.equal(summary.passedPolicy, true);
+  assert.deepEqual(Object.keys(summary.warningEvidence).sort(), [
+    'images',
+    'omitted',
+    'rendered',
+    'status',
+    'warnings',
+  ]);
+  assert.equal(summary.warningEvidence.status, 'complete');
+  assert.equal(summary.warningEvidence.warnings, 0);
+  assert.equal(summary.warningEvidence.rendered, 0);
+  assert.equal(summary.warningEvidence.omitted, 0);
   assert.deepEqual(
-    f.summary().images.map((item) => item.accepted.length),
+    summary.images.map((item) => item.accepted.length),
     [1, 0],
   );
   assert.match(result.stdout, /accepted risk, NOT remediated/);
-  assert.match(
-    readFileSync(join(f.directory, 'step-summary.md'), 'utf8'),
-    /#247 stays OPEN, priority:high/,
-  );
+  const stepSummary = readFileSync(join(f.directory, 'step-summary.md'), 'utf8');
+  assert.match(stepSummary, /#247 stays OPEN, priority:high/);
+  assert.match(stepSummary, /None reported in the validated raw reports/);
+  assert.doesNotMatch(stepSummary, /Warning coverage is \*\*INCOMPLETE\*\*/);
+  assert.equal(warningEvidenceOf(f, image).status, 'verified');
+  assert.equal(warningEvidenceOf(f, image).warningOnly.length, 0);
   for (const prefix of ['00', '01']) {
     for (const suffix of ['raw.json', 'legacy.json', 'scan.log', 'convert.log']) {
       assert.ok(existsSync(join(f.output, `${prefix}-${suffix}`)));
@@ -1418,6 +1688,398 @@ for (const mode of [
     );
   });
 }
+
+for (const mode of ['warning-missing-fixed', 'warning-empty-fixed']) {
+  test(`runner keeps ${mode} non-blocking and publishes safe warning details`, (t) => {
+    const f = fixture(t);
+    const result = f.run(mode);
+    assert.equal(result.status, 0, result.stderr);
+    const summary = f.summary();
+    assert.equal(summary.passedPolicy, true);
+    const scanned = summary.images.find((item) => item.image === image);
+    assert.equal(scanned.rawBlocking, 1);
+    assert.equal(scanned.accepted.length, 1);
+    assert.equal(scanned.rejected.length, 0);
+    assert.deepEqual(scanned.warningOnly, [
+      {
+        id: 'CVE-2026-116587',
+        package: 'undici',
+        target,
+        installedVersion: '6.28.0',
+        severity: 'HIGH',
+      },
+    ]);
+    assert.deepEqual(warningEvidenceOf(f).warningOnly, scanned.warningOnly);
+    assert.equal(summary.warningEvidence.status, 'complete');
+    for (const output of [
+      result.stdout,
+      readFileSync(join(f.directory, 'step-summary.md'), 'utf8'),
+      readFileSync(join(f.output, 'accepted-risk.md'), 'utf8'),
+    ]) {
+      assert.match(output, /Warning-only HIGH\/CRITICAL findings/);
+      assert.match(output, /no fixed version reported by scanner/);
+      assert.match(output, /NOT remediated/);
+      assert.match(output, /#247/);
+      assert.ok(output.includes(image));
+      assert.ok(output.includes(target));
+      assert.ok(output.includes('CVE-2026-116587'));
+      assert.ok(output.includes('6.28.0'));
+    }
+    assert.ok(existsSync(join(f.output, '00-raw.json')));
+  });
+}
+
+test('a new fixable finding still fails while warning-only findings stay reported', (t) => {
+  const f = fixture(t);
+  const result = f.run('warning-mixed-new');
+  assert.equal(result.status, 1, result.stderr);
+  const summary = f.summary();
+  assert.equal(summary.passedPolicy, false);
+  const scanned = summary.images.find((item) => item.image === image);
+  assert.deepEqual(
+    scanned.rejected.map((item) => item.id),
+    ['CVE-2026-999999'],
+  );
+  assert.equal(scanned.warningOnly.length, 1);
+  assert.equal(summary.warningEvidence.status, 'complete');
+  assert.equal(warningEvidenceOf(f).status, 'verified');
+  assert.equal(warningEvidenceOf(f).warningOnly.length, 1);
+  const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+  assert.match(markdown, /Policy result: \*\*FAIL/);
+  assert.match(markdown, /rejected=1/);
+  assert.match(markdown, /no fixed version reported by scanner/);
+});
+
+test('a HIGH secret still fails while warning-only findings stay reported', (t) => {
+  const f = fixture(t);
+  const result = f.run('warning-secret');
+  assert.equal(result.status, 1, result.stderr);
+  const summary = f.summary();
+  const scanned = summary.images.find((item) => item.image === image);
+  assert.equal(scanned.warningOnly.length, 1);
+  assert.deepEqual(
+    scanned.rejected.map((item) => item.kind),
+    ['secret'],
+  );
+  assert.doesNotMatch(JSON.stringify(scanned), /"(?:Match|Code)"/);
+  assert.match(result.stdout, /no fixed version reported by scanner/);
+  const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+  assert.match(markdown, /Policy result: \*\*FAIL/);
+  const printed = [
+    JSON.stringify(summary),
+    result.stdout,
+    markdown,
+    readFileSync(join(f.directory, 'step-summary.md'), 'utf8'),
+  ].join('\n');
+  assert.doesNotMatch(printed, /SYNTHETIC_SECRET_MATCH_9f3c/);
+  assert.doesNotMatch(printed, /SYNTHETIC_SECRET_CODE_9f3c/);
+});
+
+test('a scan error still fails and other images keep warning-only findings visible', (t) => {
+  const f = fixture(t);
+  const result = f.run('warning-scan-error');
+  assert.equal(result.status, 1, result.stderr);
+  const summary = f.summary();
+  assert.equal(summary.passedPolicy, false);
+  assert.equal(summary.errors.length, 1);
+  assert.match(summary.errors[0].error, /failed/);
+  const scanned = summary.images.find((item) => item.image === otherImage);
+  assert.equal(scanned.warningOnly.length, 1);
+  assert.equal(summary.warningEvidence.status, 'incomplete');
+  const evidence = summary.warningEvidence.images.find((item) => item.image === image);
+  assert.equal(evidence.status, 'incomplete');
+  assert.equal(evidence.reason, 'raw scan did not complete');
+  assert.equal(evidence.warningOnly, undefined);
+  const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+  assert.match(markdown, /Policy result: \*\*FAIL/);
+  assert.match(markdown, /- ERROR/);
+  assert.match(markdown, /no fixed version reported by scanner/);
+  assert.match(markdown, /Warning coverage is \*\*INCOMPLETE\*\*/);
+  assert.doesNotMatch(markdown, /- None reported/);
+  assert.deepEqual(
+    f
+      .calls()
+      .filter((args) => args[0] === 'image')
+      .map((args) => args.at(-1)),
+    [image, otherImage],
+  );
+});
+
+test('warning-only summary, logs and Markdown stay single-line and safe', (t) => {
+  const f = fixture(t);
+  const reports = JSON.parse(readFileSync(join(f.directory, 'reports.json'), 'utf8'));
+  const base = reports[image].Results[0].Vulnerabilities[0];
+  reports[image].Results[0].Vulnerabilities.push({
+    ...base,
+    VulnerabilityID: 'CVE-2026-116587\n## injected',
+    PkgName: 'undici\r\n- injected ##[ :::',
+    InstalledVersion: '6.28.0\t`break`',
+    Severity: 'HIGH',
+    FixedVersion: '',
+  });
+  f.put('reports.json', JSON.stringify(reports));
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  const warning = f.summary().images.find((item) => item.image === image).warningOnly[0];
+  for (const value of Object.values(warning)) {
+    assert.doesNotMatch(value, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
+    assert.doesNotMatch(value, /##\[|::/);
+  }
+  const evidenceWarning = warningEvidenceOf(f).warningOnly[0];
+  for (const value of Object.values(evidenceWarning)) {
+    assert.doesNotMatch(value, /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/);
+    assert.doesNotMatch(value, /##\[|::/);
+  }
+  const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+  assert.doesNotMatch(markdown, /\n## injected/);
+  assert.doesNotMatch(markdown, /\n- injected/);
+  assert.match(markdown, /no fixed version reported by scanner/);
+  assert.doesNotMatch(result.stdout, /\n## injected/);
+  assert.doesNotMatch(result.stdout, /##\[|::/);
+});
+
+test('verified raw warnings survive same-image conversion failure', (t) => {
+  const f = fixture(t);
+  const result = f.run('warning-convert-error');
+  assert.equal(result.status, 1, result.stderr);
+  const summary = f.summary();
+  assert.equal(summary.warningEvidence.status, 'complete');
+  assert.equal(summary.warningEvidence.warnings, 1);
+  assert.equal(warningEvidenceOf(f).status, 'verified');
+  assert.equal(warningEvidenceOf(f).reason, undefined);
+  assert.equal(warningEvidenceOf(f).warningOnly.length, 1);
+  assert.equal(
+    summary.images.some((item) => item.image === image),
+    false,
+  );
+  assert.equal(
+    summary.images.some((item) => item.image === otherImage),
+    true,
+  );
+  assert.equal(summary.errors.length, 1);
+  const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+  assert.match(markdown, /no fixed version reported by scanner/);
+  assert.match(markdown, /- ERROR/);
+  assert.doesNotMatch(markdown, /- None reported/);
+  assert.match(result.stdout, /no fixed version reported by scanner/);
+});
+
+function assertWarningSurvivesPolicyFailure(f, result, reason) {
+  assert.equal(result.status, 1, result.stderr);
+  const summary = f.summary();
+  assert.equal(summary.passedPolicy, false);
+  assert.equal(summary.warningEvidence.status, 'incomplete');
+  assert.equal(summary.warningEvidence.warnings, 1);
+  assert.equal(warningEvidenceOf(f).status, 'incomplete');
+  assert.equal(warningEvidenceOf(f).reason, reason);
+  assert.equal(warningEvidenceOf(f).warningOnly.length, 1);
+  assert.equal(summary.images.length, 0);
+  assert.equal(summary.errors.length, 2);
+  const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+  assert.match(result.stdout, /no fixed version reported by scanner/);
+  assert.match(markdown, /Policy result: \*\*FAIL/);
+  assert.match(markdown, /Warning coverage is \*\*INCOMPLETE\*\*/);
+  assert.match(markdown, /no fixed version reported by scanner/);
+  assert.doesNotMatch(markdown, /- None reported/);
+  return summary;
+}
+
+test('observed raw warnings survive missing policy input', (t) => {
+  const f = fixture(t);
+  rmSync(join(f.directory, 'infra/security/image-risk-acceptances.json'));
+  assertWarningSurvivesPolicyFailure(
+    f,
+    f.run('warning-missing-fixed'),
+    'policy unavailable or malformed',
+  );
+});
+
+test('observed raw warnings survive malformed policy input', (t) => {
+  const f = fixture(t);
+  f.put('infra/security/image-risk-acceptances.json', '{not JSON');
+  assertWarningSurvivesPolicyFailure(
+    f,
+    f.run('warning-missing-fixed'),
+    'policy unavailable or malformed',
+  );
+});
+
+test('observed raw warnings survive the owner-approved expiry boundary', (t) => {
+  const f = fixture(t);
+  const result = f.run('warning-missing-fixed', { fixedDate: true });
+  const summary = assertWarningSurvivesPolicyFailure(f, result, 'policy invalid or expired');
+  assert.ok(summary.errors.every((item) => /expired or not yet authorized/.test(item.error)));
+});
+
+for (const mode of [
+  'warning-missing-packages',
+  'warning-empty-packages',
+  'warning-missing-target',
+  'warning-missing-tuple',
+]) {
+  test(`observed warnings survive incomplete expected inventory: ${mode}`, (t) => {
+    const f = fixture(t);
+    const result = f.run(mode);
+    assert.equal(result.status, 1, result.stderr);
+    const summary = f.summary();
+    assert.equal(summary.passedPolicy, false);
+    assert.equal(summary.warningEvidence.status, 'incomplete');
+    assert.equal(summary.warningEvidence.warnings, 1);
+    const evidence = warningEvidenceOf(f);
+    assert.equal(evidence.status, 'incomplete');
+    assert.equal(evidence.reason, 'expected inventory coverage missing');
+    assert.equal(evidence.warningOnly.length, 1);
+    assert.ok(
+      summary.errors.some(
+        (item) => item.image === image && /missing package coverage/.test(item.error),
+      ),
+    );
+    assert.equal(summary.errors.length, 1);
+    assert.equal(
+      summary.images.some((item) => item.image === otherImage),
+      true,
+    );
+    const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+    assert.match(result.stdout, /no fixed version reported by scanner/);
+    assert.match(markdown, /Warning coverage is \*\*INCOMPLETE\*\*/);
+    assert.match(markdown, /no fixed version reported by scanner/);
+    assert.doesNotMatch(markdown, /- None reported/);
+  });
+}
+
+for (const mode of ['missing-packages', 'empty-packages', 'missing-target', 'missing-tuple']) {
+  test(`incomplete expected inventory without warnings never says none: ${mode}`, (t) => {
+    const f = fixture(t);
+    const result = f.run(mode);
+    assert.equal(result.status, 1, result.stderr);
+    const summary = f.summary();
+    assert.equal(summary.warningEvidence.status, 'incomplete');
+    assert.equal(summary.warningEvidence.warnings, 0);
+    assert.equal(summary.warningEvidence.rendered, 0);
+    assert.equal(summary.warningEvidence.omitted, 0);
+    const evidence = warningEvidenceOf(f);
+    assert.equal(evidence.status, 'incomplete');
+    assert.equal(evidence.reason, 'expected inventory coverage missing');
+    assert.deepEqual(evidence.warningOnly, []);
+    assert.equal(summary.errors.length, 1);
+    assert.match(summary.errors[0].error, /missing package coverage/);
+    const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+    assert.match(markdown, /Warning coverage is \*\*INCOMPLETE\*\*/);
+    assert.doesNotMatch(markdown, /- .*: target .*package .*installed .*advisory/);
+    assert.doesNotMatch(markdown, /- None reported/);
+  });
+}
+
+test('unknown digest keeps observed warnings with incomplete coverage', (t) => {
+  const f = fixture(t);
+  f.acceptance.images.shift();
+  f.savePolicy();
+  const result = f.run('warning-missing-fixed');
+  assert.equal(result.status, 1, result.stderr);
+  const summary = f.summary();
+  assert.equal(summary.passedPolicy, false);
+  assert.equal(summary.warningEvidence.status, 'incomplete');
+  assert.equal(summary.warningEvidence.warnings, 1);
+  const evidence = warningEvidenceOf(f);
+  assert.equal(evidence.status, 'incomplete');
+  assert.equal(evidence.reason, 'image missing from policy inventory');
+  assert.equal(evidence.warningOnly.length, 1);
+  assert.ok(
+    summary.errors.some((item) => item.image === image && /no explicit review/.test(item.error)),
+  );
+  assert.equal(summary.errors.length, 1);
+  assert.equal(
+    summary.images.some((item) => item.image === otherImage),
+    true,
+  );
+  const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+  assert.match(result.stdout, /no fixed version reported by scanner/);
+  assert.match(markdown, /Warning coverage is \*\*INCOMPLETE\*\*/);
+  assert.match(markdown, /no fixed version reported by scanner/);
+  assert.doesNotMatch(markdown, /- None reported/);
+});
+
+for (const [label, prepare] of [
+  ['missing', (f) => rmSync(join(f.directory, 'infra/security/image-risk-acceptances.json'))],
+  ['malformed', (f) => f.put('infra/security/image-risk-acceptances.json', '{not JSON')],
+]) {
+  test(`policy ${label} without warnings is incomplete, not none`, (t) => {
+    const f = fixture(t);
+    prepare(f);
+    const result = f.run();
+    assert.equal(result.status, 1, result.stderr);
+    const summary = f.summary();
+    assert.equal(summary.warningEvidence.status, 'incomplete');
+    assert.equal(summary.warningEvidence.warnings, 0);
+    assert.equal(summary.warningEvidence.rendered, 0);
+    assert.equal(summary.warningEvidence.omitted, 0);
+    assert.equal(warningEvidenceOf(f).status, 'incomplete');
+    assert.equal(warningEvidenceOf(f).reason, 'policy unavailable or malformed');
+    assert.deepEqual(warningEvidenceOf(f).warningOnly, []);
+    assert.equal(summary.images.length, 0);
+    assert.equal(summary.errors.length, 2);
+    const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+    assert.match(markdown, /Warning coverage is \*\*INCOMPLETE\*\*/);
+    assert.doesNotMatch(markdown, /- None reported/);
+  });
+}
+
+for (const mode of ['missing-report', 'malformed-report']) {
+  test(`warning coverage is incomplete and never says none for ${mode}`, (t) => {
+    const f = fixture(t);
+    const result = f.run(mode);
+    assert.equal(result.status, 1, result.stderr);
+    const summary = f.summary();
+    assert.equal(summary.warningEvidence.status, 'incomplete');
+    assert.equal(warningEvidenceOf(f).status, 'incomplete');
+    assert.equal(warningEvidenceOf(f).reason, 'raw report missing or invalid');
+    assert.equal(warningEvidenceOf(f).warningOnly, undefined);
+    assert.equal(warningEvidenceOf(f, otherImage).status, 'verified');
+    assert.equal(warningEvidenceOf(f, otherImage).reason, undefined);
+    assert.equal(summary.warningEvidence.warnings, 0);
+    assert.equal(
+      summary.images.some((item) => item.image === otherImage),
+      true,
+    );
+    assert.equal(f.calls().filter((args) => args[0] === 'image').length, 2);
+    const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+    assert.match(markdown, /Warning coverage is \*\*INCOMPLETE\*\*/);
+    assert.doesNotMatch(markdown, /- None reported/);
+    assert.match(markdown, /summary\.json/);
+  });
+}
+
+test('step summary bounds rendered warnings while summary retains full evidence', (t) => {
+  const f = fixture(t);
+  const result = f.run('warning-overflow');
+  assert.equal(result.status, 0, result.stderr);
+  const summary = f.summary();
+  assert.equal(summary.warningEvidence.status, 'complete');
+  assert.equal(summary.warningEvidence.warnings, 150);
+  assert.ok(summary.warningEvidence.rendered > 0);
+  assert.ok(summary.warningEvidence.omitted > 0);
+  assert.equal(
+    summary.warningEvidence.rendered + summary.warningEvidence.omitted,
+    summary.warningEvidence.warnings,
+  );
+  assert.equal(warningEvidenceOf(f).warningOnly.length, 150);
+  const longName = 'x'.repeat(2000);
+  assert.ok(warningEvidenceOf(f).warningOnly.every((item) => item.package === longName));
+  assert.ok(JSON.stringify(summary).includes(longName));
+  const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+  const stepSummary = readFileSync(join(f.directory, 'step-summary.md'), 'utf8');
+  for (const output of [result.stdout, markdown, stepSummary]) {
+    assert.match(
+      output,
+      new RegExp(`\\*\\*${summary.warningEvidence.omitted}\\*\\* more warning-only`),
+    );
+    assert.match(output, /summary\.json/);
+    assert.match(output, /production-image-security/);
+    assert.doesNotMatch(output, /x{2000}/);
+  }
+  assert.ok(Buffer.byteLength(stepSummary, 'utf8') < 64 * 1024);
+  assert.equal(stepSummary, markdown);
+});
 
 for (const problem of ['unknown-digest', 'legacy-changed', 'policy-missing', 'policy-malformed']) {
   test(`runner blocks ${problem} without skipping later raw scans`, (t) => {
@@ -1463,8 +2125,14 @@ for (const source of [
     f.put('backend/Dockerfile', `${source}\n`);
     assert.throws(() => productionImages(f.directory), /production image/);
     assert.equal(f.run().status, 1);
-    assert.equal(f.summary().passedPolicy, false);
+    const summary = f.summary();
+    assert.equal(summary.passedPolicy, false);
+    assert.equal(summary.warningEvidence.status, 'incomplete');
+    assert.equal(summary.warningEvidence.images.length, 0);
     assert.equal(existsSync(join(f.directory, 'calls.jsonl')), false);
+    const markdown = readFileSync(join(f.output, 'accepted-risk.md'), 'utf8');
+    assert.match(markdown, /Warning coverage is \*\*INCOMPLETE\*\*/);
+    assert.doesNotMatch(markdown, /- None reported/);
   });
 }
 
