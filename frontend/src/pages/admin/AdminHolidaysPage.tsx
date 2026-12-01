@@ -5,6 +5,7 @@ import type { Holiday, SeedHolidayRequest } from '../../types/api';
 import { useAuth } from '../../context/useAuth';
 import { useToast } from '../../hooks/useToast';
 import { SignedInHeader } from '../../components/layout/SignedInHeader';
+import { SignedInPage } from '../../components/layout/SignedInPage';
 
 const SUPPORTED_COUNTRY_CODES: SeedHolidayRequest['countryCode'][] = ['US', 'MX', 'CO', 'CL'];
 const COUNTRY_LABELS: Record<SeedHolidayRequest['countryCode'], string> = {
@@ -132,9 +133,7 @@ export function AdminHolidaysPage(): JSX.Element {
   }
 
   return (
-    <div className="min-h-full bg-surface p-4 text-ink sm:p-6 lg:p-8 dark:bg-surface-dark dark:text-ink-dark">
-      <SignedInHeader title="Holidays" showBackToCalendar className="mb-6" />
-
+    <SignedInPage header={<SignedInHeader title="Holidays" showBackToCalendar className="mb-6" />}>
       <section className="mb-6 rounded-lg border border-border bg-surface-3 p-4 shadow-sm dark:border-border-dark dark:bg-surface-dark-3">
         <h2 className="mb-3 font-display text-base font-semibold">Seed defaults</h2>
         <p className="mb-3 text-sm text-ink-muted dark:text-ink-muted-dark">
@@ -273,6 +272,6 @@ export function AdminHolidaysPage(): JSX.Element {
           </ul>
         )}
       </section>
-    </div>
+    </SignedInPage>
   );
 }

@@ -138,7 +138,7 @@ export function TokenCard({ token, role, onRevoke }: TokenCardProps): JSX.Elemen
         <button
           type="button"
           onClick={() => onRevoke(token)}
-          className="min-h-11 rounded border border-border px-3 py-2 text-sm text-ink transition-colors duration-150 hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface dark:border-border-dark dark:text-ink-dark dark:hover:bg-surface-dark-2 dark:focus-visible:ring-offset-surface-dark"
+          className="min-h-11 max-w-full rounded border border-border px-3 py-2 text-sm text-ink [overflow-wrap:anywhere] transition-colors duration-150 hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface dark:border-border-dark dark:text-ink-dark dark:hover:bg-surface-dark-2 dark:focus-visible:ring-offset-surface-dark"
         >
           Revoke {token.name}
         </button>

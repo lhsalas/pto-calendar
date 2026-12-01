@@ -1055,6 +1055,13 @@ export function shutdown(signal: NodeJS.Signals, server: Server, prisma: PrismaC
 - Navigation is done with links and sign-out with a button; every control keeps the 44 px touch target (`min-h-11`) and the shared focus ring, and the header wraps without clipping or horizontal overflow at 360 px, including for a long signed-in name. The theme switcher clips its own overflow, so each of its options paints its focus indicator **inside** the segment; the unselected dark segment uses the lighter `accent-100`, because `accent-500` on `surface-dark-3` is too close to be seen.
 - The page introductions stay below the header: the Manage users intro, and the API access intro with its **CLI and local MCP setup** jump link (`#cli-setup`).
 
+### 11.2b Shared signed-in page layout (#319)
+
+- The four signed-in routes render through one shared shell, `SignedInPage` (`frontend/src/components/layout/SignedInPage.tsx`). It is presentational only — no routing, no session, no data — and it owns the page background, the foreground and the responsive gutters `p-4 sm:p-6 lg:p-8`, so every route starts and ends at the same edges (16/24/32 px at 360/768/1440 px).
+- The shell takes a `header` slot, rendered as given so a route keeps its banner, and the page body as `children`, rendered in one sibling `<main>`, so every signed-in route keeps exactly one content landmark. Calendar and Holidays keep their current dimensions: the wrapper classes are the ones they already used.
+- The page-wide centered caps are gone: Manage users (`max-w-3xl`) and API access (`max-w-4xl`) use the available content width, and their primary sections share the gutters of the banner. Narrower measures stay where they belong — `max-w-2xl` on explanatory copy, `max-w-lg` on the token dialogs.
+- Long data wraps instead of pushing the page sideways: a user row keeps its **Reset password** action reachable (`min-w-0` on the text block, a breakable name, a breakable address), a setup-link row keeps its **Copy** action next to the field, and the token revoke button wraps a long token name. The pages scroll normally and no page hides its horizontal overflow.
+
 ### 11.3 State requirements
 Frontend state should track:
 - current authenticated user

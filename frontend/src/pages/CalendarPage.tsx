@@ -11,6 +11,7 @@ import { UpcomingPtoList } from '../components/pto/UpcomingPtoList';
 import { CalendarHeader } from '../components/calendar/CalendarHeader';
 import { MonthGrid } from '../components/calendar/MonthGrid';
 import { SignedInHeader } from '../components/layout/SignedInHeader';
+import { SignedInPage } from '../components/layout/SignedInPage';
 import {
   addDays,
   addMonths,
@@ -149,9 +150,7 @@ export function CalendarPage(): JSX.Element {
   }
 
   return (
-    <div className="min-h-full bg-surface p-4 text-ink sm:p-6 lg:p-8 dark:bg-surface-dark dark:text-ink-dark">
-      <SignedInHeader title="Calendar" className="mb-6" />
-
+    <SignedInPage header={<SignedInHeader title="Calendar" className="mb-6" />}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <p
           className="font-mono text-sm tabular-nums text-ink-muted dark:text-ink-muted-dark"
@@ -249,6 +248,6 @@ export function CalendarPage(): JSX.Element {
           onDelete={handleDelete}
         />
       ) : null}
-    </div>
+    </SignedInPage>
   );
 }
