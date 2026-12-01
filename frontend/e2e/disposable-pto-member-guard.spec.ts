@@ -4,7 +4,10 @@ import { expect, test } from '@playwright/test';
 import {
   canonicalDatabaseUrl,
   checkedHttpOrigin,
+  createRequestOriginGuardShutdown,
   installRequestOriginGuard,
+  type RequestOriginGuard,
+  type RequestOriginGuardClose,
 } from './fixtures/disposable-pto-targets';
 
 interface LocalServer {
@@ -37,6 +40,13 @@ async function startServer(
       });
     },
   };
+}
+
+async function closeConfirmed(guard: RequestOriginGuard): Promise<void> {
+  const result = await guard.close();
+  expect(result.closed, 'the guarded context was not confirmed closed').toBe(true);
+  if (!result.closed) throw result.error;
+  expect(result.failure, 'the request guard reported an unexpected failure').toBeUndefined();
 }
 
 test.describe('browser request origin guard', () => {
@@ -178,6 +188,7 @@ test.describe('browser request origin guard', () => {
         let failed = false;
         let failure: unknown;
         let closeFailure: unknown;
+        let closeResult: RequestOriginGuardClose | undefined;
         try {
           await provide(true);
         } catch (error) {
@@ -187,7 +198,7 @@ test.describe('browser request origin guard', () => {
           try {
             const closing = guard.close();
             releaseDelayedResolve?.();
-            await closing;
+            closeResult = await closing;
           } catch (error) {
             closeFailure = error;
           } finally {
@@ -196,6 +207,10 @@ test.describe('browser request origin guard', () => {
         }
         if (failed) throw failure;
         if (closeFailure !== undefined) throw closeFailure;
+        if (closeResult === undefined)
+          throw new Error('The guarded context close result is missing.');
+        if (!closeResult.closed) throw closeResult.error;
+        if (closeResult.failure) throw closeResult.failure;
         if (!page.isClosed() || blockedHits !== 0) {
           throw new Error('The guarded context did not close before the delayed redirect.');
         }
@@ -232,7 +247,7 @@ test.describe('browser request origin guard', () => {
       expect(allowedHits).toBe(1);
       expect(blockedHits).toBe(0);
     } finally {
-      await guard.close();
+      await closeConfirmed(guard);
     }
 
     expect(page.isClosed()).toBe(true);
@@ -261,7 +276,7 @@ test.describe('browser request origin guard', () => {
     } catch (error) {
       navigationError = error;
     } finally {
-      await guard.close();
+      await closeConfirmed(guard);
     }
     expect(navigationError).toBeDefined();
     expect(redirectHits).toBe(1);
@@ -296,7 +311,7 @@ test.describe('browser request origin guard', () => {
       await closing;
     } finally {
       releaseDelayedResolve?.();
-      await guard.close().catch(() => {});
+      await closeConfirmed(guard);
     }
 
     expect(page.isClosed()).toBe(true);
@@ -331,9 +346,100 @@ test.describe('browser request origin guard', () => {
       await page.waitForURL(`${ui.origin}/final`);
       await expect(page.locator('body')).toHaveText('final');
     } finally {
-      await guard.close();
+      await closeConfirmed(guard);
     }
     expect(page.isClosed()).toBe(true);
+  });
+});
+
+test.describe('guard shutdown ordering', () => {
+  test('joins one close and authorizes cleanup only after definitive page closure', async () => {
+    let closeCalls = 0;
+    let immediateSecondCloseCalls = 0;
+    let resolveFirstClose!: () => void;
+    const firstClose = new Promise<void>((resolve) => {
+      resolveFirstClose = resolve;
+    });
+    let resolvePageClose!: () => void;
+    const pageClosed = new Promise<void>((resolve) => {
+      resolvePageClose = resolve;
+    });
+    const failureState: { value?: Error } = {};
+    const shutdown = createRequestOriginGuardShutdown({
+      closeContext: () => {
+        closeCalls += 1;
+        if (closeCalls > 1) {
+          immediateSecondCloseCalls += 1;
+          // Models Playwright's isClosed()-short-circuited second close.
+          return Promise.resolve();
+        }
+        return firstClose;
+      },
+      pageClosed,
+      pendingSettled: async () => undefined,
+      getFailure: () => failureState.value,
+    });
+
+    const unexpectedSessionClose = shutdown.run();
+    const fixtureClose = shutdown.run();
+    expect(unexpectedSessionClose).toBe(fixtureClose);
+
+    let cleaned = false;
+    let reported: Error | undefined;
+    void fixtureClose.then((result) => {
+      if (result.closed) {
+        cleaned = true;
+        if (result.failure) reported = result.failure;
+      }
+    });
+
+    await Promise.resolve();
+    expect(closeCalls).toBe(1);
+    expect(immediateSecondCloseCalls).toBe(0);
+    expect(cleaned).toBe(false);
+    expect(reported).toBeUndefined();
+
+    const simulatedFailure = new Error('simulated guard failure');
+    failureState.value = simulatedFailure;
+    resolveFirstClose();
+    await Promise.resolve();
+    expect(cleaned).toBe(false);
+    expect(reported).toBeUndefined();
+
+    resolvePageClose();
+    const result = await unexpectedSessionClose;
+    await Promise.resolve();
+    expect(result.closed).toBe(true);
+    if (result.closed) expect(result.failure).toBe(simulatedFailure);
+    expect(cleaned).toBe(true);
+    expect(reported).toBe(simulatedFailure);
+    expect(closeCalls).toBe(1);
+    expect(immediateSecondCloseCalls).toBe(0);
+  });
+
+  test('rejected context shutdown never authorizes cleanup', async () => {
+    let closeCalls = 0;
+    let cleaned = false;
+    let reported: Error | undefined;
+    const shutdown = createRequestOriginGuardShutdown({
+      closeContext: async () => {
+        closeCalls += 1;
+        throw new Error('simulated close rejection');
+      },
+      pageClosed: new Promise<void>(() => {}),
+      pendingSettled: async () => undefined,
+      getFailure: () => undefined,
+    });
+
+    const result = await shutdown.run();
+    if (result.closed) cleaned = true;
+    else reported = result.error;
+
+    expect(result.closed).toBe(false);
+    expect(cleaned).toBe(false);
+    expect(reported).toBeInstanceOf(Error);
+    expect(reported?.message).toMatch(/could not confirm/i);
+    expect(closeCalls).toBe(1);
   });
 });
 

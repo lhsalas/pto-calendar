@@ -131,12 +131,87 @@ export function checkedHttpOrigin(raw: string | undefined, label: string): strin
   return url.origin;
 }
 
+export type RequestOriginGuardClose =
+  { closed: true; failure?: Error } | { closed: false; error: Error };
+
 export interface RequestOriginGuard {
   /**
-   * Closes the one guarded browser context. Fetch interception stays enabled
-   * until the target closes; this guard never detaches or releases a live page.
+   * Joins the one shared shutdown operation and reports whether the guarded
+   * context is definitively closed. It never releases Fetch on a live context.
    */
-  close(): Promise<void>;
+  close(): Promise<RequestOriginGuardClose>;
+}
+
+export interface RequestOriginGuardShutdownOptions {
+  closeContext: () => Promise<void>;
+  pageClosed: Promise<void>;
+  pendingSettled: () => Promise<void>;
+  getFailure: () => Error | undefined;
+}
+
+export interface RequestOriginGuardShutdown {
+  run(): Promise<RequestOriginGuardClose>;
+}
+
+function unconfirmedCloseError(): Error {
+  return new Error(
+    'The disposable PTO browser guard could not confirm that the guarded context closed.',
+  );
+}
+
+/**
+ * One memoized shutdown operation. The first caller starts exactly one context
+ * close; every later caller joins the same completion. Cleanup is authorized
+ * only after the page's own close event proves the target ended. A rejected
+ * context close without that proof resolves `closed: false`; it never
+ * authorizes row deletion.
+ */
+export function createRequestOriginGuardShutdown(
+  options: RequestOriginGuardShutdownOptions,
+): RequestOriginGuardShutdown {
+  let shutdown: Promise<RequestOriginGuardClose> | undefined;
+  return {
+    run(): Promise<RequestOriginGuardClose> {
+      if (shutdown) return shutdown;
+      let resolveShutdown!: (result: RequestOriginGuardClose) => void;
+      shutdown = new Promise<RequestOriginGuardClose>((resolve) => {
+        resolveShutdown = resolve;
+      });
+      let pageClosedSeen = false;
+      let pageCloseFailed = false;
+      const pageClosedSettled = options.pageClosed.then(
+        () => {
+          pageClosedSeen = true;
+        },
+        () => {
+          pageCloseFailed = true;
+        },
+      );
+      void (async () => {
+        let closeError: unknown;
+        try {
+          await options.closeContext();
+        } catch (error) {
+          closeError = error;
+        }
+        if (pageCloseFailed || (closeError !== undefined && !pageClosedSeen)) {
+          resolveShutdown({ closed: false, error: unconfirmedCloseError() });
+          return;
+        }
+        await pageClosedSettled;
+        if (pageCloseFailed || !pageClosedSeen) {
+          resolveShutdown({ closed: false, error: unconfirmedCloseError() });
+          return;
+        }
+        await options.pendingSettled();
+        const failure = options.getFailure();
+        resolveShutdown(failure ? { closed: true, failure } : { closed: true });
+      })().catch(() => {
+        resolveShutdown({ closed: false, error: unconfirmedCloseError() });
+      });
+      return shutdown;
+    },
+  };
 }
 
 function normalizedOrigins(origins: readonly string[]): Set<string> {
@@ -163,8 +238,10 @@ function normalizedOrigins(origins: readonly string[]): Set<string> {
  *
  * The only supported shutdown is closing the guarded context itself. Fetch is
  * never disabled, the session is never detached and the paused-request
- * listener is never removed while the context can still issue requests. An
- * unexpected session or command failure closes the same context fail-closed.
+ * listener is never removed while the context can still issue requests. All
+ * failure and close paths join one shared shutdown operation, and successful
+ * cleanup is reported only after the page's own close event confirms that the
+ * target ended. Late interception stays parked during that closure.
  */
 export async function installRequestOriginGuard(
   page: Page,
@@ -175,38 +252,47 @@ export async function installRequestOriginGuard(
   try {
     session = await page.context().newCDPSession(page);
   } catch {
-    void page
+    await page
       .context()
       .close()
       .catch(() => {});
     throw new Error('The disposable PTO browser guard could not attach to the page.');
   }
 
-  let closing = false;
-  let sessionClosed = false;
-  let failure: Error | undefined;
-  let resolveClosed: (() => void) | undefined;
-  const pending = new Set<Promise<void>>();
-
-  const closed = new Promise<void>((resolve) => {
-    if (sessionClosed) resolve();
-    else resolveClosed = resolve;
+  let shutdownStarted = false;
+  let pageClosed = false;
+  let resolvePageClosed!: () => void;
+  const pageClosedPromise = new Promise<void>((resolve) => {
+    resolvePageClosed = resolve;
   });
+  const onPageClose = (): void => {
+    pageClosed = true;
+    resolvePageClosed();
+  };
+  page.once('close', onPageClose);
+
+  let failure: Error | undefined;
+  const pending = new Set<Promise<void>>();
+  const shutdown = createRequestOriginGuardShutdown({
+    closeContext: () => page.context().close(),
+    pageClosed: pageClosedPromise,
+    pendingSettled: () => Promise.allSettled([...pending]).then(() => undefined),
+    getFailure: () => failure,
+  });
+  const ensureShutdown = (): Promise<RequestOriginGuardClose> => {
+    shutdownStarted = true;
+    return shutdown.run();
+  };
 
   const failClosed = (): void => {
     if (failure) return;
     failure = new Error('The disposable PTO browser guard stopped enforcing request origins.');
-    // Keep Fetch enabled, but end the one guarded context so a lost session
-    // can never leave a live page issuing unchecked requests.
-    void page
-      .context()
-      .close()
-      .catch(() => {});
+    void ensureShutdown();
   };
 
   const requestIsGone = (error: unknown): boolean =>
     String(error).includes('Invalid InterceptionId');
-  const terminal = (): boolean => closing || page.isClosed();
+  const terminal = (): boolean => shutdownStarted || pageClosed;
 
   const failRequest = async (requestId: string): Promise<void> => {
     if (terminal()) return;
@@ -255,10 +341,7 @@ export async function installRequestOriginGuard(
     pending.add(task);
   };
   const onClose = (): void => {
-    sessionClosed = true;
-    resolveClosed?.();
-    resolveClosed = undefined;
-    if (!closing && !page.isClosed()) failClosed();
+    if (!shutdownStarted && !pageClosed) failClosed();
   };
 
   session.on('Fetch.requestPaused', onRequestPaused);
@@ -268,39 +351,15 @@ export async function installRequestOriginGuard(
       patterns: [{ urlPattern: '*', requestStage: 'Request' }],
     });
   } catch {
-    // The guard never became active. End the context rather than leaving a
-    // half-attached session; no target can issue traffic after closure.
-    void page
-      .context()
-      .close()
-      .catch(() => {});
+    // The guard never became active. Keep the one shared shutdown path; no
+    // target can issue traffic after the context ends.
+    void ensureShutdown();
     throw new Error('The disposable PTO browser guard could not start.');
   }
 
   return {
-    async close(): Promise<void> {
-      if (closing) {
-        if (failure) throw failure;
-        return;
-      }
-      closing = true;
-      let closeError: unknown;
-      try {
-        await page.context().close();
-      } catch (error) {
-        closeError = error;
-      }
-      if (closeError !== undefined && !page.isClosed() && !sessionClosed) {
-        failClosed();
-      }
-      if (page.isClosed() || sessionClosed) {
-        await closed;
-        await Promise.allSettled([...pending]);
-      }
-      if (!page.isClosed()) {
-        failClosed();
-      }
-      if (failure) throw failure;
+    close(): Promise<RequestOriginGuardClose> {
+      return ensureShutdown();
     },
   };
 }

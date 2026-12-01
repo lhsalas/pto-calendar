@@ -6,6 +6,7 @@ import {
   canonicalDatabaseUrl,
   checkedHttpOrigin,
   installRequestOriginGuard,
+  type RequestOriginGuardClose,
 } from './disposable-pto-targets';
 
 export interface DisposablePtoMember {
@@ -52,7 +53,9 @@ async function deleteDisposableMember(
  * database write or navigation, so an origin that differs from the checked UI
  * or API target cannot receive traffic. The guard is closed only by closing
  * that guarded context; Fetch is never disabled or detached while it can issue
- * requests, and the context closes before member rows are removed.
+ * requests. Member rows are removed only after the guard confirms that the
+ * page/context actually closed; an unconfirmed shutdown disconnects without
+ * deleting rows and reports a generic actionable error.
  */
 export const test = base.extend<DisposablePtoFixtures>({
   disposablePtoMember: async ({ page, baseURL }, provide) => {
@@ -92,17 +95,33 @@ export const test = base.extend<DisposablePtoFixtures>({
       await provide(member);
       completed = true;
     } finally {
+      let closeResult: RequestOriginGuardClose | undefined;
       try {
-        await guard.close();
-      } catch (error) {
-        teardownFailed = true;
-        teardownError ??= error;
+        closeResult = await guard.close();
+      } catch {
+        closeResult = {
+          closed: false,
+          error: new Error(
+            'The guarded browser context could not be confirmed closed; member rows were not deleted.',
+          ),
+        };
       }
-      try {
-        if (prisma && member.id !== '') await deleteDisposableMember(prisma, member);
-      } catch (error) {
+      if (closeResult.closed) {
+        if (closeResult.failure) {
+          teardownFailed = true;
+          teardownError ??= closeResult.failure;
+        }
+        try {
+          if (prisma && member.id !== '') await deleteDisposableMember(prisma, member);
+        } catch (error) {
+          teardownFailed = true;
+          teardownError ??= error;
+        }
+      } else {
         teardownFailed = true;
-        teardownError ??= error;
+        teardownError ??= new Error(
+          'The guarded browser context could not be confirmed closed; member rows were not deleted.',
+        );
       }
       try {
         await prisma?.$disconnect();
