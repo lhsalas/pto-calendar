@@ -632,14 +632,13 @@ pins one 24.x patch level, and the same value is used by:
 
 - `actions/setup-node` in every workflow, via `node-version-file: '.nvmrc'`, so
   a cached runner can never silently fall back to an older 24.x patch level;
-- the container base image tag (`node:<version>-alpine`) in
-  `backend/Dockerfile` and `frontend/Dockerfile`, still pinned by digest;
+- the version in the `ghcr.io/lhsalas/pto-calendar-node` image tag in
+  `backend/Dockerfile` and `frontend/Dockerfile`, pinned by digest;
 - the `engines.node` floor in the root `package.json` and root lockfile metadata.
 
 `npm run node:baseline:check` (`infra/tests/node-baseline.test.mjs`) asserts
-these stay in sync and that the pinned version is at least the minimum
-supported release, **24.22.3**, containing the November 2026 HTTP/2/TLS security
-fixes. Its daemon-free runtime-checker regression tests reject older/newer
+these stay in sync and that the pinned version is at least **24.23.0**. Its
+daemon-free runtime-checker regression tests reject older/newer
 patches, other majors, malformed versions and a floor override.
 
 The Docker smoke job builds, exports and executes `backend:build`,
@@ -894,42 +893,18 @@ locked production graph now audits clean and the development graph keeps seven
 moderate findings in the `typescript-eslint`/`minimatch` chain, which are
 reported and do not block; neither graph has a high or critical npm finding.
 
-**Named accepted risk — CVE-2026-86144 in the pinned production PostgreSQL
-image (accepted risk, NOT a fix).** The owner explicitly authorized one exact
-exception for `lhsalas/pto-calendar`: package `libxml2`, installed version
-2.13.9-r2, severity HIGH, advisory CVE-2026-86144 only (fixed upstream in
-2.13.9-r3), at the OS target of
-`postgres:16-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36`
-(alpine 3.24.3). It is recorded as a single package tuple in
-`infra/security/image-risk-acceptances.json`, so the unchanged exact-tuple
-policy accepts that one finding and nothing else: any other advisory,
-package, version, severity, path or image digest is still rejected, and no
-global ignore, image digest, compose file or scanner setting was changed. The
-raw Trivy 0.76.2 reports keep every finding — this is an explicit, visible
-acceptance, not a filter. The stated reason is to finish #262 without
-deploying while a verified patched PostgreSQL image is awaited. It expires with
-the existing temporary acceptance on **2026-12-15 at 00:00 UTC**, and that
-deadline is not renewed. It is replaced by a verified patched image tracked in
-#247, which stays open at priority high; until that image lands this remains
-an open security item.
+**Historical PostgreSQL exception (#294):** `CVE-2026-86144` was explicitly
+accepted for the retired `f46107955874…` digest's `libxml2 2.13.9-r2` only.
+The verified PostgreSQL replacement installs `2.13.9-r5` and carries none
+of those exceptions. Tests preserve the historical tuple as a fixture to
+continue rejecting wrong advisory, version, path, severity and digest matches.
 
-The `Security scan` job is restored in this candidate: it runs in full for PR,
-master, tag and scheduled CI — the npm audit of both locked graphs and the
-pinned-image vulnerability and secret scans — with no repository condition and
-no skipped result. That restores the control; it does not claim that CI has
-already passed. The merge gate is unchanged — all **11** required checks, with
-`Security scan` actually passing and never skipped — and #294 stays open until
-the job has actually passed on the delivered head. (Historical for #294/#262 at
-its head: the #309 tag-only pause below supersedes the no-skip statement for
-non-tag CI, while tag CI keeps the full scan.) The pinned production images
-are still **not** clean images: the accepted-risk inventory is **41 temporary
-accepted current matches plus 79 legacy matches** (40 temporary and 79 legacy
-before this exception), the legacy scope and expiry are unchanged in
-`.trivyignore.yaml` and `infra/security/image-risk-acceptances.json`, and
-neither the pre-existing exceptions nor this one is broadened. The underlying
-audit and image policies, branch protections, required-check settings, GitHub
-permissions and deployment guards are unchanged. No production deployment,
-tag, release or PAT activation is authorized by this change.
+#325, #326, and #328 address the npm and production-base-image blockers.
+The full `Security scan` remains on; CI still audits both locked graphs
+and scans the exact ARM64 production digests. All **11** CI jobs must pass.
+The only remaining temporary risk is the unchanged Caddy scope, expiring
+**2026-12-15 at 00:00 UTC**. Neither the acceptance criteria nor deployment
+guards are relaxed. No deployment or release accompanies this change.
 
 **Temporary tag-only `Security scan` pause (#309, owner-authorized 2026-11-21
 — NOT remediation, NOT a fix).** The owner requested a non-tag CI pause to
@@ -1026,25 +1001,24 @@ safe on a pull request from a fork.
 images that the project cannot fix itself, because the fix needs an upstream
 image rebuild. Every entry names the advisory, the path it applies to, the
 exposure assessment, the owner and an expiry date, and the static deployment
-checks fail when an entry has no statement or has expired. #273 preserves
-that file byte-for-byte and hash-binds it against silent scope/expiry changes;
-it does not revalidate its historical reachability statements. Caddy is the
+checks fail when an entry has no statement or has expired. #273 hash-binds
+the file against silent scope or expiry changes; it does not revalidate its
+historical reachability statements. Caddy is the
 public TLS endpoint, and package presence or an internal plain-HTTP hop alone
 does not establish that an advisory is unreachable.
 
 **Temporary accepted risk, NOT remediated (#273):** owner-approved 2026-11-15,
 owned by Repository maintainers, expiring **2026-12-15 at 00:00 UTC**. The
-separate `infra/security/image-risk-acceptances.json` binds the 40 newly
-accepted current matches to exact image digests/advisories/packages/paths,
-installed versions and severities. The 79 existing legacy matches remain
-separate. New findings, unknown images (even clean ones) and expiry remain
+separate `infra/security/image-risk-acceptances.json` binds the five
+remaining Caddy matches to exact image digests, advisories, packages, paths,
+installed versions and severities. Caddy's existing legacy matches remain
+separate. The other three images get no exceptions. New blocking findings,
+unknown images (even clean ones) and expiry remain
 blocking; no future Node digest is pre-authorized. All eleven CI jobs, npm
 audit and coverage gates remain required.
-The subsequent dated [#248 Node review](node-security-review-2026-11-15.md)
-explicitly authorizes only its reviewed 24.22.3 entry after #273 integration,
-with all six tuples reviewed, unchanged globals/legacy hash and the original
-deadline. Its complete fixed-DB replay is not a fresh-advisory check; final CI
-must refresh advisory data and reject unexpected blocking findings.
+The dated [#248 Node review](node-security-review-2026-11-15.md) documents the
+retired Node 24.22.3 acceptance; none of its tuples transfers to a new image.
+Final CI refreshes advisory data and rejects unexpected blocking findings.
 
 The `production-image-security` artifact and job summary retain raw reports,
 legacy-filtered reports with suppressed rows, logs, `summary.json` and

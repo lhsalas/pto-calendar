@@ -1,14 +1,6 @@
 name: Verify and publish production base images
 
 on:
-  # Bootstrap the reviewed #326/#328 images before their production pins exist.
-  # The bootstrap trigger is removed before the remediation is merged.
-  push:
-    branches: [fix/326-postgres-image]
-    paths:
-      - '.github/workflows/production-base-images.yml'
-      - 'infra/postgres-image/**'
-      - 'infra/runtime-base-images/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -27,8 +19,8 @@ jobs:
     name: Verify ${{ matrix.kind }} (${{ matrix.arch }})
     if: >-
       github.repository == 'lhsalas/pto-calendar' &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/fix/326-postgres-image') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'))
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master'
     strategy:
       fail-fast: false
       matrix:
@@ -95,8 +87,9 @@ jobs:
     if: >-
       needs.verify.result == 'success' &&
       github.repository == 'lhsalas/pto-calendar' &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/fix/326-postgres-image') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish == true))
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' &&
+      inputs.publish == true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
