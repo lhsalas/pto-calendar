@@ -1,10 +1,10 @@
-# Temporary production-image risk acceptance (#273)
+# Production image review and temporary risk acceptance (#273)
 
-**Accepted risk, NOT remediated.** Repository maintainers own this decision,
-authorized on **2026-11-15**, expiring **2026-12-15 at 00:00 UTC**. Permanent
-remediation [#247](https://github.com/lhsalas/pto-calendar/issues/247) stays
-**OPEN**, labelled **priority:high**. Passing this policy does not mean the
-images are clean, safe, patched, or runtime-validated.
+**Caddy accepted risk, NOT remediated.** Repository maintainers own this
+decision, authorized on **2026-11-15**, expiring **2026-12-15 at 00:00 UTC**.
+Permanent remediation [#247](https://github.com/lhsalas/pto-calendar/issues/247)
+stays **OPEN**, labelled **priority:high**. Passing the image scan alone is not
+proof that a component is clean, patched, or runtime-validated.
 
 ## Boundary and recorded evidence
 
@@ -12,39 +12,38 @@ images are clean, safe, patched, or runtime-validated.
 is the reviewed inventory. It accepts only the listed image reference
 including its SHA-256 digest, advisory, package, installed version, severity,
 target and literal path. No wildcard, tag-only, future-digest or future-CVE
-acceptance is implied. #273 itself changed no runtime pins or topology; the
-separately reviewed #248 update now aligns the Node baseline to 24.22.3.
+acceptance is implied. Replacements must have their own exact inventory entry,
+even when they receive no exceptions.
 
-The reviewed 2026-11-15 `linux/arm64` evidence with Trivy **0.76.2** gives the
-current inventory below. #248's Node row uses its explicit subsequent
-fixed-DB review, not an automatic transfer from #273's original 24.22.1 pin:
+The #326/#328 replacements use digest-pinned upstream bases and signed Alpine
+patches. The publication workflow verifies native AMD64 and ARM64 execution,
+zero blocking findings, and zero secrets in the archive and image config.
+Only the three approved packages are published; adoption also requires
+anonymous access by immutable digest and the unchanged ARM64 CI scan.
 
-| Current image (full digest is in the manifest) | New temporary matches | Unchanged legacy matches | Raw fixable HIGH/CRITICAL |
-| ---------------------------------------------- | --------------------: | -----------------------: | ------------------------: |
-| Caddy `2-alpine`, `eb4d35b7452d…`              |                     5 |                        5 |                        10 |
-| nginx `1.29-alpine`, `5616878291a2…`           |                    13 |                       45 |                        58 |
-| Node `24.22.3-alpine`, `116b800c3754…`         |                     3 |                        3 |                         6 |
-| PostgreSQL `16-alpine`, `f46107955874…`        |                    19 |                       26 |                        45 |
-| **Total**                                      |                **40** |                   **79** |                   **119** |
+| Production reference (full digest in the inventory) | Temporary matches | Legacy matches |
+| -------------------------------------------------- | ----------------: | -------------: |
+| Caddy `2-alpine`, `eb4d35b7452d…`                   |                 5 |              5 |
+| `ghcr.io/lhsalas/pto-calendar-nginx`                 |                 0 |              0 |
+| `ghcr.io/lhsalas/pto-calendar-node`                  |                 0 |              0 |
+| `ghcr.io/lhsalas/pto-calendar-postgres`              |                 0 |              0 |
 
-These are package/advisory matches, not unique advisory counts. The new groups
-are Caddy's brotli/curl/libcurl/go-jose/x-net, nginx's
-brotli/curl/libcurl/libexpat/libxslt/musl/musl-utils/zlib, Node's npm-bundled
-undici, and PostgreSQL's krb5-libs/libxslt. Every advisory and exact scope is
-listed in the manifest; legacy findings remain separate.
+These are package/advisory matches, not unique advisory counts. Caddy's exact
+temporary and legacy scopes and expiry are unchanged. The PostgreSQL, Nginx,
+and Node replacements inherit no acceptances. The Node image updates the
+Alpine system OpenSSL libraries, not Node's statically bundled library;
+[#329](https://github.com/lhsalas/pto-calendar/issues/329) tracks that separately.
 
-The reviewed vulnerability DB was updated
+The historical November 15 review used the vulnerability DB updated
 `2026-11-15T18:56:37.733847835Z`; its `trivy.db` SHA-256 was
 `e22c0a587282c1e3f3cd7f8aaded14f60d3c8bbd22ee9edb17538560a11cfc88`.
 Subsequent scheduled scans use current advisory data and can find new blockers.
 
-This is an owner decision to unblock other work pending compatible upstream
-fixes, **not a finding of unreachability**. Caddy is the public TLS endpoint.
-Its newly accepted x/net advisory concerns HTML-parser complexity, not HTTP/2.
-The Node path is
-`usr/local/lib/node_modules/npm/node_modules/undici/package.json`; this is not
-Node's internal `fetch` implementation. Presence or lack of an application's
-direct import does not by itself prove an advisory unreachable.
+The remaining Caddy acceptance is an owner decision pending compatible
+upstream fixes, **not a finding of unreachability**. Caddy is the public TLS
+endpoint. Its accepted x/net advisory concerns HTML-parser complexity, not
+HTTP/2. Package presence or lack of a direct import does not establish
+whether an advisory is reachable.
 
 ## Scan and review
 
@@ -67,9 +66,9 @@ not cleared or reused.
   never silently omitted. Convert unsupported declarations to block form or
   review parser support before using them.
 - Raw `*-raw.json` and scan logs are preserved. A separate `trivy convert`
-  applies the **unchanged** `.trivyignore.yaml`, retaining suppressed rows in
-  `*-legacy.json`. The legacy file is SHA-256-bound in the policy; its original
-  scope and expiry are not extended.
+  applies `.trivyignore.yaml`, retaining suppressed rows in `*-legacy.json`.
+  The legacy file is SHA-256-bound in the policy; the retained Caddy entries
+  have no changes to scope or expiry.
 - The evaluator reconciles raw and converted findings and checks platform,
   image identity and package/target coverage. It applies the existing
   HIGH/CRITICAL-with-a-fix threshold, then exact temporary matching. HIGH/CRITICAL

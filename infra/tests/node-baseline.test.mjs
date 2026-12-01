@@ -52,29 +52,36 @@ if (pinnedVersion) {
   );
 }
 
-const digestPattern = /@sha256:[0-9a-f]{64}/;
+const nodeReferencePattern = new RegExp(
+  `^ghcr\\.io/lhsalas/pto-calendar-node:${pinned.replaceAll('.', '\\.')}-alpine3\\.24-openssl-3\\.5\\.10-r0-[0-9a-f]{12}-[0-9]+-[0-9]+@sha256:[0-9a-f]{64}$`,
+);
+const expectedNodeStages = {
+  'backend/Dockerfile': ['build', 'runtime'],
+  'frontend/Dockerfile': ['build'],
+};
 const nodeImages = new Set();
 const nodeTargets = new Set();
-for (const dockerfile of ['backend/Dockerfile', 'frontend/Dockerfile']) {
+for (const [dockerfile, expected] of Object.entries(expectedNodeStages)) {
   const content = read(dockerfile);
-  const fromLines = content
+  const from = content
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line.startsWith('FROM node:'));
-  check(`${dockerfile} declares at least one Node base image`, fromLines.length > 0);
-  for (const line of fromLines) {
-    nodeImages.add(line.split(/\s+/)[1]);
-    const stage = /\sAS\s+(\S+)$/i.exec(line)?.[1];
-    check(`${dockerfile} names its Node stage for executable CI checks`, Boolean(stage));
-    if (stage) nodeTargets.add(`${dockerfile.split('/')[0]}:${stage}`);
+    .filter((line) => /^FROM\b/i.test(line))
+    .map((line) => /^FROM\s+(\S+)\s+AS\s+(\S+)$/i.exec(line));
+  const names = dockerfile.startsWith('frontend/') ? [...expected, 'runtime'] : expected;
+  check(
+    `${dockerfile} declares the expected build and runtime stages`,
+    from.length === names.length && from.every((part, index) => part?.[2] === names[index]),
+  );
+  for (const stage of expected) {
+    const refs = from.filter((part) => part?.[2] === stage);
+    const reference = refs[0]?.[1] ?? '';
     check(
-      `${dockerfile} pins an immutable digest (${line.split(' ')[1] ?? line})`,
-      digestPattern.test(line),
+      `${dockerfile}:${stage} pins the reviewed Node/OpenSSL image at the .nvmrc version (${pinned})`,
+      refs.length === 1 && nodeReferencePattern.test(reference),
     );
-    check(
-      `${dockerfile} uses the .nvmrc Node version (${line.split(' ')[1] ?? line})`,
-      line.includes(`node:${pinned}-alpine@`),
-    );
+    nodeImages.add(reference);
+    nodeTargets.add(`${dockerfile.split('/')[0]}:${stage}`);
   }
 }
 check('all Node stages use the same immutable image', nodeImages.size === 1);

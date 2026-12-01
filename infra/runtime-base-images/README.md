@@ -1,0 +1,298 @@
+# PTO Calendar runtime base images (OpenSSL remediation)
+
+Build/test source for native-architecture Nginx and Node.js runtime base
+images patched for `CVE-2026-124709`. This directory deliberately performs
+**no publishing, registry login/push, deployment, compose/policy edit, scanner
+threshold change, or workflow edit**. The CI publisher owns upload and must
+keep deployment **OFF**.
+
+| Image                       | Immutable base                                                                                    | Patched packages                     |
+| --------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `pto-nginx-verified:<arch>` | `nginx:1.30-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900`  | `libcrypto3` / `libssl3` `3.5.10-r0` |
+| `pto-node-verified:<arch>`  | `node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c` | `libcrypto3` / `libssl3` `3.5.10-r0` |
+
+Both bases are the immutable Docker Official multi-arch indexes observed on
+2026-12-01 and both select the native Alpine `3.24.4` child. The official
+Nginx image still ships `libcrypto3`/`libssl3 3.5.9-r1` and the official Node
+image still ships `3.5.9-r0`; the Alpine 3.23 Node image lacks the finding in
+the feed but still ships `3.5.9-r0`, which is not evidence of a fix. Alpine
+3.24 publishes the signed `3.5.10-r0` pair for both architectures, so each
+derivative upgrades only that pair from the base's already configured signed
+Alpine repository. No package, repository, key, URL, or toolchain is added or
+replaced. Everything else in each image is unchanged upstream content.
+
+The APK upgrade patches only the OS `libcrypto3`/`libssl3` packages to
+`3.5.10-r0`. Node's official musl build statically links its own OpenSSL
+`3.5.9`; this change does not patch that bundle, and neither OpenSSL backport
+is present in the official v24.23.0 source. The native Node runtime check
+requires the pinned official binary to report both Node QUIC feature flags as
+disabled.
+[#329](https://github.com/lhsalas/pto-calendar/issues/329) tracks the bundled
+library separately; do not treat the OS package scan as evidence that Node's
+bundle is patched.
+
+## Interface
+
+```sh
+TRIVY_BIN=/absolute/path/to/trivy \
+./validate.sh <nginx|node> <amd64|arm64> /absolute/fresh/output-dir
+```
+
+`TRIVY_SHA256` is optional; if supplied it must match the built-in verified
+hash. The script always checks `TRIVY_BIN` against the embedded verified hash
+for the native platform:
+
+- amd64: `6a972c69606c7b3ea4c6bdcc6fc9332ea9ad38381624310c1e85cc77345909f3`
+- arm64: `7844c3851b28470b6d7f0975fa0b3262c5b2272c9a54a91f522801bb8926f51f`
+
+Requirements:
+
+- Native Linux Docker Engine on the requested architecture. `uname -m` and
+  the Docker server architecture must both normalize to `amd64` or `arm64`;
+  no QEMU/emulation fallback is accepted.
+- `docker`, `jq`, `sha256sum`, `tar`, `diff`, and standard Linux shell tools.
+- Trivy exactly `0.76.2`, passed as `TRIVY_BIN`; the script does not download
+  or choose the scanner.
+- Network access for the pinned public base and the signed Alpine packages.
+- The output directory must be absolute, fresh/empty, not a symlink, and owned
+  by the invoking user.
+
+The Docker build context is intentionally **empty**: `validate.sh` creates an
+empty runner-temp directory and gives Docker that directory as context. Neither
+Dockerfile has a `COPY` or `ADD` instruction at all, so no repository checkout,
+test fixture, `.env`, credential, or scanner output can enter the image. Every
+build runs with `--pull=false` after the exact digest has been pulled and
+checked.
+
+## Outputs
+
+On success the fresh output directory contains exactly:
+
+- `image.tar` — Docker archive of local tag `pto-<image>-verified:<arch>`
+- `SHA256SUMS` — `sha256sum image.tar` line (verify with `sha256sum -c`)
+- `verification.json` — sanitized public build metadata and counts only
+
+The publisher downloads only those three files. Raw Trivy reports, scan logs,
+filled Trivy DB, runtime logs, synthetic probe output, and any secret match
+values remain in a runner-local `mktemp` directory (mode 0700), never in the
+output directory and never uploaded. The script prints no secret fields, match
+text, environment dumps, credentials, raw finding details, or log contents.
+
+### `verification.json` format
+
+The exact success shape is:
+
+```json
+{
+  "status": "passed",
+  "nativeArchitecture": {
+    "verified": true,
+    "arch": "amd64",
+    "platform": "linux/amd64"
+  },
+  "base": {
+    "reference": "docker.io/library/nginx:1.30-alpine-slim@sha256:e9eaa7298465eab06d618c51556fdcf3fb5061f9ff40bd28ee898fbd7ee7f900",
+    "imageID": "sha256:<selected native child config ID>"
+  },
+  "image": {
+    "tag": "pto-nginx-verified:amd64",
+    "configID": "sha256:<built image config ID>",
+    "archive": "image.tar",
+    "archiveSha256": "<64-hex>"
+  },
+  "versions": {
+    "alpine": "3.24.4",
+    "nginx": "1.30.8",
+    "openssl": "3.5.10-r0"
+  },
+  "scan": {
+    "tool": "trivy",
+    "version": "0.76.2",
+    "binarySha256": "<64-hex>",
+    "databaseUpdatedAt": "<Trivy DB timestamp>",
+    "rawEvidenceRetainedInRunnerTemp": true,
+    "ignoreFile": false,
+    "ignoreUnfixed": false,
+    "allSeverities": true,
+    "scanners": ["vuln", "secret"],
+    "imageConfigSecrets": true,
+    "severityCounts": {},
+    "blockingFixableHighCritical": 0,
+    "secretFindings": 0,
+    "highCriticalSecrets": 0
+  },
+  "policy": {
+    "status": "passed",
+    "fixedHighCriticalBlocking": false,
+    "secretFindingsBlockingAtAnySeverity": true
+  }
+}
+```
+
+For the Node image, `versions` is
+`{"alpine":"3.24.4","node":"24.23.0","openssl":"3.5.10-r0"}`, the tag is
+`pto-node-verified:<arch>`, and the base reference is the pinned Node index.
+Architecture-specific values are `arm64`/`linux/arm64` when run natively on
+ARM64.
+
+## What validation proves
+
+The script fails closed unless all of the following pass:
+
+- Docker server and host are the same native architecture; the requested
+  platform is exactly `amd64` or `arm64`.
+- The Dockerfile contains exactly one `FROM` line with the exact pinned base
+  digest, only `FROM`/`LABEL`/`RUN` instructions, no `COPY`/`ADD`, the exact
+  paired OpenSSL pins, `apk verify`, no `--allow-untrusted`, no extra
+  `--repository`/`-X`, and no URL/git/curl/wget/npm download.
+- The pulled base is the native child of the exact index, and its full sorted
+  package inventory matches the recorded 21-package Nginx or 19-package Node
+  baseline for Alpine `3.24.4`.
+- The base still ships the expected pre-patch OpenSSL pair (`3.5.9-r1` for
+  Nginx, `3.5.9-r0` for Node) and passes its own entrypoint/runtime smoke.
+- The built image is native architecture, has a different config ID from the
+  base, and its `/etc/apk/world` is byte-identical to the base.
+- The installed inventory is exactly the base inventory with **only** the
+  `libcrypto3` and `libssl3` lines replaced by `3.5.10-r0` (21/19 packages, the
+  old versions absent).
+- Image runtime config is unchanged from the base: entrypoint, command, env,
+  user, working directory, exposed ports, volumes, stop signal/timeout and
+  healthcheck are compared field by field and the known baseline values are
+  asserted explicitly.
+- Labels are exactly the base labels plus the documented public OCI base,
+  source, title, description, and OpenSSL labels; the base name and digest are
+  exact.
+- The signed `libcrypto3`/`libssl3` provenance APKs pass `apk verify` offline,
+  match the architecture-specific APK SHA-256 values, and the installed
+  `/usr/lib/libcrypto.so.3` and `/usr/lib/libssl.so.3` match the payload hashes
+  extracted from those APKs.
+- Nginx: `nginx -v` is `1.30.8`, the `http_ssl`/`http_v2` modules are compiled
+  in, `nginx -t` passes, entrypoint scripts and the default site are present.
+- Node: `node -v` through the image's native `docker-entrypoint.sh` is
+  `v24.23.0`, `npm --version` is `11.21.3`, and `ldd /sbin/apk` resolves both
+  patched libraries.
+- Nginx runtime: a real `--network none` container serves its default page on
+  loopback, PID 1 is the Nginx master, and that process maps
+  `/usr/lib/libssl.so.3` and `/usr/lib/libcrypto.so.3`.
+- Node runtime: a real `--network none` container runs hash/HMAC, AES-256-GCM,
+  RSA/EC/Ed25519 sign-verify, scrypt, timing-safe compare, TLS context, and
+  cipher-list checks; it requires `process.config.variables.node_use_quic` and
+  `process.features.quic` to be `false` on the pinned official binary, and
+  reports the pinned Node and bundled OpenSSL versions.
+- No `/src`, `/app`, `/workspace`, `/usr/src/app`, `/.env`, or `.git` exists in
+  either image.
+- `image.tar` is the exact built image: its config file name is the built config
+  ID, its config is native `linux/<arch>`, the base digest label survived, and
+  neither its config nor history references a local build path.
+- Trivy `0.76.2` runs from the empty scratch directory under `env -i` with only
+  a known `PATH`, a private empty `HOME` and `TMPDIR`, an absolute fresh cache,
+  and the absolute binary. Inherited ignore-policy, status, VEX, config, proxy,
+  and scanner environment cannot alter the scan. It scans the exact archive
+  with `--scanners vuln,secret` **and** `--image-config-scanners secret`, all
+  severities, `--list-all-pkgs`, `--ignore-unfixed=false`, empty
+  `--ignorefile`/`--secret-config`/`--ignore-policy`, empty `--ignore-status`,
+  empty `--vex`, and fresh DB metadata.
+- The raw report is structurally complete: valid schema/artifact type, matching
+  image ID, native architecture, Alpine `3.24.4`, no result errors, no
+  `ExperimentalModifiedFindings` anywhere (even empty), exactly one Alpine OS
+  result, the expected package count, the `3.5.10-r0` inventory in both the
+  installed and raw views, and every finding has a non-empty
+  `VulnerabilityID`/`PkgName`/`InstalledVersion` and a known severity;
+  `FixedVersion` is a string when present (absent or empty is legal and
+  non-blocking), except that a `fixed` status requires a non-empty
+  `FixedVersion`. Every secret object has a non-empty `RuleID` and a known
+  severity. Malformed arrays, unknown severities, result errors, suppression
+  structures, or an inconsistent `fixed` status fail closed.
+- Every `Results[].Secrets` entry from filesystem and image-config secret
+  scanning is counted. Any fixable HIGH/CRITICAL vulnerability **or any secret
+  finding at any severity** fails the run and emits no archive. Malformed
+  reports, scan errors, missing DB metadata, and inventory/identity mismatches
+  also fail.
+- The output directory contains exactly the three artifacts; the local image
+  tag is removed on exit. Nothing is pushed.
+
+## Supply-chain rationale
+
+- **Base**: immutable Docker Official multi-arch index; the native Docker
+  engine selects its own child. No architecture-specific child substitution,
+  tag fallback, or emulation.
+- **OpenSSL**: only `libcrypto3` and `libssl3` are upgraded to `3.5.10-r0`
+  through the base's signed Alpine v3.24 main repository. No
+  `--allow-untrusted`, no extra repository, no arbitrary `apk upgrade`. The
+  exact packages are retained in the image's provenance directory and verified
+  with `apk verify`; installed payloads are compared with their signed APKs,
+  and the exact versions are checked in the package DB and raw inventory.
+- **Public-only content**: both images contain only the official public base
+  plus signed public Alpine packages. No application source, checkout, test
+  fixture, database, `.env`, credential, or scanner artifact is copied in.
+- **No secrets/local inputs**: empty build context; no context `COPY`/`ADD`;
+  scan run under a scrubbed environment from an empty working directory.
+
+## Fresh-advisory fail-safe
+
+The scan is not a replay of an old cache: `validate.sh` uses a fresh private
+cache and updates advisory data. It fails closed on any fixable
+HIGH/CRITICAL, any secret finding at any severity (including image-config
+secrets), malformed findings, `ExperimentalModifiedFindings` at any level (even
+empty), a `fixed` status without a fixed version, missing DB metadata, or
+inventory/identity mismatch. The verifier was tightened after a fresh database
+found `CVE-2026-124709` (HIGH) in the base `libcrypto3`/`libssl3` packages;
+these candidates pin the signed `3.5.10-r0` pair. If fresh data later finds
+another blocker, validation fails and emits no artifacts. Do not waive, ignore,
+or downgrade the check.
+
+## Publication boundary
+
+`validate.sh` never runs `docker login`, `docker push`, registry tagging, or a
+deploy command. It creates only the local tag `pto-<image>-verified:<arch>`,
+removes it on exit, and leaves the archive in the caller's fresh output
+directory. The publisher is responsible for uploading exactly `image.tar`,
+`SHA256SUMS` and `verification.json` to the approved registry; deployment must
+remain OFF.
+
+## Independent rerun
+
+On a native runner:
+
+```sh
+cd <repo>
+TRIVY_BIN=/path/to/trivy \
+./infra/runtime-base-images/validate.sh nginx amd64 /absolute/fresh/output-nginx-amd64
+TRIVY_BIN=/path/to/trivy \
+./infra/runtime-base-images/validate.sh node amd64 /absolute/fresh/output-node-amd64
+```
+
+and, only on native ARM64:
+
+```sh
+TRIVY_BIN=/path/to/arm64/trivy \
+./infra/runtime-base-images/validate.sh nginx arm64 /absolute/fresh/output-nginx-arm64
+TRIVY_BIN=/path/to/arm64/trivy \
+./infra/runtime-base-images/validate.sh node arm64 /absolute/fresh/output-node-arm64
+```
+
+Do not run `arm64` under QEMU and do not relabel amd64 results as arm64. The
+script fails if the host or Docker server is not the requested native
+architecture. Raw evidence remains in a runner-local directory for failure
+diagnosis and is not part of the publication set.
+
+## Limitations
+
+- The local verification in this change ran the AMD64 path only on a native
+  AMD64 host through an isolated Podman Docker-CLI shim. The ARM64 path must be
+  run on a native ARM64 runner; no ARM64 result is claimed here.
+- The Nginx runtime test exercises the default plain-HTTP loopback site and
+  `nginx -t`; it asserts the TLS module is compiled in and the patched
+  libraries are mapped, but it does not perform a TLS handshake (the slim image
+  has no `openssl` CLI and no certificate fixture is added).
+- Node's official musl build statically links its own OpenSSL (`3.5.9`). This
+  change patches only the OS `libcrypto3`/`libssl3` packages to `3.5.10-r0`; it
+  does not modify that bundled library, and neither OpenSSL backport is present
+  in the official v24.23.0 source.
+  [#329](https://github.com/lhsalas/pto-calendar/issues/329) tracks the bundled
+  library separately. The patched system pair is proven by the signed-APK
+  payload hashes, `apk` linkage, and package inventory rather than by Node's
+  bundled library.
+- This change does not modify compose files, workflows, the security scan
+  policy, GHCR publication, or deployment; those remain owned by the
+  integrator.

@@ -37,7 +37,7 @@ instead of shelling out to each other.
 
 ## Supported Node.js baseline
 
-`>=24.22.3`, the same floor as the repository root `engines.node` and the
+`>=24.23.0`, the same floor as the repository root `engines.node` and the
 `.nvmrc` pin. The package is built and consumed as ESM with type declarations.
 
 ## Layout
