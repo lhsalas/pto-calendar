@@ -1,0 +1,199 @@
+name: Verify and publish production base images
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified multi-arch images to the project GHCR packages
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: pto-production-base-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify ${{ matrix.kind }} (${{ matrix.arch }})
+    if: >-
+      github.repository == 'lhsalas/pto-calendar' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master'
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [postgres, nginx, node]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            asset: trivy_0.76.2_Linux-64bit.tar.gz
+            sha256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            asset: trivy_0.76.2_Linux-ARM64.tar.gz
+            sha256: ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install checksum-verified Trivy 0.76.2
+        shell: bash
+        env:
+          TRIVY_ASSET: ${{ matrix.asset }}
+          TRIVY_SHA: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/trivy-bin"
+          cd "$RUNNER_TEMP/trivy-bin"
+          curl --fail --silent --show-error --location --proto '=https' --retry 3 \
+            "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/$TRIVY_ASSET" -o "$TRIVY_ASSET"
+          printf '%s  %s\n' "$TRIVY_SHA" "$TRIVY_ASSET" | sha256sum --check --strict
+          tar -xzf "$TRIVY_ASSET" trivy
+      - name: Build, test and scan the exact image archive
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          export TRIVY_BIN="$RUNNER_TEMP/trivy-bin/trivy"
+          case "$KIND" in
+            postgres) bash infra/postgres-image/validate.sh "$ARCH" "$RUNNER_TEMP/verified" ;;
+            nginx|node) bash infra/runtime-base-images/validate.sh "$KIND" "$ARCH" "$RUNNER_TEMP/verified" ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-${{ matrix.kind }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/verified/image.tar
+            ${{ runner.temp }}/verified/SHA256SUMS
+            ${{ runner.temp }}/verified/verification.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  publish:
+    name: Push verified ${{ matrix.kind }} artifacts
+    needs: verify
+    if: >-
+      needs.verify.result == 'success' &&
+      github.repository == 'lhsalas/pto-calendar' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' &&
+      inputs.publish == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [postgres, nginx, node]
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verified-${{ matrix.kind }}-*
+          path: ${{ runner.temp }}/base-image-artifacts
+          merge-multiple: false
+      - name: Verify archives before obtaining registry credentials
+        id: archives
+        env:
+          KIND: ${{ matrix.kind }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$KIND" in
+            postgres) version=16.16; variant=alpine3.24 ;;
+            nginx) version=1.30.8; variant=alpine3.24-slim ;;
+            node) version=24.23.0; variant=alpine3.24 ;;
+            *) exit 1 ;;
+          esac
+          readonly image="ghcr.io/lhsalas/pto-calendar-$KIND"
+          readonly tag="$version-$variant-openssl-3.5.10-r0-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          for arch in amd64 arm64; do
+            dir="$RUNNER_TEMP/base-image-artifacts/verified-$KIND-$arch"
+            cd "$dir"
+            test -s verification.json
+            checksum=$(sha256sum image.tar)
+            [[ $(cat SHA256SUMS) == "$checksum" ]]
+            archive_sha=${checksum%% *}
+            verified="pto-$KIND-verified:$arch"
+            jq -e --arg arch "$arch" --arg tag "$verified" --arg sha "$archive_sha" --arg kind "$KIND" --arg version "$version" '
+              .status == "passed" and .nativeArchitecture.verified == true and
+              .nativeArchitecture.arch == $arch and .nativeArchitecture.platform == ("linux/" + $arch) and
+              .image.tag == $tag and .image.archive == "image.tar" and .image.archiveSha256 == $sha and
+              .versions[$kind] == $version and .versions.openssl == "3.5.10-r0" and
+              ($kind != "postgres" or (.versions.libxml2 == "2.13.9-r5" and
+                .versions.gosu == "1.20" and .versions.go == "go1.26.11")) and
+              .scan.tool == "trivy" and .scan.version == "0.76.2" and
+              .scan.ignoreFile == false and .scan.ignoreUnfixed == false and .scan.allSeverities == true and
+              .scan.scanners == ["vuln", "secret"] and .scan.blockingFixableHighCritical == 0 and
+              .scan.imageConfigSecrets == true and .scan.secretFindings == 0 and
+              .policy.secretFindingsBlockingAtAnySeverity == true
+            ' verification.json >/dev/null
+            docker load --input image.tar
+            [[ $(docker image inspect "$verified" --format '{{.Os}}/{{.Architecture}}') == "linux/$arch" ]]
+            config=$(docker image inspect "$verified" --format '{{.Id}}')
+            [[ "$config" =~ ^sha256:[0-9a-f]{64}$ ]]
+            jq -e --arg config "$config" '.image.configID == $config' verification.json >/dev/null
+            printf '%s\n' "$config" >"$RUNNER_TEMP/$arch-verified-config-id"
+            docker tag "$verified" "$image:$tag-$arch"
+          done
+          printf 'tag=%s\n' "$tag" >>"$GITHUB_OUTPUT"
+      - name: Push the verified archives and check the immutable index
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          KIND: ${{ matrix.kind }}
+          VERIFIED_TAG: ${{ steps.archives.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$KIND" in postgres|nginx|node) ;; *) exit 1 ;; esac
+          readonly image="ghcr.io/lhsalas/pto-calendar-$KIND"
+          readonly tag="$VERIFIED_TAG"
+          [[ "$tag" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?-alpine3\.24(-slim)?-openssl-3\.5\.10-r0-[a-f0-9]{12}-[0-9]+-[0-9]+$ ]]
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/base-image-registry.XXXXXX")
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          declare -A digests=()
+          for arch in amd64 arm64; do
+            docker push "$image:$tag-$arch" | tee "$RUNNER_TEMP/$arch-push.log"
+            digest=$(sed -nE "s/^$tag-$arch: digest: (sha256:[0-9a-f]{64}) size: [0-9]+$/\1/p" "$RUNNER_TEMP/$arch-push.log")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            expected=$(cat "$RUNNER_TEMP/$arch-verified-config-id")
+            [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
+            docker buildx imagetools inspect --raw "$image@$digest" |
+              jq -e --arg expected "$expected" '.schemaVersion == 2 and
+                .config.digest == $expected and (.layers | type == "array" and length > 0)' >/dev/null
+            digests[$arch]=$digest
+          done
+          docker buildx imagetools create --tag "$image:$tag" \
+            "$image@${digests[amd64]}" "$image@${digests[arm64]}"
+          docker buildx imagetools inspect --raw "$image:$tag" >"$RUNNER_TEMP/image-index.json"
+          jq -e --arg amd64 "${digests[amd64]}" --arg arm64 "${digests[arm64]}" '
+            (.manifests | length == 2) and
+            any(.manifests[]; .digest == $amd64 and .platform.os == "linux" and .platform.architecture == "amd64") and
+            any(.manifests[]; .digest == $arm64 and .platform.os == "linux" and .platform.architecture == "arm64")
+          ' "$RUNNER_TEMP/image-index.json" >/dev/null
+          digest=$(docker buildx imagetools inspect "$image:$tag" |
+            sed -nE 's/^Digest:[[:space:]]+(sha256:[0-9a-f]{64})$/\1/p')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          {
+            printf '## Verified %s image pushed to GHCR\n\n' "$KIND"
+            printf -- '- Index pin: `%s:%s@%s`\n' "$image" "$tag" "$digest"
+            printf -- '- `linux/amd64`: `%s`\n- `linux/arm64`: `%s`\n' "${digests[amd64]}" "${digests[arm64]}"
+            printf '\nSource: `%s`. Not deployed. An initial GHCR package is private; an authorized maintainer must make the approved package public and verify anonymous access by this exact digest before adopting the pin.\n' "$GITHUB_SHA"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

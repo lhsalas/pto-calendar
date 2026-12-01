@@ -219,6 +219,8 @@ Per-workspace commands take the same shape, for example
 
 The backend reads `backend/.env` automatically on `npm run dev` and `npm run test:integration`. No `source` step is required. Existing shell env vars (e.g. production overrides) always win over the file.
 
+For a disposable local Playwright run see [`docs/testing-strategy.md` §8.3](docs/testing-strategy.md#83-configuration): export `DATABASE_URL`/`VITE_API_BASE_URL` explicitly in both terminals — `npm run test:e2e` alone only overrides the DB URL and still needs the matching backend.
+
 ## Shared API Client Package
 
 `packages/api-client` holds the shared, runtime-neutral typed HTTP client for

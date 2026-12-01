@@ -5,15 +5,14 @@
 // `.nvmrc` is the single source of truth for:
 //   - the local toolchain (nvm / fnm / asdf),
 //   - the CI runtime (actions/setup-node `node-version-file`),
-//   - the container base image tag (`node:<version>-alpine`),
+//   - the container base image tag version,
 //   - the documented `engines.node` floor.
 //
-// `MINIMUM_SUPPORTED_VERSION` is the last Node.js 24.x release that contains
-// the November 2026 HTTP/2 and TLS security fixes. Bump it (and `.nvmrc`) when
-// a newer 24.x security release ships, so a rebuild can never silently fall
-// back to an unpatched runtime.
+// Keep the supported floor aligned with the reviewed Node.js 24.x runtime.
+// The December 2026 OpenSSL library fix is applied separately in the Alpine
+// base image; the Node version alone is not proof of that OS package fix.
 
-export const MINIMUM_SUPPORTED_VERSION = '24.22.3';
+export const MINIMUM_SUPPORTED_VERSION = '24.23.0';
 export const SUPPORTED_MAJOR = 24;
 export const VERSION_FILE = '.nvmrc';
 

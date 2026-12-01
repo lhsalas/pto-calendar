@@ -178,6 +178,27 @@ const libxml2Finding = {
   Severity: 'HIGH',
   Status: 'fixed',
 };
+// The old #294 policy is test-only. Keep exercising exact-match behavior
+// after removing the retired digest's exception from the committed policy.
+const historicalPostgresPolicy = {
+  ...committed,
+  images: [
+    {
+      image: postgresImage,
+      targets: [postgresTarget, gosuTarget],
+      packages: [
+        {
+          name: 'libxml2',
+          target: postgresTarget,
+          path: postgresTarget,
+          installedVersion: '2.13.9-r2',
+          severity: 'HIGH',
+          advisories: ['CVE-2026-86144'],
+        },
+      ],
+    },
+  ],
+};
 const postgresReport = {
   SchemaVersion: 2,
   ArtifactName: postgresImage,
@@ -204,7 +225,7 @@ const postgresReport = {
   ],
 };
 const evaluatePostgres = (raw = postgresReport) =>
-  evaluateImage(postgresImage, raw, clone(raw), committed, legacySource, '2026-11-15');
+  evaluateImage(postgresImage, raw, clone(raw), historicalPostgresPolicy, legacySource, '2026-11-15');
 const evaluate = (raw = report, legacy = clone(raw), acceptance = policy, reference = image) =>
   evaluateImage(reference, raw, legacy, acceptance, legacySource, '2026-11-15');
 
@@ -405,7 +426,7 @@ test('same advisory in another target cannot inherit acceptance', () => {
   assert.equal(result.rejected.length, 1);
 });
 
-test('the committed CVE-2026-86144 tuple is accepted visibly without changing the raw report', () => {
+test('the historical CVE-2026-86144 tuple is accepted visibly without changing the raw report', () => {
   const raw = clone(postgresReport);
   const before = JSON.stringify(raw);
   const result = evaluatePostgres(raw);
@@ -451,7 +472,7 @@ for (const [label, mutate] of [
     },
   ],
 ]) {
-  test(`the committed CVE-2026-86144 acceptance cannot be inherited with a changed ${label}`, () => {
+  test(`the historical CVE-2026-86144 acceptance cannot be inherited with a changed ${label}`, () => {
     const raw = clone(postgresReport);
     mutate(raw);
     const result = evaluatePostgres(raw);
@@ -460,19 +481,20 @@ for (const [label, mutate] of [
   });
 }
 
-test('the committed CVE-2026-86144 acceptance cannot be inherited by another image digest', () => {
+test('the historical CVE-2026-86144 acceptance cannot be inherited by another image digest', () => {
   const otherDigest = `postgres:16-alpine@sha256:${'d'.repeat(64)}`;
   const raw = clone(postgresReport);
   raw.ArtifactName = otherDigest;
   raw.Metadata = metadata(otherDigest);
   assert.throws(
-    () => evaluateImage(otherDigest, raw, clone(raw), committed, legacySource, '2026-11-15'),
+    () =>
+      evaluateImage(otherDigest, raw, clone(raw), historicalPostgresPolicy, legacySource, '2026-11-15'),
     /no explicit review/,
   );
 });
 
-test('the committed policy names CVE-2026-86144 exactly once, for that tuple only', () => {
-  const matches = committed.images.flatMap((entry) =>
+test('the retired CVE-2026-86144 exception is test-only and remains exactly scoped', () => {
+  const matches = historicalPostgresPolicy.images.flatMap((entry) =>
     entry.packages.flatMap((pkg) =>
       pkg.advisories
         .filter((id) => id === 'CVE-2026-86144')
@@ -487,14 +509,36 @@ test('the committed policy names CVE-2026-86144 exactly once, for that tuple onl
   assert.equal(matches[0].installedVersion, '2.13.9-r2');
   assert.equal(matches[0].severity, 'HIGH');
   assert.deepEqual(matches[0].advisories, ['CVE-2026-86144']);
+  assert.ok(
+    committed.images.every((entry) =>
+      entry.packages.every((pkg) => !pkg.advisories.includes('CVE-2026-86144')),
+    ),
+  );
+  assert.ok(committed.images.every((entry) => entry.image !== postgresImage));
 });
 
-test('the committed policy carries exactly the 41 accepted advisories of the current raw scan', () => {
+test('only the five reviewed Caddy advisory matches remain accepted', () => {
   const total = committed.images.reduce(
     (sum, entry) => sum + entry.packages.reduce((count, pkg) => count + pkg.advisories.length, 0),
     0,
   );
-  assert.equal(total, 41);
+  assert.equal(total, 5);
+  assert.ok(committed.images.every((entry) => entry.packages.length === 0 || entry.image.startsWith('caddy:')));
+});
+
+test('the three patched image packages keep exact inventory coverage and no exceptions', () => {
+  for (const [kind, runtimeTargets] of [
+    ['nginx', []],
+    ['node', ['Node.js']],
+    ['postgres', [gosuTarget]],
+  ]) {
+    const entry = committed.images.find((candidate) =>
+      candidate.image.startsWith(`ghcr.io/lhsalas/pto-calendar-${kind}:`),
+    );
+    assert.ok(entry);
+    assert.deepEqual(entry.targets, [`${entry.image} (alpine 3.24.4)`, ...runtimeTargets]);
+    assert.deepEqual(entry.packages, []);
+  }
 });
 
 test('changed digest and unknown clean image both fail closed', () => {

@@ -6,7 +6,7 @@
   "description": "Runtime-neutral typed HTTP client for the PTO Calendar REST API (#259)",
   "license": "UNLICENSED",
   "engines": {
-    "node": ">=24.22.3",
+    "node": ">=24.23.0",
     "npm": ">=10.0.0"
   },
   "main": "./dist/index.js",
