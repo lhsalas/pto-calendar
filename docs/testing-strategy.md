@@ -505,12 +505,43 @@ Additional shipped journeys (frontend enhancements #18–#26):
 - **Versioned PTO writes** (`e2e/critical-journeys.spec.ts`, chromium-only, 3 tests): a fresh edit and a fresh delete carry the expected version as one canonical quoted strong `If-Match` value (`"1"`, `"2"`, …) and the response carries the incremented version. A record that changed after the browser read it is refused: the stale update answers `412 STALE_WRITE`, is attempted exactly once (no silent retry), leaves the newer record untouched and is followed by an explicit recovery — reopening the form loads the current record. The stale delete answers `412 STALE_WRITE` as well and the record survives. The journeys use the real browser against the disposable development database; the direct fixture request is a controlled own request that always states the expected version, and it refuses to run against anything but a loopback origin. See §9.6.
 
 ### 8.3 Configuration
-- `playwright.config.ts` uses a `webServer` block that boots only the Vite frontend (`npx vite` on :5173). The backend is started separately by CI (via `npm run dev -w backend` in the background, polling `/health`) and locally via `npm run dev` + the backend already running on :3000.
+- `playwright.config.ts` uses a `webServer` block that boots only the Vite frontend (`npx vite` on :5173). The backend is started separately by CI (via `npm run dev -w backend` in the background, polling `/health`) and locally via the two explicit terminals below. Stop any already-running Vite/dev server first and let the Playwright `webServer` boot its own: `reuseExistingServer` reuses a live `:5173` server, so a stale server pointed at another API keeps its old baked target and the fixture guard refuses the run.
+- Disposable local run — use the same explicit `DATABASE_URL` in both terminals. Direct Playwright does not load `frontend/.env` into its process, so export `VITE_API_BASE_URL` even if the file already names that URL. Override the regular `backend/.env.example` default (`pto`) to point the backend at the same disposable database. Keep the API on `localhost:3000` and the Playwright UI on `localhost:5173` so the browser session cookie stays same-site. Never point test writes or a reset at production, an SSH-forwarded database, or any shared server.
+  - One-time disposable `pto_test` setup (existing repo conventions only; never `migrate dev` here):
+     ```bash
+     npm run db:up
+     # Wait for `pg_isready -h 127.0.0.1 -p 5432 -U pto -d pto` to report ready.
+     PGPASSWORD=pto psql -h 127.0.0.1 -U pto -d pto -tc "SELECT 1 FROM pg_database WHERE datname='pto_test'" | grep -q 1 || PGPASSWORD=pto psql -h 127.0.0.1 -U pto -d pto -c "CREATE DATABASE pto_test;"
+    DATABASE_URL='postgresql://pto:pto@127.0.0.1:5432/pto_test?schema=public' npx prisma migrate deploy --config=backend/prisma.config.ts
+    DATABASE_URL='postgresql://pto:pto@127.0.0.1:5432/pto_test?schema=public' npm run db:seed -w backend
+    PGPASSWORD=pto psql -h 127.0.0.1 -U pto -d pto_test -c "TRUNCATE pto_requests, audit_logs RESTART IDENTITY CASCADE;"
+    ```
+  - Terminal 1 — disposable API (purpose-built local credential only; generate with `openssl rand -base64 32`, never a shared or production secret):
+    ```bash
+    export DATABASE_URL='postgresql://pto:pto@127.0.0.1:5432/pto_test?schema=public'
+    export SESSION_SECRET="$(openssl rand -base64 32)"
+     export NODE_ENV=development PORT=3000 CORS_ORIGIN=http://localhost:5173
+     export PAT_AUTH_ENABLED=true PAT_WRITES_ENABLED=false BCRYPT_ROUNDS=4
+     export RATE_LIMIT_MAX=10000 AUTH_RATE_LIMIT_MAX=1000 RATE_LIMIT_BEARER_FAILURE_MAX=1000
+     export RATE_LIMIT_USER_QUOTA_MAX=10000 RATE_LIMIT_TOKEN_QUOTA_MAX=10000
+     export RATE_LIMIT_TOKEN_ISSUANCE_MAX=1000 RATE_LIMIT_TOKEN_PASSWORD_MAX=1000
+     npm run dev -w backend
+     # Wait for `curl -fsS http://localhost:3000/health` to succeed before starting terminal 2.
+     ```
+  - Terminal 2 — disposable browser run from the repo root (same `DATABASE_URL`; the API export overrides any Vite `.env` value):
+    ```bash
+    export DATABASE_URL='postgresql://pto:pto@127.0.0.1:5432/pto_test?schema=public'
+     export VITE_API_BASE_URL='http://localhost:3000'
+    npm exec -w frontend -- playwright test --project=chromium --workers=1 e2e/primary-button-bg.spec.ts e2e/list-view.spec.ts
+    # Full desktop suite:
+    npm exec -w frontend -- playwright test --project=chromium --workers=1
+    ```
+- `npm run test:e2e -w frontend` only prepends `DATABASE_URL=postgresql://pto:pto@localhost:5432/pto_test?schema=public` (default `localhost:5432`) before `playwright test`. It does not provide `VITE_API_BASE_URL` and does not start or retarget the backend: still export `VITE_API_BASE_URL` explicitly and run the matching disposable backend above on the same database and API origin. The regular `backend/.env.example` default (`…/pto…`) does not match that override, so a backend started from the file default writes to the wrong database.
 - The disposable E2E backend runs with `PAT_AUTH_ENABLED=true` and `PAT_WRITES_ENABLED=false`, set on the backend start step only. The token-settings spec depends on bearer authentication being enabled: it asserts that a freshly issued token authorizes `GET /auth/me` and is rejected with 401 once it is revoked. It never skips when a flag is unset — an unset flag fails the assertion instead.
 - Two projects:
   - `chromium` (Desktop Chrome) — runs every `e2e/*.spec.ts` and is the only project that drives state-changing flows (create/edit/delete PTO).
   - `mobile-chrome` (Pixel 5) — `testMatch` is whitelisted to `e2e/mobile-smoke.spec.ts`, `e2e/focus-rings.spec.ts`, and `e2e/smoke.spec.ts` only. The whitelist keeps the mobile run from racing against desktop tests that share the dev `pto` database (since the mobile project reuses the same DB).
-- `workers=1` in CI to keep the shared Postgres deterministic; locally the default worker count is used.
+- `workers=1` in CI to keep the shared Postgres deterministic; the disposable local run above also passes `--workers=1` for the same reason.
 - Reuses seeded fixtures from `tests/fixtures/`.
 - Auth state stored in `storageState` to skip re-login between tests within a file.
 - Trace + video captured on failure, uploaded as CI artifacts.
@@ -527,7 +558,7 @@ Additional shipped journeys (frontend enhancements #18–#26):
 - Local: `npm run db:up` (calls `node bin/container.mjs compose up -d db`, auto-detects podman or docker) for developers; the dev compose file is `docker-compose.yml` and is documented in `README.md`
 - Local: `npm run app:up` (calls `node bin/container.mjs compose -f docker-compose.app.yml up --build`) for the development-only all-in-one stack (db + migrate + backend + frontend, only localhost port 5173) when a contributor has Docker or Podman but not Node.js — exercise this path before merge when the all-in-one compose changes. See `docs/podman.md` for the Podman-specific notes
 - CI: `docker-smoke` job in `.github/workflows/ci.yml` runs `docker compose -f docker-compose.app.yml up --build -d` directly (GitHub Actions runners ship with Docker; no `bin/container.mjs` wrapper needed), polls `/health` for up to 90 s, logs in as `lead@example.com`, asserts `GET /holidays/all` returns the expected US/MX/CO/CL counts (proves the auto-seed via `seedHolidays.ts --all` worked), and asserts `POST /holidays/seed {"countryCode":"CO"}` returns `{inserted:0, skipped:42, errors:[]}` (proves the runtime JSON-asset bundling works in the production backend binary). Always tears down with `down -v` even on failure.
-- Playwright's `cleanupCreatedUsers()` helper (`frontend/e2e/admin-users.spec.ts`) reads `DATABASE_URL` first and falls back to `postgresql://pto:pto@localhost:5432/pto_test?schema=public`. The `npm run test:e2e -w frontend` script prepends `DATABASE_URL=…/pto_test…` so a fresh local clone Just Works (CI does the same via the job's `env:` block). The hardcoded fallback deliberately points at `pto_test`, not `pto` (the dev DB), so a missing env var doesn't silently target the wrong DB.
+- Playwright's `cleanupCreatedUsers()` helper (`frontend/e2e/admin-users.spec.ts`) reads `DATABASE_URL` first and falls back to `postgresql://pto:pto@localhost:5432/pto_test?schema=public`. The `npm run test:e2e -w frontend` script prepends `DATABASE_URL=…/pto_test…` (default `localhost:5432`) so a fresh local clone targets the disposable database (CI does the same via the job's `env:` block), but it does not supply `VITE_API_BASE_URL` and does not start the backend: the disposable run still requires an explicitly exported `VITE_API_BASE_URL` and the matching disposable backend from §8.3 on the same database and API origin. The hardcoded fallback deliberately points at `pto_test`, not `pto` (the dev DB and the `backend/.env.example` default), so a missing env var doesn't silently target the wrong DB — and a backend left on the file default does not match the script override.
 - Prisma migrations run on test setup. Assumes the baseline migration has been generated and committed under `backend/prisma/migrations/` before the first integration test run (see `plan.md` Phase 0). CI runs `prisma migrate deploy`, never `migrate dev`.
 - `TRUNCATE pto_requests, audit_logs RESTART IDENTITY CASCADE;` between tests (keep `users` seeded once). The seed script itself must be **idempotent including password hashes** — re-running it updates each user's `passwordHash` to match the seed definition, so test fixtures stay reproducible across re-seeds.
 
@@ -546,7 +577,7 @@ unhandled API rejection and override reset; calendar tests retain the 42-cell
 render and PTO/holiday navigation-range assertions.
 
 The installed MSW 3.0.6 metadata requires Node >=22.12 and optional TypeScript
->=5.9/Vite >=6 peers, met by Node 24.22.3, TypeScript 6.0.3 and Vite 8.3.4.
+>=5.9/Vite >=6 peers, met by Node 24.23.0, TypeScript 6.0.3 and Vite 8.3.4.
 Vitest's 5.1.0 mocker accepts MSW `^2.4.9 || ^3.0.0`; React remains 18.
 Root `http`/`HttpResponse` exports are still present in published 3.0.6, so this
 migration preserves those imports and existing handler bodies/set. No Vite
