@@ -825,6 +825,13 @@ pointed at a saved coverage snapshot.
 - `push` of a semver `v*.*.*` tag: full pipeline for release gating.
 - `schedule` (Mondays, 06:30 UTC): full pipeline, so a newly disclosed advisory
   in the unchanged lockfile or in a pinned image is noticed without a commit.
+- **Weekly security report** (Fridays, 23:15 `America/Bogota`): an independent
+  scan of the same locked npm graphs and pinned Linux ARM64 images on `master`.
+  Runs with findings open one `area:security` issue per run, most severe first.
+  The run retains the full sanitized report; possible secrets show only their
+  severity and image, not values, paths, code, or raw logs. Missing or invalid
+  scan evidence fails the report rather than posting partial results.
+  This workflow does not replace the Monday sweep, PR checks, or release scan.
 - Production database backups run daily at 03:00 UTC on the OCI VM via
   `pto-calendar-backup.timer`, not GitHub Actions.
 

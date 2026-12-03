@@ -10,6 +10,7 @@
 // report) is treated as a failure, never as a clean result.
 
 import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 
 const BLOCKING_SEVERITIES = new Set(['high', 'critical']);
 const EXIT_FAILURE = 1;
@@ -84,6 +85,15 @@ function report(label, report) {
 
 const production = runAudit({ omitDev: true });
 const development = runAudit({ omitDev: false });
+
+// Opt-in capture for the independent weekly reporter. Do not upload this
+// input or change the exit decision for findings in either graph.
+if (process.env.NPM_AUDIT_OUTPUT) {
+  writeFileSync(process.env.NPM_AUDIT_OUTPUT, JSON.stringify({ production, development }), {
+    flag: 'wx',
+    mode: 0o600,
+  });
+}
 
 const blocking = [
   ...report('production', production).map((finding) => ({ graph: 'production', ...finding })),

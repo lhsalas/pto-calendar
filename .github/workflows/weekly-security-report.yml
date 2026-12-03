@@ -1,0 +1,102 @@
+name: Weekly security report
+
+on:
+  schedule:
+    - cron: '15 23 * * 5'
+      timezone: 'America/Bogota'
+
+permissions: {}
+
+concurrency:
+  group: weekly-security-report
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    if: github.repository == 'lhsalas/pto-calendar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      has-findings: ${{ steps.artifact.outcome == 'success' && steps.report.outputs.has_findings || 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: '.nvmrc'
+      - name: Verify reporting and prepare separate output
+        id: fixtures
+        run: |
+          node --test infra/tests/weekly-security-report.test.mjs
+          mkdir "$RUNNER_TEMP/weekly-security"
+          mkdir "$RUNNER_TEMP/weekly-security/public"
+      - name: Audit the locked npm dependency graphs
+        id: npm-audit
+        env:
+          NPM_AUDIT_OUTPUT: ${{ runner.temp }}/weekly-security/npm.json
+        run: node infra/security/audit.mjs > "$RUNNER_TEMP/weekly-security/npm.log" 2>&1
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        id: trivy
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
+        with:
+          version: v0.76.2
+      - name: Scan the pinned production base images
+        id: images
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        env:
+          IMAGE_SCAN_OUTPUT: ${{ runner.temp }}/weekly-security/images
+        run: node infra/security/scan-production-images.mjs > "$RUNNER_TEMP/weekly-security/images.log" 2>&1
+      # Findings can fail the scan steps without preventing publication of
+      # verified evidence. Neither scanner's failing exit status is waived.
+      - name: Render a public-safe report
+        id: report
+        if: ${{ !cancelled() && (steps.npm-audit.outcome == 'success' || steps.npm-audit.outcome == 'failure') && (steps.images.outcome == 'success' || steps.images.outcome == 'failure') }}
+        run: |
+          data="$RUNNER_TEMP/weekly-security"
+          node infra/security/weekly-security-report.mjs \
+            "$data/npm.json" "$data/images" "$data/public" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: artifact
+        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
+        with:
+          name: weekly-security-report
+          path: ${{ runner.temp }}/weekly-security/public/*.md
+          if-no-files-found: error
+          retention-days: 30
+
+  issue:
+    name: File a severity-ranked issue
+    needs: scan
+    if: ${{ !cancelled() && github.repository == 'lhsalas/pto-calendar' && needs.scan.outputs.has-findings == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: weekly-security-report
+          path: ${{ runner.temp }}/weekly-report
+      - name: Open one issue for this scan run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          title="Weekly security findings (run $GITHUB_RUN_ID)"
+          existing=$(gh api --paginate --method GET "/repos/$GITHUB_REPOSITORY/issues" \
+            -f 'labels=area:security' -f 'state=all' -f 'per_page=100' |
+            jq -rs --arg title "$title" \
+              '[.[][] | select(.pull_request == null and .title == $title) | .number] | first // empty')
+          if [[ -n "$existing" ]]; then
+            printf 'Report already recorded as issue #%s\n' "$existing"
+            exit 0
+          fi
+          body="$RUNNER_TEMP/weekly-report/body.md"
+          {
+            printf 'Run: %s/%s/actions/runs/%s\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            cat "$RUNNER_TEMP/weekly-report/issue.md"
+          } > "$body"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label area:security --body-file "$body"
