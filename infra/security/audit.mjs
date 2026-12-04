@@ -14,10 +14,14 @@ import { writeFileSync } from 'node:fs';
 
 const BLOCKING_SEVERITIES = new Set(['high', 'critical']);
 const EXIT_FAILURE = 1;
+const capturePath = process.env.NPM_AUDIT_OUTPUT;
 
 function runAudit({ omitDev }) {
   const args = ['audit', '--json', '--package-lock-only'];
   if (omitDev) args.push('--omit=dev');
+  // Make npm's child status deterministic for the weekly evidence capture,
+  // independently of local npm configuration. The existing CI call is unchanged.
+  if (capturePath) args.push('--audit-level=info');
 
   const result = spawnSync('npm', args, { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
 
@@ -38,6 +42,21 @@ function runAudit({ omitDev }) {
     const detail = report.error.summary ?? report.error.detail ?? JSON.stringify(report.error);
     console.error(`error: npm audit could not complete: ${detail}`);
     process.exit(EXIT_FAILURE);
+  }
+
+  if (capturePath) {
+    const total = report.metadata.vulnerabilities?.total;
+    const expectedStatus = total > 0 ? 1 : 0;
+    if (
+      !Number.isSafeInteger(total) ||
+      total < 0 ||
+      result.error ||
+      result.signal ||
+      result.status !== expectedStatus
+    ) {
+      console.error('error: npm audit did not complete with the expected scan status');
+      process.exit(EXIT_FAILURE);
+    }
   }
 
   return report;
@@ -88,8 +107,8 @@ const development = runAudit({ omitDev: false });
 
 // Opt-in capture for the independent weekly reporter. Do not upload this
 // input or change the exit decision for findings in either graph.
-if (process.env.NPM_AUDIT_OUTPUT) {
-  writeFileSync(process.env.NPM_AUDIT_OUTPUT, JSON.stringify({ production, development }), {
+if (capturePath) {
+  writeFileSync(capturePath, JSON.stringify({ production, development }), {
     flag: 'wx',
     mode: 0o600,
   });

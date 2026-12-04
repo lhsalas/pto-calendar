@@ -828,6 +828,8 @@ pointed at a saved coverage snapshot.
 - **Weekly security report** (Fridays, 23:15 `America/Bogota`): an independent
   scan of the same locked npm graphs and pinned Linux ARM64 images on `master`.
   Runs with findings open one `area:security` issue per run, most severe first.
+  A rerun refreshes that issue, including if the findings clear, and links to
+  the exact attempt's report. A clean run without an existing issue files none.
   The run retains the full sanitized report; only public advisory identifiers
   and repository-known package names are listed. Possible secrets show only
   their severity and image, not values, paths, code, or raw logs. Missing or

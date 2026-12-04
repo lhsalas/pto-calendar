@@ -21,6 +21,7 @@ jobs:
     outputs:
       has-findings: ${{ steps.report.outputs.has_findings }}
       scans-passed: ${{ steps.report.outputs.scans_passed }}
+      report-artifact-id: ${{ steps.artifact.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,12 +68,16 @@ jobs:
           node infra/security/weekly-security-report.mjs \
             "$data/npm.json" "$data/images" "$data/public" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: artifact
         with:
-          name: weekly-security-report
+          name: weekly-security-report-${{ github.run_attempt }}
           path: ${{ runner.temp }}/weekly-security/public/*.md
           if-no-files-found: error
           retention-days: 30
-          overwrite: true # Full reruns replace this run's previous report.
+      - name: Verify the report artifact ID
+        env:
+          REPORT_ARTIFACT_ID: ${{ steps.artifact.outputs.artifact-id }}
+        run: '[[ "$REPORT_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
 
   scan-status:
     name: Weekly scan status
@@ -91,9 +96,9 @@ jobs:
           fi
 
   issue:
-    name: File a severity-ranked issue
+    name: Publish a severity-ranked issue
     needs: scan
-    if: ${{ github.repository == 'lhsalas/pto-calendar' && needs.scan.outputs.has-findings == 'true' }}
+    if: ${{ github.repository == 'lhsalas/pto-calendar' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -101,14 +106,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: weekly-security-report
+          artifact-ids: ${{ needs.scan.outputs.report-artifact-id }}
           path: ${{ runner.temp }}/weekly-report
-      - name: Open one issue for this scan run
+      - name: Create or refresh the issue for this scan run
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
+          HAS_FINDINGS: ${{ needs.scan.outputs.has-findings }}
+          REPORT_ARTIFACT_ID: ${{ needs.scan.outputs.report-artifact-id }}
         run: |
           set -euo pipefail
+          [[ "$HAS_FINDINGS" == true || "$HAS_FINDINGS" == false ]]
+          [[ "$REPORT_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          report="$RUNNER_TEMP/weekly-report/issue.md"
+          [[ -s "$report" ]]
           title="Weekly security findings (run $GITHUB_RUN_ID)"
           marker="<!-- pto-weekly-security-run:$GITHUB_RUN_ID -->"
           existing=$(gh api --paginate --method GET "/repos/$GITHUB_REPOSITORY/issues" \
@@ -116,15 +127,23 @@ jobs:
             jq -rs --arg marker "$marker" \
               '[.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and
                 .user.type == "Bot" and ((.body // "") | split("\n") | first) == $marker) |
-                .number] | first // empty')
-          if [[ -n "$existing" ]]; then
-            printf 'Report already recorded as issue #%s\n' "$existing"
+                .number] | if length > 1 then error("multiple issues match this scan run") else .[0] // empty end')
+          if [[ -z "$existing" && "$HAS_FINDINGS" == false ]]; then
+            echo 'No findings to file.'
             exit 0
           fi
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           body="$RUNNER_TEMP/weekly-report/body.md"
           {
             printf '%s\n\n' "$marker"
-            printf 'Run: %s/%s/actions/runs/%s\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
-            cat "$RUNNER_TEMP/weekly-report/issue.md"
+            printf 'Run: %s\n\n' "$run_url"
+            printf 'Sanitized report: %s/artifacts/%s\n\n' "$run_url" "$REPORT_ARTIFACT_ID"
+            cat "$report"
           } > "$body"
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label area:security --body-file "$body"
+          if [[ -n "$existing" ]]; then
+            [[ "$existing" =~ ^[1-9][0-9]*$ ]]
+            gh api --method PATCH "/repos/$GITHUB_REPOSITORY/issues/$existing" \
+              -F "body=@$body" --jq '.html_url'
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label area:security --body-file "$body"
+          fi

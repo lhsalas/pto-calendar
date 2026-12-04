@@ -280,24 +280,39 @@ test('caps issue size without hiding counts or removing rows from the full repor
   assert.doesNotMatch(issue, /CVE-2026-1081/);
 });
 
-test('npm report capture preserves normal and blocking exits, and never overwrites evidence', (t) => {
+test('npm report capture requires the expected child exit for both graphs', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'weekly-audit-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const fakeNpm = join(directory, 'npm');
   const fixture = join(directory, 'fixture.json');
   const output = join(directory, 'report.json');
   const auditScript = fileURLToPath(new URL('../security/audit.mjs', import.meta.url));
-  writeFileSync(fakeNpm, '#!/bin/sh\ncat "$AUDIT_FIXTURE"\nexit "$AUDIT_STATUS"\n', {
-    mode: 0o700,
-  });
-  const run = (report, status, capture) => {
+  writeFileSync(
+    fakeNpm,
+    `#!/bin/sh
+    case " $* " in
+      *" --audit-level=info "*) [ -n "$NPM_AUDIT_OUTPUT" ] || exit 3 ;;
+      *) [ -z "$NPM_AUDIT_OUTPUT" ] || exit 3 ;;
+    esac
+    case " $* " in
+      *" --omit=dev "*) status=$AUDIT_PRODUCTION_STATUS ;;
+      *) status=$AUDIT_FULL_STATUS ;;
+    esac
+    cat "$AUDIT_FIXTURE"
+    if [ "$status" = signal ]; then kill -TERM "$$"; fi
+    exit "$status"
+    `,
+    { mode: 0o700 },
+  );
+  const run = (report, status, capture, fullStatus = status) => {
     writeFileSync(fixture, JSON.stringify(report));
     const result = spawnSync(process.execPath, [auditScript], {
       cwd: directory,
       env: {
         PATH: `${directory}${delimiter}/usr/bin${delimiter}/bin`,
         AUDIT_FIXTURE: fixture,
-        AUDIT_STATUS: String(status),
+        AUDIT_PRODUCTION_STATUS: String(status),
+        AUDIT_FULL_STATUS: String(fullStatus),
         NPM_AUDIT_OUTPUT: capture ? output : '',
       },
       encoding: 'utf8',
@@ -311,9 +326,25 @@ test('npm report capture preserves normal and blocking exits, and never overwrit
   assert.equal(run(clean, 0, false).status, 0);
   assert.equal(run(blocked, 1, false).status, 1);
   assert.ok(!existsSync(output));
-  assert.equal(run({ error: 'unavailable' }, 1, true).status, 1);
-  assert.ok(!existsSync(output));
-  assert.equal(run(blocked, 1, true).status, 1);
+  for (const invalid of [
+    run(clean, 2, true),
+    run(clean, 0, true, 2),
+    run(clean, 'signal', true),
+    run(clean, 1, true),
+    run(blocked, 0, true),
+    run({ error: 'unavailable' }, 1, true),
+  ]) {
+    assert.equal(invalid.status, 1);
+    assert.ok(!existsSync(output));
+  }
+  const lowerSeverity = audit([['pkg', { severity: 'low', fixAvailable: true }]]);
+  assert.equal(run(lowerSeverity, 1, true).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(output, 'utf8')), {
+    production: lowerSeverity,
+    development: lowerSeverity,
+  });
+  rmSync(output);
+  assert.equal(run(blocked, 1, true).status, 1); // Still captures real blocking findings.
   const original = readFileSync(output, 'utf8');
   assert.deepEqual(JSON.parse(original), { production: blocked, development: blocked });
   assert.equal(run(clean, 0, true).status, 1);
@@ -385,22 +416,27 @@ test('image collector isolates job summary diagnostics and records failure for t
   assert.equal(runWorkflowStep('status', env).status, 1);
 });
 
-test('publisher deduplicates on verified bot and run marker, even without the label', (t) => {
+test("publisher refreshes the same bot issue with each attempt's actual artifact", (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'weekly-publish-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const artifact = join(directory, 'weekly-report');
-  const created = join(directory, 'created');
+  const request = join(directory, 'request');
   mkdirSync(artifact);
-  writeFileSync(join(artifact, 'issue.md'), 'Sanitized synthetic report\n');
   writeFileSync(
     join(directory, 'gh'),
     `#!/bin/sh
-    if [ "$1" = api ]; then
-      printf '%s\\n' '[]' "$PUBLICATION_FIXTURE"
-    else
-      [ "$1 $2" = 'issue create' ] || exit 55
-      touch "$RUNNER_TEMP/created"
-    fi
+    case "$1 $2 $3" in
+      "api --paginate --method") printf '%s\\n' '[]' "$PUBLICATION_FIXTURE" ;;
+      "api --method PATCH")
+        [ "$4" = "/repos/$GITHUB_REPOSITORY/issues/5" ] && [ "$5" = "-F" ] || exit 55
+        printf '%s\\n' 'patch' > "$RUNNER_TEMP/request"
+        cat "\${6#body=@}" >> "$RUNNER_TEMP/request" ;;
+      "issue create --repo")
+        for arg; do last=$arg; done
+        printf '%s\\n' 'create' > "$RUNNER_TEMP/request"
+        cat "$last" >> "$RUNNER_TEMP/request" ;;
+      *) exit 55 ;;
+    esac
     `,
     { mode: 0o700 },
   );
@@ -413,26 +449,57 @@ test('publisher deduplicates on verified bot and run marker, even without the la
     state: 'closed',
     user: { login: 'github-actions[bot]', type: 'Bot' },
   };
-  const publish = (items) =>
-    runWorkflowStep('publish', {
+  const publish = (items, artifactId, report, hasFindings = true) => {
+    rmSync(request, { force: true });
+    writeFileSync(join(artifact, 'issue.md'), report);
+    return runWorkflowStep('publish', {
       PATH: `${directory}:/usr/bin:/bin`,
       RUNNER_TEMP: directory,
       GITHUB_REPOSITORY: 'lhsalas/pto-calendar',
       GITHUB_RUN_ID: '123',
       GITHUB_SERVER_URL: 'https://github.com',
       PUBLICATION_FIXTURE: JSON.stringify(items),
+      HAS_FINDINGS: String(hasFindings),
+      REPORT_ARTIFACT_ID: String(artifactId),
     });
+  };
 
-  const duplicate = publish([original]);
-  assert.equal(duplicate.status, 0, duplicate.stderr);
-  assert.match(duplicate.stdout, /already recorded as issue #5/);
-  assert.ok(!existsSync(created));
-  const forged = publish([{ ...original, user: { login: 'someone', type: 'User' } }]);
-  assert.equal(forged.status, 0, forged.stderr);
-  assert.ok(existsSync(created));
-  assert.ok(
-    readFileSync(join(artifact, 'body.md'), 'utf8').startsWith(
-      `${marker}\n\nRun: https://github.com/lhsalas/pto-calendar/actions/runs/123\n\n`,
-    ),
+  // The issue job must use the artifact selected by the collector, not its
+  // own attempt number (which can differ when only failed jobs are retried).
+  assert.match(workflow, /name: weekly-security-report-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /artifact-ids: \$\{\{ needs\.scan\.outputs\.report-artifact-id \}\}/);
+  assert.doesNotMatch(workflow, /overwrite:/);
+  const run = 'https://github.com/lhsalas/pto-calendar/actions/runs/123';
+  const first = publish([], 11, '| HIGH | old finding |\n');
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(
+    readFileSync(request, 'utf8'),
+    `create\n${marker}\n\nRun: ${run}\n\nSanitized report: ${run}/artifacts/11\n\n| HIGH | old finding |\n`,
   );
+  const rerun = publish([original], 22, '| CRITICAL | new finding |\n');
+  assert.equal(rerun.status, 0, rerun.stderr);
+  assert.equal(
+    readFileSync(request, 'utf8'),
+    `patch\n${marker}\n\nRun: ${run}\n\nSanitized report: ${run}/artifacts/22\n\n| CRITICAL | new finding |\n`,
+  );
+  const cleared = publish([original], 33, 'Finding rows: 0\n', false);
+  assert.equal(cleared.status, 0, cleared.stderr);
+  assert.match(
+    readFileSync(request, 'utf8'),
+    /^patch\n[\s\S]*\/artifacts\/33\n\nFinding rows: 0\n$/,
+  );
+  const cleanFirstRun = publish([], 33, 'Finding rows: 0\n', false);
+  assert.equal(cleanFirstRun.status, 0, cleanFirstRun.stderr);
+  assert.match(cleanFirstRun.stdout, /No findings to file/);
+  assert.ok(!existsSync(request));
+  const forged = publish(
+    [{ ...original, user: { login: 'someone', type: 'User' } }],
+    11,
+    '| HIGH | old finding |\n',
+  );
+  assert.equal(forged.status, 0, forged.stderr);
+  assert.match(readFileSync(request, 'utf8'), /^create\n/);
+  const ambiguous = publish([original, { ...original, number: 6 }], 44, '| HIGH | finding |\n');
+  assert.notEqual(ambiguous.status, 0);
+  assert.ok(!existsSync(request));
 });
