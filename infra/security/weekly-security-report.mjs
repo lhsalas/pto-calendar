@@ -2,8 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { rawWarningOnly } from './image-risk-policy.mjs';
-import { productionImages } from './production-images.mjs';
+import {
+  EXPIRY,
+  rawWarningOnly,
+  validatePolicy,
+  validateReviewedImageInventory,
+} from './image-risk-policy.mjs';
+import { IMAGE_PATTERN, productionImages } from './production-images.mjs';
 
 const severities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'UNKNOWN'];
 const npmLevels = new Map([
@@ -14,40 +19,57 @@ const npmLevels = new Map([
   ['info', 'INFO'],
 ]);
 
-function token(value, fallback = '—') {
-  // Only selected identifier/version fields are rendered, never scan titles,
-  // paths, URLs, raw logs, or any field of a secret except its severity.
-  return typeof value === 'string' &&
-    value.length > 0 &&
-    value.length <= 180 &&
-    !/[^a-zA-Z0-9_@<>=~^*./:+, -]/.test(value)
-    ? `\`${value}\``
-    : fallback;
+const advisoryPattern =
+  /^(?:CVE-\d{4}-\d{4,8}|GHSA-(?:[23456789cfghjmpqrvwx]{4}-){2}[23456789cfghjmpqrvwx]{4})$/;
+
+function advisory(value) {
+  if (typeof value !== 'string' || /[\r\n]/.test(value) || !advisoryPattern.test(value)) return '';
+  return `\`${value}\``;
 }
 
-function imageFindings(image, raw, source) {
-  // Reuse strict digest, architecture and unsuppressed-report validation. It
-  // is intentionally independent of whether the release policy accepts a row.
+function publicPackage(value, known) {
+  // The value must come from a committed public inventory, not just look safe.
+  const committed = known.get(value);
+  return typeof committed === 'string' &&
+    !/[\r\n]/.test(committed) &&
+    /^[a-zA-Z0-9_@][a-zA-Z0-9_@./-]{0,179}$/.test(committed)
+    ? `\`${committed}\``
+    : 'Package name withheld';
+}
+
+function npmPublicPackages(lock) {
+  assert.equal(lock?.lockfileVersion, 3);
+  assert.ok(lock.packages && typeof lock.packages === 'object');
+  const names = Object.keys(lock.packages)
+    .filter((path) => path.startsWith('node_modules/') || path.includes('/node_modules/'))
+    .map((path) => path.split('node_modules/').at(-1));
+  return new Map(names.map((name) => [name, name]));
+}
+
+function imageFindings(image, raw, source, entry) {
+  // Raw and reviewed-inventory validation must both pass.
+  validateReviewedImageInventory(image, raw, entry);
   rawWarningOnly(image, raw);
+  const publicPackages = new Map(entry.packages.map(({ name }) => [name, name]));
   return raw.Results.flatMap((result) => [
     ...(result.Vulnerabilities ?? []).map((vuln) => [
       vuln.Severity,
       source,
-      `${token(vuln.VulnerabilityID)} · ${token(vuln.PkgName)}`,
-      token(vuln.InstalledVersion),
-      token(vuln.FixedVersion, 'Not reported'),
+      advisory(vuln.VulnerabilityID) || 'Advisory ID withheld',
+      publicPackage(vuln.PkgName, publicPackages),
+      vuln.FixedVersion ? 'Reported' : 'Not reported',
     ]),
     ...(result.Secrets ?? []).map((secret) => [
       secret.Severity,
       source,
-      'Potential secret (details withheld)',
       '—',
+      'Potential secret (details withheld)',
       'Review privately',
     ]),
   ]);
 }
 
-function npmFindings(report, graph) {
+function npmFindings(report, graph, publicPackages) {
   assert.equal(report?.auditReportVersion, 2);
   assert.ok(!report.error);
   const entries = report.vulnerabilities;
@@ -61,12 +83,21 @@ function npmFindings(report, graph) {
     assert.ok(severity, 'unknown npm severity');
     seen.set(finding.severity, (seen.get(finding.severity) ?? 0) + 1);
     const fix = finding.fixAvailable;
+    const ids = (Array.isArray(finding.via) ? finding.via : [])
+      .flatMap((entry) => {
+        const prefix = 'https://github.com/advisories/';
+        const url = entry?.url;
+        return typeof url === 'string' && url.startsWith(prefix)
+          ? [advisory(url.slice(prefix.length))]
+          : [];
+      })
+      .filter(Boolean);
     return [
       severity,
       graph,
-      token(name, 'Package name withheld'),
-      token(finding.range),
-      fix === true ? 'Available' : token(fix?.version, 'Not reported'),
+      [...new Set(ids)].slice(0, 5).join(', ') || '—',
+      publicPackage(name, publicPackages),
+      fix === true || typeof fix?.version === 'string' ? 'Reported' : 'Not reported',
     ];
   });
   for (const level of npmLevels.keys()) {
@@ -75,14 +106,73 @@ function npmFindings(report, graph) {
   return rows;
 }
 
-export function buildWeeklyReport(npm, images, readImage, policyPassed, bodyLimit = 58_000) {
-  assert.ok(images.length && typeof policyPassed === 'boolean');
+function policyResult(summary, images, policy, today) {
+  assert.equal(summary?.expiresOn, EXPIRY);
+  assert.equal(policy.expiresOn, EXPIRY);
+  assert.equal(typeof summary.passedPolicy, 'boolean');
+  assert.ok(Array.isArray(summary.errors) && Array.isArray(summary.images));
+  const expected = [...images].sort();
+  if (summary.errors.length > 0) {
+    // Expiry is expected only when all raw reports have been collected and
+    // the unchanged evaluator reached its deadline check for every image.
+    // Reject other errors. Validating the recorded inventory as of approval
+    // below does not extend an acceptance or turn the expired result green.
+    assert.ok(today >= EXPIRY && !summary.passedPolicy && summary.images.length === 0);
+    assert.deepEqual(summary.errors.map(({ image }) => image).sort(), expected);
+    assert.ok(
+      summary.errors.every(
+        ({ error }) => error === 'temporary acceptance expired or not yet authorized',
+      ),
+    );
+    validatePolicy(policy, policy.approvedOn);
+    return 'Expired (scan remains failing)';
+  }
+  validatePolicy(policy, today);
+  assert.equal(summary.warningEvidence?.status, 'complete');
+  assert.deepEqual(summary.images.map(({ image }) => image).sort(), expected);
+  assert.ok(summary.warningEvidence.images.every(({ status }) => status === 'verified'));
+  assert.deepEqual(summary.warningEvidence.images.map(({ image }) => image).sort(), expected);
+  assert.ok(summary.images.every(({ rejected }) => Array.isArray(rejected)));
+  assert.equal(
+    summary.passedPolicy,
+    summary.images.every(({ rejected }) => rejected.length === 0),
+  );
+  return summary.passedPolicy ? 'Passed' : 'Failed (blocking findings)';
+}
+
+export function buildWeeklyReport({
+  npm,
+  images,
+  readImage,
+  summary,
+  policy,
+  lock,
+  npmStatus,
+  imageStatus,
+  today = new Date().toISOString().slice(0, 10),
+  bodyLimit = 58_000,
+}) {
+  assert.ok(images.length > 0 && images.every((image) => IMAGE_PATTERN.test(image)));
+  assert.equal(new Set(images).size, images.length);
+  assert.ok(Array.isArray(policy?.images));
+  const status = policyResult(summary, images, policy, today);
+  const publicPackages = npmPublicPackages(lock);
+  const npmRows = [
+    ...npmFindings(npm.production, 'npm production', publicPackages),
+    ...npmFindings(npm.development, 'npm full graph', publicPackages),
+  ];
+  assert.equal(
+    npmStatus,
+    npmRows.some(([severity]) => ['HIGH', 'CRITICAL'].includes(severity)) ? '1' : '0',
+  );
+  assert.equal(imageStatus, summary.passedPolicy ? '0' : '1');
   const rows = [
-    ...npmFindings(npm.production, 'npm production'),
-    ...npmFindings(npm.development, 'npm full graph'),
-    ...images.flatMap((image, index) =>
-      imageFindings(image, readImage(image, index), `Image ${index + 1}`),
-    ),
+    ...npmRows,
+    ...images.flatMap((image, index) => {
+      const entries = policy.images.filter((entry) => entry.image === image);
+      assert.equal(entries.length, 1, 'missing or duplicate reviewed image');
+      return imageFindings(image, readImage(image, index), `Image ${index + 1}`, entries[0]);
+    }),
   ];
   for (const [severity] of rows) assert.ok(severities.includes(severity), 'unknown severity');
   rows.sort(
@@ -95,13 +185,14 @@ export function buildWeeklyReport(npm, images, readImage, policyPassed, bodyLimi
     .join(' · ');
   const intro = [
     `**Finding rows:** ${rows.length} (${totals})`,
-    `**Existing image policy:** ${policyPassed ? 'Passed' : 'Failed'}. This scheduled report does not certify a release.`,
+    `**Existing image policy:** ${status}. This scheduled report does not certify a release.`,
     '',
     'The container inventory is scanned on Linux ARM64. Rows show raw findings, including accepted and unfixed findings. npm reports one row per package per graph; the full graph includes production and development dependencies.',
+    'Only public advisory identifiers and package names already present in the repository are listed. For withheld details, recheck the affected image or package graph privately.',
     '',
     ...images.map((image, index) => `- Image ${index + 1}: \`${image}\``),
     '',
-    '| Severity | Source | Finding | Installed / affected | Fix reported |',
+    '| Severity | Source | Advisory | Finding | Fix available |',
     '| --- | --- | --- | --- | --- |',
     '',
   ].join('\n');
@@ -123,23 +214,28 @@ export function buildWeeklyReport(npm, images, readImage, policyPassed, bodyLimi
       : intro +
         lines.slice(0, count).join('') +
         `\n${lines.length - count} more rows are in the complete sanitized report attached to this run.`;
-  return { count: rows.length, full, issue };
+  return { count: rows.length, full, issue, scansPassed: npmStatus === '0' && imageStatus === '0' };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const [npmPath, imageDir, reportDir] = process.argv.slice(2);
     const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
-    const { passedPolicy } = readJson(join(imageDir, 'summary.json'));
-    const { count, full, issue } = buildWeeklyReport(
-      readJson(npmPath),
-      productionImages(),
-      (_image, index) => readJson(join(imageDir, `${String(index).padStart(2, '0')}-raw.json`)),
-      passedPolicy,
-    );
+    const { count, full, issue, scansPassed } = buildWeeklyReport({
+      npm: readJson(npmPath),
+      images: productionImages(),
+      readImage: (_image, index) =>
+        readJson(join(imageDir, `${String(index).padStart(2, '0')}-raw.json`)),
+      summary: readJson(join(imageDir, 'summary.json')),
+      policy: readJson(new URL('./image-risk-acceptances.json', import.meta.url)),
+      lock: readJson(new URL('../../package-lock.json', import.meta.url)),
+      npmStatus: process.env.NPM_AUDIT_STATUS,
+      imageStatus: process.env.IMAGE_SCAN_STATUS,
+    });
     writeFileSync(join(reportDir, 'report.md'), full, { flag: 'wx' });
     writeFileSync(join(reportDir, 'issue.md'), issue, { flag: 'wx' });
     console.log(`has_findings=${count > 0}`);
+    console.log(`scans_passed=${scansPassed}`);
   } catch {
     // Scanner/registry data is untrusted, so no raw error text reaches a log.
     console.error('Weekly security report not produced: missing or invalid scan evidence.');

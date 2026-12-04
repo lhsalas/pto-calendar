@@ -828,9 +828,12 @@ pointed at a saved coverage snapshot.
 - **Weekly security report** (Fridays, 23:15 `America/Bogota`): an independent
   scan of the same locked npm graphs and pinned Linux ARM64 images on `master`.
   Runs with findings open one `area:security` issue per run, most severe first.
-  The run retains the full sanitized report; possible secrets show only their
-  severity and image, not values, paths, code, or raw logs. Missing or invalid
-  scan evidence fails the report rather than posting partial results.
+  The run retains the full sanitized report; only public advisory identifiers
+  and repository-known package names are listed. Possible secrets show only
+  their severity and image, not values, paths, code, or raw logs. Missing or
+  invalid evidence fails the run without an issue. Verified findings can still
+  be published when policy rejects them or expires; the separate status job
+  preserves the failing scan result.
   This workflow does not replace the Monday sweep, PR checks, or release scan.
 - Production database backups run daily at 03:00 UTC on the OCI VM via
   `pto-calendar-backup.timer`, not GitHub Actions.

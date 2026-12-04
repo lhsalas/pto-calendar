@@ -350,6 +350,10 @@ function validateReport(image, report, entry) {
   }
 }
 
+// Coverage of the reviewed inventory and image identity, without a policy
+// decision. The weekly reporter can verify raw evidence even after expiry.
+export { validateReport as validateReviewedImageInventory };
+
 function findings(report, suppressed = false, legacySource) {
   const entries = [];
   for (const result of report.Results) {

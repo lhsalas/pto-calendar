@@ -19,7 +19,8 @@ jobs:
     permissions:
       contents: read
     outputs:
-      has-findings: ${{ steps.artifact.outcome == 'success' && steps.report.outputs.has_findings || 'false' }}
+      has-findings: ${{ steps.report.outputs.has_findings }}
+      scans-passed: ${{ steps.report.outputs.scans_passed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,49 +29,71 @@ jobs:
         with:
           node-version-file: '.nvmrc'
       - name: Verify reporting and prepare separate output
-        id: fixtures
         run: |
           node --test infra/tests/weekly-security-report.test.mjs
-          mkdir "$RUNNER_TEMP/weekly-security"
+          mkdir -m 700 "$RUNNER_TEMP/weekly-security"
           mkdir "$RUNNER_TEMP/weekly-security/public"
-      - name: Audit the locked npm dependency graphs
+      - name: Collect locked npm audit evidence
         id: npm-audit
         env:
           NPM_AUDIT_OUTPUT: ${{ runner.temp }}/weekly-security/npm.json
-        run: node infra/security/audit.mjs > "$RUNNER_TEMP/weekly-security/npm.log" 2>&1
+        run: |
+          status=0
+          env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
+            node infra/security/audit.mjs > "$RUNNER_TEMP/weekly-security/npm.log" 2>&1 || status=$?
+          printf 'exit_code=%s\n' "$status" >> "$GITHUB_OUTPUT"
       - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
-        id: trivy
-        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
         with:
           version: v0.76.2
-      - name: Scan the pinned production base images
+      - name: Collect pinned production image evidence
         id: images
-        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
         env:
           IMAGE_SCAN_OUTPUT: ${{ runner.temp }}/weekly-security/images
-        run: node infra/security/scan-production-images.mjs > "$RUNNER_TEMP/weekly-security/images.log" 2>&1
-      # Findings can fail the scan steps without preventing publication of
-      # verified evidence. Neither scanner's failing exit status is waived.
+        run: |
+          status=0
+          env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
+            node infra/security/scan-production-images.mjs \
+              > "$RUNNER_TEMP/weekly-security/images.log" 2>&1 || status=$?
+          printf 'exit_code=%s\n' "$status" >> "$GITHUB_OUTPUT"
+      # The collector must complete with valid evidence before publication.
+      # The sibling status job preserves nonzero scan exits as workflow failures.
       - name: Render a public-safe report
         id: report
-        if: ${{ !cancelled() && (steps.npm-audit.outcome == 'success' || steps.npm-audit.outcome == 'failure') && (steps.images.outcome == 'success' || steps.images.outcome == 'failure') }}
+        env:
+          NPM_AUDIT_STATUS: ${{ steps.npm-audit.outputs.exit_code }}
+          IMAGE_SCAN_STATUS: ${{ steps.images.outputs.exit_code }}
         run: |
           data="$RUNNER_TEMP/weekly-security"
           node infra/security/weekly-security-report.mjs \
             "$data/npm.json" "$data/images" "$data/public" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        id: artifact
-        if: ${{ !cancelled() && steps.report.outcome == 'success' }}
         with:
           name: weekly-security-report
           path: ${{ runner.temp }}/weekly-security/public/*.md
           if-no-files-found: error
           retention-days: 30
+          overwrite: true # Full reruns replace this run's previous report.
+
+  scan-status:
+    name: Weekly scan status
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Preserve failing scan results
+        id: status
+        env:
+          SCANS_PASSED: ${{ needs.scan.outputs.scans-passed }}
+        run: |
+          if [[ "$SCANS_PASSED" != true ]]; then
+            echo '::error::At least one security scan failed. See the sanitized report.'
+            exit 1
+          fi
 
   issue:
     name: File a severity-ranked issue
     needs: scan
-    if: ${{ !cancelled() && github.repository == 'lhsalas/pto-calendar' && needs.scan.outputs.has-findings == 'true' }}
+    if: ${{ github.repository == 'lhsalas/pto-calendar' && needs.scan.outputs.has-findings == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -81,21 +104,26 @@ jobs:
           name: weekly-security-report
           path: ${{ runner.temp }}/weekly-report
       - name: Open one issue for this scan run
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           title="Weekly security findings (run $GITHUB_RUN_ID)"
+          marker="<!-- pto-weekly-security-run:$GITHUB_RUN_ID -->"
           existing=$(gh api --paginate --method GET "/repos/$GITHUB_REPOSITORY/issues" \
-            -f 'labels=area:security' -f 'state=all' -f 'per_page=100' |
-            jq -rs --arg title "$title" \
-              '[.[][] | select(.pull_request == null and .title == $title) | .number] | first // empty')
+            -f 'creator=github-actions[bot]' -f 'state=all' -f 'per_page=100' |
+            jq -rs --arg marker "$marker" \
+              '[.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and
+                .user.type == "Bot" and ((.body // "") | split("\n") | first) == $marker) |
+                .number] | first // empty')
           if [[ -n "$existing" ]]; then
             printf 'Report already recorded as issue #%s\n' "$existing"
             exit 0
           fi
           body="$RUNNER_TEMP/weekly-report/body.md"
           {
+            printf '%s\n\n' "$marker"
             printf 'Run: %s/%s/actions/runs/%s\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
             cat "$RUNNER_TEMP/weekly-report/issue.md"
           } > "$body"

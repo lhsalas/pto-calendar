@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
@@ -10,6 +10,40 @@ import { buildWeeklyReport } from '../security/weekly-security-report.mjs';
 const image = `fixture:1@sha256:${'a'.repeat(64)}`;
 const digest = `fixture@sha256:${'a'.repeat(64)}`;
 const empty = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: 0 };
+const expiresOn = '2026-12-15';
+const target = 'test image';
+const policy = {
+  approvedOn: '2026-11-15',
+  expiresOn,
+  owner: 'Repository maintainers',
+  issue: 273,
+  remediationIssue: 247,
+  legacyIgnoreSha256: 'c'.repeat(64),
+  images: [
+    {
+      image,
+      targets: [target],
+      packages: [
+        {
+          name: 'pkg-example',
+          target,
+          path: target,
+          installedVersion: '1.0.0',
+          severity: 'HIGH',
+          advisories: ['CVE-2026-1001'],
+        },
+      ],
+    },
+  ],
+};
+const lock = {
+  lockfileVersion: 3,
+  packages: { 'backend/node_modules/pkg-prod': {}, 'node_modules/pkg-dev': {} },
+};
+const workflow = readFileSync(
+  new URL('../../.github/workflows/weekly-security-report.yml', import.meta.url),
+  'utf8',
+);
 
 function audit(entries = []) {
   const vulnerabilities = Object.fromEntries(entries);
@@ -38,7 +72,13 @@ function raw({ vulnerabilities = [], secrets } = {}) {
       ImageConfig: { os: 'linux', architecture: 'arm64' },
     },
     Results: [
-      { Class: 'os-pkgs', Type: 'alpine', Target: 'test image', Vulnerabilities: vulnerabilities },
+      {
+        Class: 'os-pkgs',
+        Type: 'alpine',
+        Target: target,
+        Packages: [{ Name: 'pkg-example', Version: '1.0.0' }],
+        Vulnerabilities: vulnerabilities,
+      },
       ...(secrets ? [{ Class: 'secret', Target: 'test/private/path', Secrets: secrets }] : []),
     ],
   };
@@ -52,31 +92,69 @@ const vuln = (severity, number = 1) => ({
   Severity: severity,
 });
 
+function summary(passedPolicy = true) {
+  return {
+    passedPolicy,
+    expiresOn,
+    images: [{ image, rejected: passedPolicy ? [] : [{}] }],
+    errors: [],
+    warningEvidence: { status: 'complete', images: [{ image, status: 'verified' }] },
+  };
+}
+
+function render(overrides = {}) {
+  return buildWeeklyReport({
+    npm: npm(),
+    images: [image],
+    readImage: () => raw(),
+    summary: summary(),
+    policy,
+    lock,
+    npmStatus: '0',
+    imageStatus: '0',
+    today: '2026-12-03',
+    ...overrides,
+  });
+}
+
 test('reports both audit graphs and image rows with critical findings first', () => {
   const reports = npm(
     [['pkg-prod', { severity: 'high', range: '<1.0.1', fixAvailable: true }]],
     [
-      ['pkg-dev', { severity: 'moderate', range: '<2', fixAvailable: { version: '2.0.0' } }],
+      [
+        'pkg-dev',
+        {
+          severity: 'moderate',
+          via: [{ url: 'https://github.com/advisories/GHSA-2345-cfgh-jmpq' }],
+          fixAvailable: { version: '2.0.0' },
+        },
+      ],
       ['pkg-prod', { severity: 'high', range: '<1.0.1', fixAvailable: true }],
     ],
   );
-  const { count, issue, full } = buildWeeklyReport(
-    reports,
-    [image],
-    () => raw({ vulnerabilities: [vuln('LOW'), vuln('CRITICAL', 2), vuln('HIGH', 3)] }),
-    false,
-  );
+  const { count, issue, full, scansPassed } = render({
+    npm: reports,
+    readImage: () => raw({ vulnerabilities: [vuln('LOW'), vuln('CRITICAL', 2), vuln('HIGH', 3)] }),
+    summary: summary(false),
+    npmStatus: '1',
+    imageStatus: '1',
+  });
   assert.equal(count, 6);
+  assert.equal(scansPassed, false);
   assert.equal(issue, full);
   const levels = [...issue.matchAll(/^\| (CRITICAL|HIGH|MEDIUM|LOW) \|/gm)].map((m) => m[1]);
   assert.deepEqual(levels, ['CRITICAL', 'HIGH', 'HIGH', 'HIGH', 'MEDIUM', 'LOW']);
-  assert.match(issue, /`CVE-2026-1002` · `pkg-example` \| `1.0.0` \| `1.0.1`/);
-  assert.match(issue, /\| MEDIUM \| npm full graph \| `pkg-dev` \| `<2` \| `2.0.0`/);
-  assert.match(issue, /Existing image policy:\*\* Failed/);
+  assert.match(issue, /\| `CVE-2026-1002` \| `pkg-example` \| Reported/);
+  assert.match(
+    issue,
+    /\| MEDIUM \| npm full graph \| `GHSA-2345-cfgh-jmpq` \| `pkg-dev` \| Reported/,
+  );
+  assert.match(issue, /Existing image policy:\*\* Failed \(blocking findings\)/);
 });
 
-test('withholds all secret details and never includes scanner prose or links', () => {
-  const marker = 'never-publish-this-value';
+test('only emits public IDs and committed package names; no paths, prose or opaque values', () => {
+  const marker = 'OpaqueSecretAbc987';
+  const path = 'private/path/to/secret';
   const secret = {
     RuleID: 'test-rule',
     Category: 'test',
@@ -88,13 +166,48 @@ test('withholds all secret details and never includes scanner prose or links', (
     Code: { Lines: [{ Number: 1, Content: marker, IsCause: true }] },
   };
   const candidate = raw({
-    vulnerabilities: [{ ...vuln('HIGH'), Title: marker }],
+    vulnerabilities: [
+      {
+        ...vuln('HIGH'),
+        VulnerabilityID: marker,
+        PkgName: path,
+        InstalledVersion: marker,
+        FixedVersion: path,
+        PkgPath: path,
+        Title: marker,
+      },
+      {
+        ...vuln('LOW', 2),
+        VulnerabilityID: path,
+        PkgName: marker,
+      },
+    ],
     secrets: [secret],
   });
-  const { issue, full } = buildWeeklyReport(npm(), [image], () => candidate, true);
+  const reports = npm([
+    [
+      marker,
+      {
+        severity: 'low',
+        via: [
+          { url: `https://github.com/advisories/${marker}` },
+          { url: `https://evil.invalid/${path}` },
+        ],
+        range: path,
+        fixAvailable: { name: marker, version: path },
+      },
+    ],
+  ]);
+  const { issue, full } = render({
+    npm: reports,
+    readImage: () => candidate,
+    summary: summary(false),
+    imageStatus: '1',
+  });
   for (const output of [issue, full]) {
-    assert.match(output, /\| HIGH \| Image 1 \| Potential secret \(details withheld\) \|/);
-    for (const forbidden of [marker, secret.RuleID, 'test/private/path']) {
+    assert.match(output, /\| HIGH \| Image 1 \| — \| Potential secret \(details withheld\) \|/);
+    assert.match(output, /\| Advisory ID withheld \| Package name withheld \|/);
+    for (const forbidden of [marker, path, secret.RuleID, 'test/private/path', 'evil.invalid']) {
       assert.ok(!output.includes(forbidden));
     }
   }
@@ -102,35 +215,64 @@ test('withholds all secret details and never includes scanner prose or links', (
 
 test('does not render injected Markdown, mentions or extra lines from identifiers', () => {
   const reports = npm([['bad`|@everyone\n# injected', { severity: 'high', range: '1\n' }]]);
-  const { issue } = buildWeeklyReport(reports, [image], () => raw(), true);
-  assert.match(issue, /\| HIGH \| npm production \| Package name withheld \| — \|/);
+  const { issue } = render({ npm: reports, npmStatus: '1' });
+  assert.match(issue, /\| HIGH \| npm production \| — \| Package name withheld \|/);
   assert.doesNotMatch(issue, /@everyone|# injected|`1\n/);
 });
 
-test('fails closed on missing or malformed scans, and clean reports have zero rows', () => {
-  assert.throws(() => buildWeeklyReport(npm(), [], () => raw(), true));
-  assert.throws(() => buildWeeklyReport(npm(), [image], () => null, true));
-  assert.throws(() => buildWeeklyReport(npm(), [image], () => raw(), null));
+test('fails closed on missing targets, packages, reports, and inconsistent exits', () => {
+  assert.throws(() => render({ images: [] }));
+  assert.throws(() => render({ readImage: () => null }));
+  assert.throws(() => render({ summary: null }));
+  assert.throws(() => render({ imageStatus: '137' }));
+  assert.throws(() => render({ npmStatus: '1' }));
   const wrongTarget = raw();
   wrongTarget.ArtifactName = 'different-image';
-  assert.throws(() => buildWeeklyReport(npm(), [image], () => wrongTarget, true));
+  assert.throws(() => render({ readImage: () => wrongTarget }));
+  const incomplete = raw();
+  incomplete.Results[0].Target = 'different target';
+  assert.throws(() => render({ readImage: () => incomplete }), /missing package coverage/);
+  incomplete.Results[0].Target = target;
+  incomplete.Results[0].Packages[0].Version = '2.0.0';
+  assert.throws(() => render({ readImage: () => incomplete }), /missing package coverage/);
   const badNpm = npm();
   badNpm.production.metadata.vulnerabilities.high = 1;
-  assert.throws(() => buildWeeklyReport(badNpm, [image], () => raw(), true));
-  assert.equal(buildWeeklyReport(npm(), [image], () => raw(), true).count, 0);
+  assert.throws(() => render({ npm: badNpm }));
+  assert.equal(render().count, 0);
+  assert.equal(render().scansPassed, true);
+});
+
+test('distinguishes expiry, blocking findings, and incomplete scan or evaluation evidence', () => {
+  const expired = {
+    ...summary(false),
+    images: [],
+    errors: [{ image, error: 'temporary acceptance expired or not yet authorized' }],
+    warningEvidence: { status: 'incomplete' },
+  };
+  const result = render({ today: expiresOn, summary: expired, imageStatus: '1' });
+  assert.equal(result.scansPassed, false);
+  assert.match(result.issue, /Expired \(scan remains failing\)/);
+  assert.throws(() => render({ summary: expired, imageStatus: '1' }));
+  assert.throws(() =>
+    render({ today: expiresOn, summary: expired, imageStatus: '1', readImage: () => null }),
+  );
+  expired.errors[0].error = 'conversion error containing a private path';
+  assert.throws(() => render({ today: expiresOn, summary: expired, imageStatus: '1' }));
+  const notCovered = summary(false);
+  notCovered.warningEvidence.images[0].status = 'incomplete';
+  assert.throws(() => render({ summary: notCovered, imageStatus: '1' }));
 });
 
 test('caps issue size without hiding counts or removing rows from the full report', () => {
   const findings = [vuln('CRITICAL'), ...Array.from({ length: 80 }, (_, i) => vuln('LOW', i + 2))];
-  const { issue, full, count } = buildWeeklyReport(
-    npm(),
-    [image],
-    () => raw({ vulnerabilities: findings }),
-    false,
-    1600,
-  );
+  const { issue, full, count } = render({
+    readImage: () => raw({ vulnerabilities: findings }),
+    summary: summary(false),
+    imageStatus: '1',
+    bodyLimit: 1900,
+  });
   assert.equal(count, 81);
-  assert.ok(Buffer.byteLength(issue) <= 1600);
+  assert.ok(Buffer.byteLength(issue) <= 1900);
   assert.match(issue, /Finding rows:\*\* 81/);
   assert.match(issue, /more rows are in the complete sanitized report/);
   assert.match(issue, /CVE-2026-1001/);
@@ -176,4 +318,121 @@ test('npm report capture preserves normal and blocking exits, and never overwrit
   assert.deepEqual(JSON.parse(original), { production: blocked, development: blocked });
   assert.equal(run(clean, 0, true).status, 1);
   assert.equal(readFileSync(output, 'utf8'), original);
+});
+
+function runWorkflowStep(id, env) {
+  // Run the exact inline shell body in an isolated fixture, not GitHub APIs.
+  const step = workflow.split(/^ {6}- /m).find((part) => part.includes(`\n        id: ${id}\n`));
+  assert.ok(step, `no workflow step ${id}`);
+  const block = /^ {8}run: \|\n((?: {10}.*\n)+)/m.exec(step)?.[1];
+  assert.ok(block, `no shell block for ${id}`);
+  // Some developer shells add system directories on startup. Set PATH after
+  // startup to ensure no fixture can fall through to the user's actual CLI.
+  const script = `export PATH="$FIXTURE_PATH"\n${block}`;
+  const result = spawnSync(
+    'bash',
+    ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
+    {
+      env: { ...env, FIXTURE_PATH: env.PATH, HOME: env.RUNNER_TEMP, BASH_ENV: '/dev/null' },
+      encoding: 'utf8',
+    },
+  );
+  assert.ifError(result.error);
+  return result;
+}
+
+test('image collector isolates job summary diagnostics and records failure for the status job', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'weekly-collect-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const data = join(directory, 'weekly-security');
+  mkdirSync(data);
+  const stepSummary = join(directory, 'job-summary');
+  const stepOutput = join(directory, 'job-output');
+  const marker = 'raw scanner mismatch containing private/path and FakeSecretXYZ123';
+  writeFileSync(
+    join(directory, 'node'),
+    `#!/bin/sh\nif [ -n "\${GITHUB_STEP_SUMMARY:-}" ]; then
+       echo '${marker}' >> "$GITHUB_STEP_SUMMARY"
+     fi
+     if [ -n "\${GITHUB_OUTPUT:-}" ]; then
+       echo '${marker}' >> "$GITHUB_OUTPUT"
+     fi
+     echo '${marker}' >&2
+     exit 1\n`,
+    { mode: 0o700 },
+  );
+  const env = {
+    PATH: `${directory}:/usr/bin:/bin`,
+    RUNNER_TEMP: directory,
+    GITHUB_OUTPUT: stepOutput,
+    GITHUB_STEP_SUMMARY: stepSummary,
+  };
+  for (const [step, log] of [
+    ['npm-audit', 'npm.log'],
+    ['images', 'images.log'],
+  ]) {
+    writeFileSync(stepOutput, '');
+    const collected = runWorkflowStep(step, env);
+    assert.equal(collected.status, 0);
+    assert.ok(!`${collected.stdout}${collected.stderr}`.includes(marker));
+    assert.ok(!existsSync(stepSummary));
+    assert.match(readFileSync(join(data, log), 'utf8'), /FakeSecretXYZ123/);
+    assert.equal(readFileSync(stepOutput, 'utf8'), 'exit_code=1\n');
+  }
+  const { scansPassed } = render({ summary: summary(false), imageStatus: '1' });
+  assert.equal(runWorkflowStep('status', { ...env, SCANS_PASSED: String(scansPassed) }).status, 1);
+  assert.equal(runWorkflowStep('status', { ...env, SCANS_PASSED: 'true' }).status, 0);
+  assert.equal(runWorkflowStep('status', env).status, 1);
+});
+
+test('publisher deduplicates on verified bot and run marker, even without the label', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'weekly-publish-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const artifact = join(directory, 'weekly-report');
+  const created = join(directory, 'created');
+  mkdirSync(artifact);
+  writeFileSync(join(artifact, 'issue.md'), 'Sanitized synthetic report\n');
+  writeFileSync(
+    join(directory, 'gh'),
+    `#!/bin/sh
+    if [ "$1" = api ]; then
+      printf '%s\\n' '[]' "$PUBLICATION_FIXTURE"
+    else
+      [ "$1 $2" = 'issue create' ] || exit 55
+      touch "$RUNNER_TEMP/created"
+    fi
+    `,
+    { mode: 0o700 },
+  );
+  const marker = '<!-- pto-weekly-security-run:123 -->';
+  const original = {
+    number: 5,
+    body: `${marker}\n\nReport`,
+    title: 'Renamed during triage',
+    labels: [],
+    state: 'closed',
+    user: { login: 'github-actions[bot]', type: 'Bot' },
+  };
+  const publish = (items) =>
+    runWorkflowStep('publish', {
+      PATH: `${directory}:/usr/bin:/bin`,
+      RUNNER_TEMP: directory,
+      GITHUB_REPOSITORY: 'lhsalas/pto-calendar',
+      GITHUB_RUN_ID: '123',
+      GITHUB_SERVER_URL: 'https://github.com',
+      PUBLICATION_FIXTURE: JSON.stringify(items),
+    });
+
+  const duplicate = publish([original]);
+  assert.equal(duplicate.status, 0, duplicate.stderr);
+  assert.match(duplicate.stdout, /already recorded as issue #5/);
+  assert.ok(!existsSync(created));
+  const forged = publish([{ ...original, user: { login: 'someone', type: 'User' } }]);
+  assert.equal(forged.status, 0, forged.stderr);
+  assert.ok(existsSync(created));
+  assert.ok(
+    readFileSync(join(artifact, 'body.md'), 'utf8').startsWith(
+      `${marker}\n\nRun: https://github.com/lhsalas/pto-calendar/actions/runs/123\n\n`,
+    ),
+  );
 });
