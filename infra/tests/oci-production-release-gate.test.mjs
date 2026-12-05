@@ -837,7 +837,7 @@ for (const [label, path, replacement] of [
     );
     assertRejected(
       await manual(state),
-      new RegExp(`'${path.replace(/[.[\]]/g, '\\$&')}' object .* differs`),
+      new RegExp(`'${RegExp.escape(path)}' object .* differs`),
     );
   });
 }
