@@ -121,12 +121,18 @@ jobs:
             const PAGE_SIZE = 100;
             // Immutable Git objects that define the reviewed CI contract, the
             // scanner code and acceptance policy, and the install inputs.
+            // Trivy 0.76.2 defaults --secret-config to 'trivy-secret.yaml' in
+            // the scan working directory, independently of --config, and
+            // infra/security/scan-production-images.mjs scans from the
+            // repository root, so a root trivy-secret.yaml is bound here by
+            // presence and regular blob identity exactly like .npmrc.
             const SNAPSHOT_OBJECTS = [
               { path: '.github/workflows/ci.yml', type: 'blob', mode: '100644', required: true },
               { path: 'infra/security', type: 'tree', mode: '040000', required: true },
               { path: '.trivyignore.yaml', type: 'blob', mode: '100644', required: true },
               { path: '.nvmrc', type: 'blob', mode: '100644', required: true },
               { path: '.npmrc', type: 'blob', mode: '100644', required: false },
+              { path: 'trivy-secret.yaml', type: 'blob', mode: '100644', required: false },
             ];
 
             const owner = context.repo.owner;
@@ -157,6 +163,13 @@ jobs:
 
             function isPlainObject(value) {
               return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+            }
+
+            // run_number is the canonical increasing sequence number of each
+            // distinct run of this workflow; a rerun attempt keeps its number,
+            // so run_id is identity only and never an ordering key.
+            function isRunNumber(value) {
+              return Number.isSafeInteger(value) && value > 0;
             }
 
             async function readRepository() {
@@ -389,7 +402,7 @@ jobs:
               if (!Number.isInteger(run.run_attempt) || run.run_attempt < 1) {
                 return 'the run does not report a usable attempt number';
               }
-              if (!Number.isInteger(run.run_number) || run.run_number < 1) {
+              if (!isRunNumber(run.run_number)) {
                 return 'the run does not report a usable run number';
               }
               if (parseTimestamp(run.created_at) === null || parseTimestamp(run.run_started_at) === null) {
@@ -429,7 +442,7 @@ jobs:
               }
               if (normalizeTagRef(run.head_branch) !== shortTag) return 'unrelated';
               if (!Number.isInteger(run.run_attempt) || run.run_attempt < 1) return 'malformed';
-              if (!Number.isInteger(run.run_number) || run.run_number < 1) return 'malformed';
+              if (!isRunNumber(run.run_number)) return 'malformed';
               if (!isPlainObject(run.head_repository) || run.head_repository.id !== CANONICAL_REPO_ID) {
                 return 'malformed';
               }
@@ -445,6 +458,7 @@ jobs:
             async function readScopedRunHistory(workflow, targetSha) {
               const runs = [];
               const ids = new Set();
+              const numbers = new Set();
               let total = null;
               for (let page = 1; page <= MAX_PAGES; page += 1) {
                 const response = await github.rest.actions.listWorkflowRuns({
@@ -476,6 +490,20 @@ jobs:
                     reject(`The CI run history lists the run ${run.id} more than once.`);
                   }
                   ids.add(run.id);
+                  if (!isRunNumber(run.run_number)) {
+                    reject(`The CI run history entry ${run.id} does not report a usable run number.`);
+                  }
+                  // One actual run per number: a duplicated number means the
+                  // history contradicts itself and cannot be ordered.
+                  if (numbers.has(run.run_number)) {
+                    reject(
+                      `The CI run history lists the run number ${run.run_number} more than once; the history is contradictory.`,
+                    );
+                  }
+                  numbers.add(run.run_number);
+                  if (parseTimestamp(run.created_at) === null) {
+                    reject(`The CI run history entry ${run.id} does not report a canonical creation time.`);
+                  }
                   runs.push(run);
                 }
                 if (runs.length >= total || data.workflow_runs.length === 0) break;
@@ -483,12 +511,26 @@ jobs:
               if (runs.length !== total) {
                 reject(`The CI history reports ${total} runs but only ${runs.length} were returned.`);
               }
+              // run_number increases with each distinct run of the workflow, so
+              // creation order must never contradict it.
+              const byNumber = [...runs].sort((left, right) => left.run_number - right.run_number);
+              for (let index = 1; index < byNumber.length; index += 1) {
+                const previous = byNumber[index - 1];
+                const current = byNumber[index];
+                if (parseTimestamp(current.created_at) < parseTimestamp(previous.created_at)) {
+                  reject(
+                    `The CI run history contradicts its own run-number order between run ${previous.id} (${previous.run_number}) and run ${current.id} (${current.run_number}).`,
+                  );
+                }
+              }
               return runs;
             }
 
             // One selector for both routes: the latest eligible release-tag
-            // push run of the exact verified commit. A newer failed or pending
-            // run is never replaced by an older successful one.
+            // push run of the exact verified commit, ordered by the canonical
+            // run_number. A newer failed, pending or ambiguous run is never
+            // replaced by an older successful one, and a same-second tie is
+            // resolved by run_number rather than by run_id.
             async function selectLatestRun(workflow, shortTag, targetSha) {
               const history = await readScopedRunHistory(workflow, targetSha);
               const candidates = [];
@@ -504,11 +546,7 @@ jobs:
               if (candidates.length === 0) {
                 reject(`No eligible CI run for ${targetSha} on the release tag '${shortTag}' was found.`);
               }
-              candidates.sort((left, right) => {
-                const byCreation =
-                  parseTimestamp(right.created_at) - parseTimestamp(left.created_at);
-                return byCreation !== 0 ? byCreation : right.id - left.id;
-              });
+              candidates.sort((left, right) => right.run_number - left.run_number);
               const latest = candidates[0];
               const run = await readRun(latest.id);
               assertRunBinding(run, workflow, shortTag, targetSha);

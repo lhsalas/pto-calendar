@@ -207,20 +207,27 @@ Missing, pending, mismatched, skipped, or failed evidence prevents deployment,
 as do transient API problems that prevent verification.
 
 Both routes use the same selector: the **latest** eligible release-tag push run
-of the exact verified commit, validated from the complete commit-scoped run
-history. The commit-scoped query also returns genuine unrelated rows, such as
-the `master` push of the same commit or another tag; those are ignored. An
-entry that could be a release-tag candidate but is malformed (missing
-`head_repository`, attempt, run number, canonical timestamps or identity)
-fails the gate instead of being dropped, so a newer malformed entry can never
-be replaced by an older successful run. The automatic route additionally
-requires the triggering run id and attempt to be that latest candidate.
+of the exact verified commit, ordered by the canonical `run_number` (which
+increases for each distinct run of the workflow and stays the same for a rerun
+attempt; `run_id` is identity only, never an ordering key), validated from the
+complete commit-scoped run history. A duplicated or contradictory run number,
+or creation times that contradict run-number order, fails the gate instead of
+being resolved by picking a run. The commit-scoped query also returns genuine
+unrelated rows, such as the `master` push of the same commit or another tag;
+those are ignored. An entry that could be a release-tag candidate but is
+malformed (missing `head_repository`, attempt, run number, canonical
+timestamps or identity) fails the gate instead of being dropped, so a newer
+malformed entry can never be replaced by an older successful run. The
+automatic route additionally requires the triggering run id and attempt to be
+that latest candidate.
 
 The release commit's CI definition and reviewed scanner code and acceptance
 policy must be object-identical to the trusted default-branch workflow
 snapshot: `.github/workflows/ci.yml`, the `infra/security` subtree,
-`.trivyignore.yaml` and `.nvmrc` are compared as immutable Git object ids
-(with `.npmrc` compared by presence and identity) from complete,
+`.trivyignore.yaml` and `.nvmrc` are compared as immutable Git object ids,
+while `.npmrc` and a root `trivy-secret.yaml` (Trivy's default
+`--secret-config`, resolved from the repository-root scan working directory)
+are compared by presence and regular-blob identity, from complete,
 non-truncated recursive trees. Nothing from the release commit is checked out,
 imported or executed. A mismatched CI or scanner revision therefore cannot
 supply release evidence, and a branch that merely shares the short
