@@ -720,7 +720,12 @@ thereafter; this dated planning snapshot intentionally claims **no feature
 completion**. Scope/contract changes update the ADR, issue bodies, assessment
 proposal addendum and affected README/API/testing/deployment docs together.
 
-**Tag-only Security-scan pause (#309, owner-authorized 2026-11-21).** While
+**Historical tag-only Security-scan pause (#309, owner-authorized 2026-11-21).**
+This describes older revisions. The [current testing strategy](testing-strategy.md)
+records #334's PR-only waiver, unchanged scans on all non-PR routes, and the
+Friday reporting workflow. The production hold remains.
+
+Under #309, while
 #247 stays open, `Security scan` may be skipped only on this repository's
 known non-tag CI (own PRs, `master` pushes, schedules) and only while
 `PTO_TAG_ONLY_SECURITY_SCAN=true`; forks, unknown contexts and every tag ref
