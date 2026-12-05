@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'Exact release tag or commit to deploy.'
+        description: 'Exact v-prefixed semver release tag (v1.2.3 or refs/tags/v1.2.3).'
         required: true
-        default: master
+        default: ''
         type: string
 
 permissions:
@@ -23,133 +23,70 @@ concurrency:
 
 env:
   OCI_HOST: ${{ vars.OCI_HOST }}
-  OCI_SSH_HOST: ${{ secrets.OCI_SSH_HOST }}
   OCI_DEPLOY_USER: ${{ vars.OCI_DEPLOY_USER || 'deploy' }}
 
 jobs:
-  deploy:
-    name: Deploy OCI VM
+  # #308: the single fail-closed release gate. It runs before the production
+  # environment, its secrets and the SSH connection exist, with a read-only
+  # token, and it never checks out, imports or executes release-candidate
+  # code. The deploy job can only start when this job explicitly emits the
+  # accepted outputs for the current deploy workflow attempt.
+  verify:
+    name: Verify release gate
     if: vars.OCI_PRODUCTION_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: production
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      id-token: none
+    outputs:
+      accepted: ${{ steps.gate.outputs.accepted }}
+      tag_ref: ${{ steps.gate.outputs.tag_ref }}
+      target_sha: ${{ steps.gate.outputs.target_sha }}
+      gate_attempt: ${{ steps.gate.outputs.gate_attempt }}
     steps:
-      - name: Resolve and validate target
-        id: target
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          WORKFLOW_RUN_EVENT: ${{ github.event.workflow_run.event }}
-          WORKFLOW_RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          WORKFLOW_RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          DISPATCH_REF: ${{ inputs.ref }}
-          PUSH_REF_NAME: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          TARGET_REF=""
-          TARGET_SHA=""
-          SHOULD_DEPLOY="false"
-
-          case "${EVENT_NAME}" in
-            push)
-              TARGET_REF="${PUSH_REF_NAME}"
-              SHOULD_DEPLOY="true"
-              ;;
-            workflow_run)
-              # Only a push (a release tag or a master push) can deploy. Every
-              # other upstream event is skipped before the conclusion is
-              # inspected, so a failed pull-request run cannot report a failed
-              # deployment that was never attempted.
-              if [[ "${WORKFLOW_RUN_EVENT}" != "push" ]]; then
-                echo "::notice::Upstream CI ran for event '${WORKFLOW_RUN_EVENT}'; skipping deploy (only push events are deployable)."
-                exit 0
-              fi
-              if [[ "${WORKFLOW_RUN_CONCLUSION}" != "success" ]]; then
-                echo "::error::CI conclusion for upstream run is '${WORKFLOW_RUN_CONCLUSION}'; aborting deploy."
-                exit 1
-              fi
-              if [[ "${WORKFLOW_RUN_HEAD_BRANCH}" != refs/tags/v* && ! "${WORKFLOW_RUN_HEAD_BRANCH}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-                echo "::notice::Upstream CI ran for branch '${WORKFLOW_RUN_HEAD_BRANCH}'; skipping deploy (only tag pushes are deployable)."
-                exit 0
-              fi
-              TARGET_REF="${WORKFLOW_RUN_HEAD_BRANCH#refs/tags/}"
-              TARGET_SHA="${WORKFLOW_RUN_HEAD_SHA}"
-              SHOULD_DEPLOY="true"
-              ;;
-            workflow_dispatch)
-              TARGET_REF="${DISPATCH_REF}"
-              SHOULD_DEPLOY="true"
-              ;;
-            *)
-              echo "::error::Unsupported event '${EVENT_NAME}'."
-              exit 1
-              ;;
-          esac
-
-          if [[ "${SHOULD_DEPLOY}" == "true" ]]; then
-            if [[ -z "${TARGET_REF}" || ! "${TARGET_REF}" =~ ^[A-Za-z0-9._/-]+$ || "${TARGET_REF}" == -* || "${TARGET_REF}" == *..* ]]; then
-              echo "::error::Target ref contains unsafe characters."
-              exit 1
-            fi
-            if [[ -z "${OCI_HOST}" || ! "${OCI_HOST}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
-              echo "::error::OCI_HOST must be a bare hostname repository variable."
-              exit 1
-            fi
-            if [[ -z "${OCI_SSH_HOST}" ]]; then
-              echo "::error::OCI_SSH_HOST (secret) must be the OCI reserved public IP."
-              exit 1
-            fi
-            if [[ -z "${OCI_DEPLOY_USER}" || ! "${OCI_DEPLOY_USER}" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]; then
-              echo "::error::OCI_DEPLOY_USER is invalid."
-              exit 1
-            fi
-          fi
-
-          {
-            echo "target_ref=${TARGET_REF}"
-            echo "should_deploy=${SHOULD_DEPLOY}"
-          } >> "${GITHUB_OUTPUT}"
-          # For push events the SHA comes from the checkout below.
-          if [[ -n "${TARGET_SHA}" ]]; then
-            echo "target_sha=${TARGET_SHA}" >> "${GITHUB_OUTPUT}"
-          fi
-          echo "Deploy target ${TARGET_REF:-<none>} (should_deploy=${SHOULD_DEPLOY})."
-
-      - name: Check out the target ref
-        if: github.event_name != 'workflow_run' && steps.target.outputs.should_deploy == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ steps.target.outputs.target_ref }}
-          persist-credentials: false
-
-      - name: Resolve target SHA for push / dispatch events
-        id: resolve_sha
-        if: github.event_name != 'workflow_run' && steps.target.outputs.should_deploy == 'true'
-        env:
-          TARGET_REF: ${{ steps.target.outputs.target_ref }}
-        run: |
-          set -euo pipefail
-          TARGET_SHA="$(git rev-parse HEAD)"
-          echo "target_sha=${TARGET_SHA}" >> "${GITHUB_OUTPUT}"
-
-      - name: Validate tag format
-        if: github.event_name == 'push' && steps.target.outputs.should_deploy == 'true'
-        run: |
-          set -euo pipefail
-          if [[ ! "${GITHUB_REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Tag '${GITHUB_REF_NAME}' does not match semver with a v-prefix."
-            exit 1
-          fi
-
       - name: Verify CI succeeded for this commit
-        if: github.event_name == 'workflow_dispatch' && steps.target.outputs.should_deploy == 'true'
+        id: gate
         env:
-          TARGET_SHA: ${{ steps.resolve_sha.outputs.target_sha }}
+          DISPATCH_REF: ${{ inputs.ref }}
+          DEPLOY_RUN_ATTEMPT: ${{ github.run_attempt }}
+          DEPLOY_WORKFLOW_SHA: ${{ github.workflow_sha }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const sha = process.env.TARGET_SHA;
-            const CI_JOB_NAMES = [
+            // Production release gate. Read-only, fail closed, no polling.
+            //
+            // Trust basis: this script is the trusted default-branch revision of
+            // this workflow (the gate refuses to run from any other ref), it
+            // receives no production secret and no write permission, and it
+            // never checks out, imports or executes release-candidate code.
+            // Every fact comes from the canonical repository's own Actions,
+            // Issues and Git REST endpoints; the aggregate check-run list is
+            // deliberately not used.
+            //
+            // The release commit's CI definition and reviewed scanner code and
+            // policy must be object-identical to the trusted default-branch
+            // workflow snapshot, so a mismatched CI or scanner revision can
+            // never supply release evidence. Nothing from the release commit is
+            // executed; only immutable Git object ids are compared.
+            class GateError extends Error {}
+
+            const CANONICAL_OWNER = 'lhsalas';
+            const CANONICAL_REPO = 'pto-calendar';
+            const CANONICAL_REPO_FULL = `${CANONICAL_OWNER}/${CANONICAL_REPO}`;
+            const CANONICAL_REPO_ID = 1281882910;
+            const FINDING_ISSUE = {
+              id: 6355669911,
+              number: 247,
+              htmlUrl: `https://github.com/${CANONICAL_REPO_FULL}/issues/247`,
+              repositoryUrl: `https://api.github.com/repos/${CANONICAL_REPO_FULL}`,
+            };
+            const CI_WORKFLOW_FILE = 'ci.yml';
+            const CI_WORKFLOW_PATH = '.github/workflows/ci.yml';
+            const CI_WORKFLOW_NAME = 'CI';
+            const EXPECTED_JOBS = [
               'Lint',
               'Typecheck',
               'Backend unit tests',
@@ -157,65 +94,709 @@ jobs:
               'Frontend tests',
               'Build',
               'Deployment config (static checks)',
+              'Verify Security scan route',
               'Security scan',
               'E2E (Playwright)',
               'Docker smoke (app:up)',
               'Coverage gate',
             ];
-            const MAX_ATTEMPTS = 20;
-            for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
-              const response = await github.rest.checks.listForRef({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                ref: sha,
-                per_page: 100,
+            const SECURITY_JOB_NAME = 'Security scan';
+            const REQUIRED_SECURITY_STEPS = [
+              'Audit the locked npm dependency graphs',
+              'Scan the pinned production base images',
+              'Require conclusive scan routing',
+            ];
+            // The unchanged host script only accepts [A-Za-z0-9._/-] and
+            // rejects '..', so a tag carrying build metadata or a doubled dot
+            // could never reach a valid host deploy. That syntax is rejected
+            // here instead of broadening the host script.
+            const RELEASE_TAG = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
+            const DISPATCH_REF = /^(?:refs\/tags\/)?v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
+            const HOST_REF_SYNTAX = /^[A-Za-z0-9._/-]+$/;
+            const COMMIT_SHA = /^[0-9a-f]{40}$/;
+            const CANONICAL_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+            const ATTEMPT = /^[1-9][0-9]*$/;
+            const MAX_TAG_PEEL = 4;
+            const MAX_PAGES = 5;
+            const PAGE_SIZE = 100;
+            // Immutable Git objects that define the reviewed CI contract, the
+            // scanner code and acceptance policy, and the install inputs.
+            const SNAPSHOT_OBJECTS = [
+              { path: '.github/workflows/ci.yml', type: 'blob', mode: '100644', required: true },
+              { path: 'infra/security', type: 'tree', mode: '040000', required: true },
+              { path: '.trivyignore.yaml', type: 'blob', mode: '100644', required: true },
+              { path: '.nvmrc', type: 'blob', mode: '100644', required: true },
+              { path: '.npmrc', type: 'blob', mode: '100644', required: false },
+            ];
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            const reject = (message) => {
+              throw new GateError(message);
+            };
+            // GitHub reports a tag push run's head_branch in its short form, so
+            // both the short and the qualified form map to the same tag. The
+            // short form alone cannot distinguish a branch called vX.Y.Z, so
+            // the run is additionally bound to the commit the canonical tag ref
+            // resolves to and to the trusted snapshot objects.
+            const normalizeTagRef = (value) =>
+              typeof value === 'string' ? value.replace(/^refs\/tags\//, '') : '';
+            const isReleaseTag = (value) =>
+              typeof value === 'string' &&
+              RELEASE_TAG.test(value) &&
+              HOST_REF_SYNTAX.test(value) &&
+              !value.includes('..');
+
+            function parseTimestamp(value) {
+              if (typeof value !== 'string' || !CANONICAL_TIMESTAMP.test(value)) return null;
+              const parsed = Date.parse(value);
+              if (!Number.isFinite(parsed)) return null;
+              return new Date(parsed).toISOString().replace(/\.000Z$/, 'Z') === value ? parsed : null;
+            }
+
+            function isPlainObject(value) {
+              return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+            }
+
+            async function readRepository() {
+              const response = await github.rest.repos.get({ owner, repo });
+              const data = (response && response.data) || null;
+              if (!isPlainObject(data)) reject('The canonical repository could not be read.');
+              if (data.id !== CANONICAL_REPO_ID || data.full_name !== CANONICAL_REPO_FULL) {
+                reject(`The release gate only trusts ${CANONICAL_REPO_FULL} (id ${CANONICAL_REPO_ID}).`);
+              }
+              if (typeof data.default_branch !== 'string' || data.default_branch.length === 0) {
+                reject('The canonical repository does not report a default branch.');
+              }
+              return data;
+            }
+
+            // The Git API takes the short 'tags/<tag>' ref form; the canonical
+            // 'refs/tags/<tag>' form is required in the response and is the only
+            // value handed to the host.
+            async function resolveTagCommit(tagRef, shortTag) {
+              const response = await github.rest.git.getRef({ owner, repo, ref: `tags/${shortTag}` });
+              const data = (response && response.data) || null;
+              if (!isPlainObject(data)) reject(`The tag ${tagRef} could not be read.`);
+              if (data.ref !== tagRef) {
+                reject(`The Git API returned '${data.ref}' instead of the canonical '${tagRef}'.`);
+              }
+              let object = data.object;
+              if (!isPlainObject(object)) reject(`The tag ${tagRef} does not report a target object.`);
+              for (let hop = 0; hop <= MAX_TAG_PEEL; hop += 1) {
+                if (typeof object.sha !== 'string' || !COMMIT_SHA.test(object.sha)) {
+                  reject(`The tag ${tagRef} does not resolve to a canonical 40-character object id.`);
+                }
+                if (object.type === 'commit') return object.sha;
+                if (object.type !== 'tag') {
+                  reject(`The tag ${tagRef} resolves to an unsupported '${object.type}' object.`);
+                }
+                if (hop === MAX_TAG_PEEL) {
+                  reject(`The tag ${tagRef} exceeds the bounded annotated-tag peel depth.`);
+                }
+                const peeled = await github.rest.git.getTag({ owner, repo, tag_sha: object.sha });
+                const tagData = (peeled && peeled.data) || null;
+                if (!isPlainObject(tagData) || tagData.sha !== object.sha) {
+                  reject(`The annotated tag object ${object.sha} could not be read.`);
+                }
+                if (hop === 0 && tagData.tag !== shortTag) {
+                  reject(`The annotated tag object is named '${tagData.tag}' instead of '${shortTag}'.`);
+                }
+                object = tagData.object;
+                if (!isPlainObject(object)) {
+                  reject(`The annotated tag object ${tagData.sha} does not report a target object.`);
+                }
+              }
+              reject(`The tag ${tagRef} does not resolve to a commit.`);
+            }
+
+            // Immutable snapshot comparison. Only Git object ids are read; no
+            // release file is downloaded, imported or executed.
+            async function readSnapshotObjects(commitSha, label) {
+              const commitResponse = await github.rest.git.getCommit({
+                owner,
+                repo,
+                commit_sha: commitSha,
               });
-              const checks = (response.data.check_runs || []).filter(
-                (run) => run.app && run.app.slug === 'github-actions',
-              );
-              const ciChecks = checks.filter((run) =>
-                CI_JOB_NAMES.includes(run.name),
-              );
-              core.info(
-                `Fetched ${checks.length} check runs (${ciChecks.length} CI jobs) for ${sha} on attempt ${attempt}.`,
-              );
-              const failures = ciChecks.filter(
-                (run) => run.conclusion === 'failure',
-              );
-              if (failures.length >= 1) {
-                core.setFailed(
-                  `CI failed for ${sha}: ${failures.map((run) => run.name).join(', ')}; aborting deploy.`,
-                );
-                return;
+              const commit = (commitResponse && commitResponse.data) || null;
+              if (!isPlainObject(commit)) reject(`${label} could not be read.`);
+              if (commit.sha !== commitSha) reject(`${label} does not report the commit ${commitSha}.`);
+              const treeSha = isPlainObject(commit.tree) ? commit.tree.sha : null;
+              if (typeof treeSha !== 'string' || !COMMIT_SHA.test(treeSha)) {
+                reject(`${label} does not report a canonical tree object.`);
               }
-              const allDone =
-                ciChecks.length >= CI_JOB_NAMES.length &&
-                ciChecks.every((run) => run.status === 'completed');
-              const allSuccess = ciChecks.every(
-                (run) => run.conclusion === 'success',
-              );
-              if (allDone && allSuccess) {
-                core.info(`CI succeeded for ${sha}.`);
-                return;
+              const treeResponse = await github.rest.git.getTree({
+                owner,
+                repo,
+                tree_sha: treeSha,
+                recursive: '1',
+              });
+              const tree = (treeResponse && treeResponse.data) || null;
+              if (!isPlainObject(tree)) reject(`The tree of ${label} could not be read.`);
+              if (tree.sha !== treeSha) reject(`The tree response for ${label} does not report ${treeSha}.`);
+              if (tree.truncated !== false) {
+                reject(`The tree of ${label} is truncated; the snapshot cannot be verified.`);
               }
-              if (attempt < MAX_ATTEMPTS) {
-                core.notice(
-                  `No completed CI run for ${sha} yet (${attempt}/${MAX_ATTEMPTS}); sleeping 15s.`,
-                );
-                await new Promise((resolve) => setTimeout(resolve, 15000));
+              if (!Array.isArray(tree.tree)) reject(`The tree of ${label} returned a malformed listing.`);
+              const entries = new Map();
+              for (const entry of tree.tree) {
+                if (
+                  !isPlainObject(entry) ||
+                  typeof entry.path !== 'string' ||
+                  typeof entry.type !== 'string' ||
+                  typeof entry.mode !== 'string' ||
+                  typeof entry.sha !== 'string' ||
+                  !COMMIT_SHA.test(entry.sha)
+                ) {
+                  reject(`The tree of ${label} contains a malformed entry.`);
+                }
+                if (entries.has(entry.path)) {
+                  reject(`The tree of ${label} lists '${entry.path}' more than once.`);
+                }
+                entries.set(entry.path, entry);
+              }
+              const objects = new Map();
+              for (const spec of SNAPSHOT_OBJECTS) {
+                const entry = entries.get(spec.path);
+                if (!entry) {
+                  if (spec.required) reject(`${label} is missing the required object '${spec.path}'.`);
+                  objects.set(spec.path, null);
+                  continue;
+                }
+                if (entry.type !== spec.type || entry.mode !== spec.mode) {
+                  reject(
+                    `${label} reports '${spec.path}' as ${entry.type}/${entry.mode} instead of ${spec.type}/${spec.mode}.`,
+                  );
+                }
+                objects.set(spec.path, entry.sha);
+              }
+              return objects;
+            }
+
+            async function verifyTrustedSnapshot(trustedSha, releaseSha) {
+              const trusted = await readSnapshotObjects(
+                trustedSha,
+                'The trusted default-branch workflow snapshot',
+              );
+              const release = await readSnapshotObjects(releaseSha, `The release commit ${releaseSha}`);
+              for (const spec of SNAPSHOT_OBJECTS) {
+                const expected = trusted.get(spec.path);
+                const actual = release.get(spec.path);
+                if (expected === null && actual === null) continue;
+                if (expected === null) {
+                  reject(`The release adds '${spec.path}', which is absent from the trusted default-branch snapshot.`);
+                }
+                if (actual === null) {
+                  reject(`The release is missing '${spec.path}', which the trusted default-branch snapshot carries.`);
+                }
+                if (expected !== actual) {
+                  reject(
+                    `The release '${spec.path}' object ${actual} differs from the trusted default-branch snapshot ${expected}; a mismatched CI or scanner revision cannot supply release evidence.`,
+                  );
+                }
               }
             }
-            core.setFailed(`No successful CI run found for ${sha}.`);
 
+            // #247 must be the canonical issue, closed as completed by a
+            // verifiable closure that cannot predate its own issuance.
+            async function verifyFindingClosed() {
+              const response = await github.rest.issues.get({
+                owner,
+                repo,
+                issue_number: FINDING_ISSUE.number,
+              });
+              const issue = (response && response.data) || null;
+              if (!isPlainObject(issue)) {
+                reject(`Issue #${FINDING_ISSUE.number} could not be read.`);
+              }
+              if (issue.id !== FINDING_ISSUE.id || issue.number !== FINDING_ISSUE.number) {
+                reject(`The issue response is not the tracked immutable issue #${FINDING_ISSUE.number}.`);
+              }
+              if (issue.repository_url !== FINDING_ISSUE.repositoryUrl || issue.html_url !== FINDING_ISSUE.htmlUrl) {
+                reject(`Issue #${FINDING_ISSUE.number} does not belong to ${CANONICAL_REPO_FULL}.`);
+              }
+              if (issue.pull_request) {
+                reject(`The tracked finding #${FINDING_ISSUE.number} resolved to a pull request.`);
+              }
+              if (issue.state !== 'closed') {
+                reject(`Issue #${FINDING_ISSUE.number} is '${issue.state}'; it must be closed before a production release.`);
+              }
+              if (issue.state_reason !== 'completed') {
+                reject(`Issue #${FINDING_ISSUE.number} was closed as '${issue.state_reason}' instead of 'completed'.`);
+              }
+              const closedAt = parseTimestamp(issue.closed_at);
+              const createdAt = parseTimestamp(issue.created_at);
+              if (closedAt === null || createdAt === null) {
+                reject(`Issue #${FINDING_ISSUE.number} has no canonical closure or issuance timestamp.`);
+              }
+              if (closedAt < createdAt) {
+                reject(`Issue #${FINDING_ISSUE.number} reports a closure that predates its own issuance.`);
+              }
+              if (closedAt > Date.now()) {
+                reject(`Issue #${FINDING_ISSUE.number} reports a closure timestamp that is not in the past.`);
+              }
+              return closedAt;
+            }
+
+            async function readCiWorkflow() {
+              const response = await github.rest.actions.getWorkflow({
+                owner,
+                repo,
+                workflow_id: CI_WORKFLOW_FILE,
+              });
+              const workflow = (response && response.data) || null;
+              if (!isPlainObject(workflow)) reject(`The '${CI_WORKFLOW_FILE}' workflow could not be read.`);
+              if (!Number.isInteger(workflow.id) || workflow.id <= 0) {
+                reject(`The '${CI_WORKFLOW_FILE}' workflow does not report a numeric workflow id.`);
+              }
+              if (workflow.path !== CI_WORKFLOW_PATH || workflow.name !== CI_WORKFLOW_NAME) {
+                reject(`The CI workflow resolves to '${workflow.name}' (${workflow.path}) instead of '${CI_WORKFLOW_NAME}' (${CI_WORKFLOW_PATH}).`);
+              }
+              if (workflow.state !== 'active') {
+                reject(`The CI workflow state is '${workflow.state}' instead of 'active'.`);
+              }
+              return workflow;
+            }
+
+            async function readRun(runId) {
+              const response = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: runId });
+              const run = (response && response.data) || null;
+              if (!isPlainObject(run)) reject(`The CI run ${runId} could not be read.`);
+              return run;
+            }
+
+            // The live run must be bound to the exact trusted CI workflow, the
+            // canonical repository, the release tag and the verified commit.
+            function runBindingProblem(run, workflow, shortTag, targetSha) {
+              if (!isPlainObject(run)) return 'the run could not be read';
+              if (!Number.isInteger(run.id) || run.id <= 0) return 'the run has no usable id';
+              if (run.workflow_id !== workflow.id) return 'the run does not belong to the CI workflow';
+              if (run.name !== CI_WORKFLOW_NAME || run.path !== CI_WORKFLOW_PATH) {
+                return 'the run is not the canonical CI workflow';
+              }
+              if (run.event !== 'push') return `the run was triggered by '${run.event}' instead of 'push'`;
+              if (!isPlainObject(run.repository) || run.repository.id !== CANONICAL_REPO_ID) {
+                return 'the run does not belong to the canonical repository';
+              }
+              if (!isPlainObject(run.head_repository) || run.head_repository.id !== CANONICAL_REPO_ID) {
+                return 'the run head repository is not the canonical repository';
+              }
+              if (run.head_sha !== targetSha) return `the run built '${run.head_sha}' instead of '${targetSha}'`;
+              if (normalizeTagRef(run.head_branch) !== shortTag) {
+                return `the run built '${run.head_branch}' instead of the release tag '${shortTag}'`;
+              }
+              if (!Number.isInteger(run.run_attempt) || run.run_attempt < 1) {
+                return 'the run does not report a usable attempt number';
+              }
+              if (!Number.isInteger(run.run_number) || run.run_number < 1) {
+                return 'the run does not report a usable run number';
+              }
+              if (parseTimestamp(run.created_at) === null || parseTimestamp(run.run_started_at) === null) {
+                return 'the run does not report canonical creation and start timestamps';
+              }
+              return '';
+            }
+
+            function assertRunBinding(run, workflow, shortTag, targetSha) {
+              const problem = runBindingProblem(run, workflow, shortTag, targetSha);
+              if (problem) reject(`The CI run is not trusted: ${problem}.`);
+            }
+
+            function assertRunSucceeded(run) {
+              if (run.status !== 'completed') {
+                reject(`The CI run ${run.id} is '${run.status}' instead of 'completed'.`);
+              }
+              if (run.conclusion !== 'success') {
+                reject(`The CI run ${run.id} concluded '${run.conclusion}' instead of 'success'.`);
+              }
+            }
+
+            // The scoped history is queried by commit, so it also returns
+            // genuine unrelated rows such as the master push of the same
+            // commit. Those are ignored; a row that could be a release-tag
+            // candidate but is malformed fails closed, so a newer malformed
+            // entry can never be dropped in favour of an older run.
+            function classifyHistoryEntry(run, workflow, shortTag, targetSha) {
+              if (run.event !== 'push') return 'malformed';
+              if (run.workflow_id !== workflow.id) return 'malformed';
+              if (run.head_sha !== targetSha) return 'malformed';
+              if (!isPlainObject(run.repository) || run.repository.id !== CANONICAL_REPO_ID) {
+                return 'malformed';
+              }
+              if (typeof run.head_branch !== 'string' || run.head_branch.length === 0) {
+                return 'malformed';
+              }
+              if (normalizeTagRef(run.head_branch) !== shortTag) return 'unrelated';
+              if (!Number.isInteger(run.run_attempt) || run.run_attempt < 1) return 'malformed';
+              if (!Number.isInteger(run.run_number) || run.run_number < 1) return 'malformed';
+              if (!isPlainObject(run.head_repository) || run.head_repository.id !== CANONICAL_REPO_ID) {
+                return 'malformed';
+              }
+              if (parseTimestamp(run.created_at) === null || parseTimestamp(run.run_started_at) === null) {
+                return 'malformed';
+              }
+              if (typeof run.status !== 'string' || typeof run.conclusion !== 'string') {
+                return 'malformed';
+              }
+              return 'candidate';
+            }
+
+            async function readScopedRunHistory(workflow, targetSha) {
+              const runs = [];
+              const ids = new Set();
+              let total = null;
+              for (let page = 1; page <= MAX_PAGES; page += 1) {
+                const response = await github.rest.actions.listWorkflowRuns({
+                  owner,
+                  repo,
+                  workflow_id: workflow.id,
+                  event: 'push',
+                  head_sha: targetSha,
+                  per_page: PAGE_SIZE,
+                  page,
+                });
+                const data = (response && response.data) || null;
+                if (!isPlainObject(data)) reject('The CI run history could not be read.');
+                if (!Number.isInteger(data.total_count) || data.total_count < 0) {
+                  reject('The CI run history reports an untrusted run count.');
+                }
+                if (total === null) total = data.total_count;
+                else if (total !== data.total_count) {
+                  reject('The CI run count changed while the history was being read.');
+                }
+                if (!Array.isArray(data.workflow_runs)) {
+                  reject('The CI run history returned a malformed listing.');
+                }
+                for (const run of data.workflow_runs) {
+                  if (!isPlainObject(run) || !Number.isInteger(run.id) || run.id <= 0) {
+                    reject('The CI run history contains an entry without a usable id.');
+                  }
+                  if (ids.has(run.id)) {
+                    reject(`The CI run history lists the run ${run.id} more than once.`);
+                  }
+                  ids.add(run.id);
+                  runs.push(run);
+                }
+                if (runs.length >= total || data.workflow_runs.length === 0) break;
+              }
+              if (runs.length !== total) {
+                reject(`The CI history reports ${total} runs but only ${runs.length} were returned.`);
+              }
+              return runs;
+            }
+
+            // One selector for both routes: the latest eligible release-tag
+            // push run of the exact verified commit. A newer failed or pending
+            // run is never replaced by an older successful one.
+            async function selectLatestRun(workflow, shortTag, targetSha) {
+              const history = await readScopedRunHistory(workflow, targetSha);
+              const candidates = [];
+              for (const run of history) {
+                const kind = classifyHistoryEntry(run, workflow, shortTag, targetSha);
+                if (kind === 'malformed') {
+                  reject(
+                    `The CI run history contains the entry ${run.id} that cannot be validated; a newer malformed entry may never be dropped.`,
+                  );
+                }
+                if (kind === 'candidate') candidates.push(run);
+              }
+              if (candidates.length === 0) {
+                reject(`No eligible CI run for ${targetSha} on the release tag '${shortTag}' was found.`);
+              }
+              candidates.sort((left, right) => {
+                const byCreation =
+                  parseTimestamp(right.created_at) - parseTimestamp(left.created_at);
+                return byCreation !== 0 ? byCreation : right.id - left.id;
+              });
+              const latest = candidates[0];
+              const run = await readRun(latest.id);
+              assertRunBinding(run, workflow, shortTag, targetSha);
+              if (run.run_attempt !== latest.run_attempt) {
+                reject(
+                  `The selected CI run ${latest.id} advanced from attempt ${latest.run_attempt} to ${run.run_attempt}.`,
+                );
+              }
+              if (
+                run.id !== latest.id ||
+                run.run_number !== latest.run_number ||
+                run.created_at !== latest.created_at ||
+                run.run_started_at !== latest.run_started_at
+              ) {
+                reject(`The selected CI run ${latest.id} no longer matches the validated history entry.`);
+              }
+              assertRunSucceeded(run);
+              return {
+                id: run.id,
+                attempt: run.run_attempt,
+                createdAt: parseTimestamp(run.created_at),
+                startedAt: parseTimestamp(run.run_started_at),
+              };
+            }
+
+            // Automatic route: the triggering run must be the latest eligible
+            // run, so a stale earlier success can never authorize a deploy.
+            async function selectAutomaticRun(workflow, shortTag, targetSha) {
+              const upstream = (context.payload && context.payload.workflow_run) || null;
+              if (!isPlainObject(upstream)) reject('The workflow_run payload is missing.');
+              const runId = Number(upstream.id);
+              const attempt = Number(upstream.run_attempt);
+              if (!Number.isInteger(runId) || runId <= 0) {
+                reject('The upstream workflow run id is missing from the workflow_run payload.');
+              }
+              if (!Number.isInteger(attempt) || attempt < 1) {
+                reject('The upstream workflow run attempt is missing from the workflow_run payload.');
+              }
+              if (upstream.head_sha !== targetSha) {
+                reject(`The upstream run built '${upstream.head_sha}' instead of '${targetSha}'.`);
+              }
+              const selected = await selectLatestRun(workflow, shortTag, targetSha);
+              if (selected.id !== runId || selected.attempt !== attempt) {
+                reject(
+                  `The triggering CI run ${runId} (attempt ${attempt}) is not the latest eligible run ${selected.id} (attempt ${selected.attempt}) for ${targetSha}.`,
+                );
+              }
+              return selected;
+            }
+
+            // Every job of the live current attempt must belong to the verified
+            // run, attempt and commit and must have completed successfully. The
+            // security job additionally has to carry the real audit, image-scan
+            // and conclusive-routing steps, and it must not have started before
+            // the attempt itself started.
+            function assertAttemptJobs(jobs, selected, targetSha) {
+              const byName = new Map();
+              for (const job of jobs) {
+                if (!isPlainObject(job)) reject('The CI run returned a malformed job entry.');
+                if (typeof job.name !== 'string' || job.name.length === 0) {
+                  reject('The CI run returned a job without a usable name.');
+                }
+                if (byName.has(job.name)) {
+                  reject(`The CI run contains the job '${job.name}' more than once.`);
+                }
+                if (typeof job.status !== 'string' || typeof job.conclusion !== 'string') {
+                  reject(`The CI job '${job.name}' returned a malformed status or conclusion.`);
+                }
+                if (job.run_id !== selected.id) {
+                  reject(`The CI job '${job.name}' belongs to the run ${job.run_id} instead of ${selected.id}.`);
+                }
+                if (job.run_attempt !== selected.attempt) {
+                  reject(`The CI job '${job.name}' belongs to attempt ${job.run_attempt} instead of ${selected.attempt}.`);
+                }
+                if (job.head_sha !== targetSha) {
+                  reject(`The CI job '${job.name}' built '${job.head_sha}' instead of '${targetSha}'.`);
+                }
+                if (job.status !== 'completed') {
+                  reject(`The CI job '${job.name}' is '${job.status}' instead of 'completed'.`);
+                }
+                if (job.conclusion !== 'success') {
+                  reject(`The CI job '${job.name}' concluded '${job.conclusion}' instead of 'success'.`);
+                }
+                byName.set(job.name, job);
+              }
+              const missing = EXPECTED_JOBS.filter((name) => !byName.has(name));
+              if (missing.length > 0) {
+                reject(`The CI run is missing the required job(s): ${missing.join(', ')}.`);
+              }
+              const security = byName.get(SECURITY_JOB_NAME);
+              const steps = Array.isArray(security.steps) ? security.steps : [];
+              for (const stepName of REQUIRED_SECURITY_STEPS) {
+                const matches = steps.filter(
+                  (step) => isPlainObject(step) && step.name === stepName,
+                );
+                if (matches.length !== 1) {
+                  reject(`The '${SECURITY_JOB_NAME}' job does not contain exactly one '${stepName}' step.`);
+                }
+                const step = matches[0];
+                if (step.status !== 'completed') {
+                  reject(`The '${stepName}' step is '${step.status}' instead of 'completed'.`);
+                }
+                if (step.conclusion !== 'success') {
+                  reject(`The '${stepName}' step concluded '${step.conclusion}' instead of 'success'.`);
+                }
+              }
+              const startedAt = parseTimestamp(security.started_at);
+              if (startedAt === null) {
+                reject(`The '${SECURITY_JOB_NAME}' job has no canonical start time.`);
+              }
+              if (startedAt < selected.startedAt) {
+                reject(`The '${SECURITY_JOB_NAME}' job started before its own CI attempt started; the scan evidence is stale.`);
+              }
+            }
+
+            async function readAttemptJobs(selected) {
+              const jobs = [];
+              let total = null;
+              for (let page = 1; page <= MAX_PAGES; page += 1) {
+                const response = await github.rest.actions.listJobsForWorkflowRunAttempt({
+                  owner,
+                  repo,
+                  run_id: selected.id,
+                  attempt_number: selected.attempt,
+                  per_page: PAGE_SIZE,
+                  page,
+                });
+                const data = (response && response.data) || null;
+                if (!isPlainObject(data)) reject('The CI job listing could not be read.');
+                if (!Number.isInteger(data.total_count) || data.total_count <= 0) {
+                  reject('The CI job listing reports an untrusted job count.');
+                }
+                if (total === null) total = data.total_count;
+                else if (total !== data.total_count) {
+                  reject('The CI job count changed while the listing was being read.');
+                }
+                if (!Array.isArray(data.jobs)) {
+                  reject('The CI job listing returned a malformed collection.');
+                }
+                jobs.push(...data.jobs);
+                if (jobs.length >= total || data.jobs.length === 0) break;
+              }
+              if (jobs.length !== total) {
+                reject(`The CI run reports ${total} jobs but only ${jobs.length} were returned.`);
+              }
+              return jobs;
+            }
+
+            try {
+              const eventName = context.eventName;
+              // The accepted outputs are only valid for this deploy workflow
+              // attempt, so a deploy-only rerun can never inherit the outputs
+              // of an omitted verification job.
+              const gateAttempt = String(process.env.DEPLOY_RUN_ATTEMPT || '').trim();
+              if (!ATTEMPT.test(gateAttempt)) {
+                reject('The deploy workflow run attempt is missing or malformed.');
+              }
+              const workflowSha = String(process.env.DEPLOY_WORKFLOW_SHA || '').trim();
+              if (!COMMIT_SHA.test(workflowSha)) {
+                reject('The trusted default-branch workflow snapshot commit is missing or malformed.');
+              }
+              if (owner !== CANONICAL_OWNER || repo !== CANONICAL_REPO) {
+                reject(`The release gate only runs in ${CANONICAL_REPO_FULL}, not in ${owner}/${repo}.`);
+              }
+              if (eventName !== 'workflow_run' && eventName !== 'workflow_dispatch') {
+                reject(`The release gate does not support the '${eventName}' event.`);
+              }
+              const repository = await readRepository();
+              if (context.ref !== `refs/heads/${repository.default_branch}`) {
+                reject(`The release gate only runs from the trusted default-branch workflow revision, not '${context.ref}'.`);
+              }
+
+              let shortTag = '';
+              if (eventName === 'workflow_run') {
+                const upstream = (context.payload && context.payload.workflow_run) || null;
+                if (!isPlainObject(upstream)) reject('The workflow_run payload is missing.');
+                // A non-push upstream event is ignored before any conclusion is
+                // inspected, so a failed pull-request or scheduled run can never
+                // gate a deployment or be reported as a failed deploy.
+                if (upstream.event !== 'push') {
+                  core.notice(`Upstream CI ran for event '${upstream.event}'; ignoring it (only release tag pushes are deployable).`);
+                  core.setOutput('accepted', 'false');
+                  core.setOutput('gate_attempt', gateAttempt);
+                  return;
+                }
+                shortTag = normalizeTagRef(upstream.head_branch);
+                if (!isReleaseTag(shortTag)) {
+                  core.notice(`Upstream CI ran for '${upstream.head_branch}'; ignoring it (only v-prefixed semver release tag pushes are deployable).`);
+                  core.setOutput('accepted', 'false');
+                  core.setOutput('gate_attempt', gateAttempt);
+                  return;
+                }
+              } else {
+                const requested = String(process.env.DISPATCH_REF || '').trim();
+                if (!DISPATCH_REF.test(requested) || requested.includes('..')) {
+                  reject(`The dispatch ref '${requested}' is not an exact v-prefixed semver release tag or refs/tags/<tag>.`);
+                }
+                shortTag = normalizeTagRef(requested);
+                if (!isReleaseTag(shortTag)) {
+                  reject(`The dispatch ref '${requested}' is not a deployable v-prefixed semver release tag.`);
+                }
+              }
+
+              const tagRef = `refs/tags/${shortTag}`;
+              const targetSha = await resolveTagCommit(tagRef, shortTag);
+              await verifyTrustedSnapshot(workflowSha, targetSha);
+              const closedAt = await verifyFindingClosed();
+              const workflow = await readCiWorkflow();
+              const select =
+                eventName === 'workflow_run' ? selectAutomaticRun : selectLatestRun;
+              const selected = await select(workflow, shortTag, targetSha);
+              if (selected.createdAt > selected.startedAt) {
+                reject(`The CI run ${selected.id} reports a creation time later than its own start time.`);
+              }
+              // Same-second equality is not evidence: the finding has to be
+              // closed strictly before the chosen attempt started.
+              if (!(closedAt < selected.startedAt)) {
+                reject(
+                  `Issue #${FINDING_ISSUE.number} was not closed strictly before CI run ${selected.id} (attempt ${selected.attempt}) started; the scan evidence is stale.`,
+                );
+              }
+              assertAttemptJobs(await readAttemptJobs(selected), selected, targetSha);
+
+              // Every race is re-checked immediately before the accepted
+              // outputs are released: a newer run, a moved tag or a reopened
+              // finding must never reach the production host.
+              const confirmation = await select(workflow, shortTag, targetSha);
+              if (confirmation.id !== selected.id || confirmation.attempt !== selected.attempt) {
+                reject(`The trusted CI run changed from ${selected.id} (attempt ${selected.attempt}) to ${confirmation.id} (attempt ${confirmation.attempt}) while the gate was running.`);
+              }
+              if ((await resolveTagCommit(tagRef, shortTag)) !== targetSha) {
+                reject(`The tag ${tagRef} moved while the release gate was running.`);
+              }
+              if ((await verifyFindingClosed()) !== closedAt) {
+                reject(`Issue #${FINDING_ISSUE.number} changed while the release gate was running.`);
+              }
+
+              core.setOutput('accepted', 'true');
+              core.setOutput('tag_ref', tagRef);
+              core.setOutput('target_sha', targetSha);
+              core.setOutput('gate_attempt', gateAttempt);
+              core.info(`The release gate accepted ${tagRef} (${targetSha}) on the ${eventName} route.`);
+            } catch (error) {
+              core.setFailed(
+                error instanceof GateError
+                  ? error.message
+                  : 'The release gate could not be evaluated because a GitHub API request failed.',
+              );
+            }
+
+  deploy:
+    name: Deploy OCI VM
+    needs: verify
+    if: >-
+      needs.verify.outputs.accepted == 'true' &&
+      needs.verify.outputs.gate_attempt == format('{0}', github.run_attempt) &&
+      vars.OCI_PRODUCTION_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions: {}
+    steps:
       - name: Deploy exact ref on OCI
-        if: steps.target.outputs.should_deploy == 'true'
         env:
-          TARGET_REF: ${{ steps.target.outputs.target_ref }}
-          TARGET_SHA: ${{ steps.target.outputs.target_sha || steps.resolve_sha.outputs.target_sha }}
+          TARGET_REF: ${{ needs.verify.outputs.tag_ref }}
+          TARGET_SHA: ${{ needs.verify.outputs.target_sha }}
+          OCI_SSH_HOST: ${{ secrets.OCI_SSH_HOST }}
           OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
           OCI_SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          if [[ ! "${TARGET_REF}" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ || "${TARGET_REF}" == *..* ]]; then
+            echo "::error::The verified target ref is not a canonical release tag ref."
+            exit 1
+          fi
+          if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The verified target SHA is not a 40-character lowercase commit."
+            exit 1
+          fi
+          if [[ -z "${OCI_HOST}" || ! "${OCI_HOST}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
+            echo "::error::OCI_HOST must be a bare hostname repository variable."
+            exit 1
+          fi
+          [[ -n "${OCI_SSH_HOST}" ]] || { echo "::error::OCI_SSH_HOST (secret) must be the OCI reserved public IP."; exit 1; }
+          if [[ -z "${OCI_DEPLOY_USER}" || ! "${OCI_DEPLOY_USER}" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]]; then
+            echo "::error::OCI_DEPLOY_USER is invalid."
+            exit 1
+          fi
           [[ -n "${OCI_KNOWN_HOSTS}" ]] || { echo "::error::OCI_KNOWN_HOSTS is required."; exit 1; }
           [[ -n "${OCI_SSH_PRIVATE_KEY}" ]] || { echo "::error::OCI_SSH_PRIVATE_KEY is required."; exit 1; }
           install -d -m 700 "${HOME}/.ssh"
@@ -233,7 +814,6 @@ jobs:
             "${REMOTE_COMMAND}"
 
       - name: Smoke-test OCI deployment
-        if: steps.target.outputs.should_deploy == 'true'
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --max-time 30 "https://${OCI_HOST}/health"

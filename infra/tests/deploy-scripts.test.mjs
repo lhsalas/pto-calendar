@@ -20,6 +20,7 @@ const files = {
   productionImagesScript: resolve(root, 'infra/security/production-images.mjs'),
   imageScanScript: resolve(root, 'infra/security/scan-production-images.mjs'),
   imageRiskTests: resolve(root, 'infra/tests/image-risk.test.mjs'),
+  ociReleaseGateTests: resolve(root, 'infra/tests/oci-production-release-gate.test.mjs'),
   ciWorkflow: resolve(root, '.github/workflows/ci.yml'),
   deployWorkflow: resolve(root, '.github/workflows/deploy-oci.yml'),
   dependabotConfig: resolve(root, '.github/dependabot.yml'),
@@ -153,16 +154,45 @@ check('daemon-free image risk regressions pass', (() => {
     return false;
   }
 })());
+check('daemon-free OCI production release gate regressions pass', (() => {
+  try {
+    execFileSync(process.execPath, ['--test', '--test-reporter=spec', files.ociReleaseGateTests], { stdio: 'inherit' });
+    return true;
+  } catch {
+    return false;
+  }
+})());
 if (existsSync(files.deployWorkflow)) {
   const deployWorkflow = readFileSync(files.deployWorkflow, 'utf8');
   check('the OCI deployment waits for the security job', /'Security scan'/.test(deployWorkflow));
-  // A non-push upstream event must be skipped before the CI conclusion is
+  // A non-push upstream event must be ignored before the CI conclusion is
   // inspected, so a failed pull-request run cannot report a failed deployment.
-  const eventSkip = deployWorkflow.indexOf('WORKFLOW_RUN_EVENT}" != "push"');
-  const conclusionCheck = deployWorkflow.indexOf('WORKFLOW_RUN_CONCLUSION}" != "success"');
+  // The same must hold for a push that is not an eligible release tag.
+  const gateStep = deployWorkflow.split('\n      - name: Verify CI succeeded for this commit\n')[1] ?? '';
+  const gateScript = gateStep.split('\n          script: |\n')[1] ?? '';
+  const mainFlow = gateScript.slice(gateScript.indexOf('const eventName = context.eventName;'));
+  const eventSkip = mainFlow.indexOf("if (upstream.event !== 'push')");
+  const tagSkip = mainFlow.indexOf('if (!isReleaseTag(shortTag))');
+  const conclusionCheck = mainFlow.indexOf('await select(workflow, shortTag, targetSha)');
   check(
     'the OCI deployment skips a non-push upstream event before checking its conclusion',
     eventSkip > -1 && conclusionCheck > -1 && eventSkip < conclusionCheck,
+  );
+  check(
+    'the OCI deployment skips a non-release-tag push before checking its conclusion',
+    tagSkip > -1 && conclusionCheck > -1 && tagSkip < conclusionCheck,
+  );
+  check(
+    'the OCI deployment only deploys from the accepted release gate outputs',
+    /needs\.verify\.outputs\.accepted == 'true'/.test(deployWorkflow) &&
+      /TARGET_REF: \$\{\{ needs\.verify\.outputs\.tag_ref \}\}/.test(deployWorkflow) &&
+      /TARGET_SHA: \$\{\{ needs\.verify\.outputs\.target_sha \}\}/.test(deployWorkflow),
+  );
+  check(
+    'the OCI deployment binds the accepted outputs to the current deploy attempt',
+    /needs\.verify\.outputs\.gate_attempt == format\('\{0\}', github\.run_attempt\)/.test(deployWorkflow) &&
+      /DEPLOY_RUN_ATTEMPT: \$\{\{ github\.run_attempt \}\}/.test(deployWorkflow) &&
+      /DEPLOY_WORKFLOW_SHA: \$\{\{ github\.workflow_sha \}\}/.test(deployWorkflow),
   );
 }
 check('Dependabot configuration exists', existsSync(files.dependabotConfig));
