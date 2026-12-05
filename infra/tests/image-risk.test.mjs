@@ -28,54 +28,34 @@ import { productionImages } from '../security/production-images.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const ciWorkflow = resolve(root, '.github/workflows/ci.yml');
 const normalizeExpression = (value) => value.replace(/\s+/g, ' ').trim();
-// #309: the reviewed fail-safe invariant. The whole Security scan runs unless
-// the named opt-in is exactly true AND GitHub's server context proves the
-// canonical repository and a known non-tag route with a recognized branch ref
-// type for PR/branch routes. Both tag indicators are conjuncts, so any tag
-// (including a malformed event with only one indicator) always runs the entire
-// scan. Keep this byte-for-byte reviewable.
-const TAG_ONLY_GUARD = `
+// #334: pin the full exception expression. No other route or environment
+// toggle can opt out; both ref checks prevent a tag from matching the PR route.
+const PR_ONLY_GUARD = `
   !(
-  vars.PTO_TAG_ONLY_SECURITY_SCAN == 'true' &&
   github.repository == 'lhsalas/pto-calendar' &&
-  github.ref_type != 'tag' &&
-  !startsWith(github.ref, 'refs/tags/') &&
-  (
-  (
   github.event_name == 'pull_request' &&
   github.ref_type == 'branch' &&
-  github.event.pull_request.base.repo.full_name == 'lhsalas/pto-calendar' &&
-  github.event.pull_request.head.repo.full_name == 'lhsalas/pto-calendar' &&
-  github.event.pull_request.base.repo.id > 0 &&
-  github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id &&
-  github.event.pull_request.base.ref == github.base_ref &&
-  github.event.pull_request.head.ref == github.head_ref &&
-  github.base_ref != '' &&
-  github.base_ref != null &&
-  github.head_ref != '' &&
-  github.head_ref != null &&
-  github.event.pull_request.number > 0 &&
-  github.ref == format('refs/pull/{0}/merge', github.event.pull_request.number)
-  ) ||
-  (
-  (github.event_name == 'push' || github.event_name == 'schedule') &&
-  github.ref_type == 'branch' &&
-  github.ref == 'refs/heads/master'
-  )
-  )
+  startsWith(github.ref, 'refs/pull/') &&
+  endsWith(github.ref, '/merge')
   )
 `;
 const committed = JSON.parse(
   readFileSync(resolve(root, 'infra/security/image-risk-acceptances.json'), 'utf8'),
 );
 
-function tagOnlyGuard(ci = readFileSync(ciWorkflow, 'utf8')) {
+function prOnlyGuard(ci = readFileSync(ciWorkflow, 'utf8')) {
   const security = ci.split('\n  security:\n')[1].split('\n  e2e:\n')[0];
   const jobLevelGuards = security.match(/^ {4}if\s*:/gm) ?? [];
-  assert.equal(jobLevelGuards.length, 1, 'the security job may carry only the #309 job guard');
+  assert.equal(
+    jobLevelGuards.length,
+    1,
+    'the security job may carry only the PR-only waiver guard',
+  );
   const block = /^ {4}if:\s*>-\n((?: {6,}.*\n)+)/m.exec(security)?.[1];
-  assert.ok(block, 'the security job must carry the exact #309 job guard');
-  return { security, guard: normalizeExpression(block) };
+  assert.ok(block, 'the security job must carry the exact PR-only waiver guard');
+  const guard = normalizeExpression(block);
+  assert.equal(guard, normalizeExpression(PR_ONLY_GUARD));
+  return guard;
 }
 const image = `fixture:1@sha256:${'a'.repeat(64)}`;
 const otherImage = `other:1@sha256:${'b'.repeat(64)}`;
@@ -230,7 +210,14 @@ const postgresReport = {
   ],
 };
 const evaluatePostgres = (raw = postgresReport) =>
-  evaluateImage(postgresImage, raw, clone(raw), historicalPostgresPolicy, legacySource, '2026-11-15');
+  evaluateImage(
+    postgresImage,
+    raw,
+    clone(raw),
+    historicalPostgresPolicy,
+    legacySource,
+    '2026-11-15',
+  );
 const evaluate = (raw = report, legacy = clone(raw), acceptance = policy, reference = image) =>
   evaluateImage(reference, raw, legacy, acceptance, legacySource, '2026-11-15');
 
@@ -243,7 +230,7 @@ test('committed policy covers exactly the current pinned production inventory', 
   assert.equal(committed.legacyIgnoreSha256, hash, 'legacy scope/expiry must not change silently');
 });
 
-test('all eleven original CI jobs and mandatory security controls remain', () => {
+test('all eleven original CI jobs and the full scanning procedure remain', () => {
   const ci = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
   for (const job of [
     'lint',
@@ -277,123 +264,47 @@ test('all eleven original CI jobs and mandatory security controls remain', () =>
   );
   assert.doesNotMatch(security, /^ {4}(?:needs|outputs|env|continue-on-error)\s*:/m);
   assert.doesNotMatch(security, /waive_security_scan|PTO_SOURCE_DELIVERY|source-scan-waiver/i);
+  assert.match(ci, /^on:\n  pull_request:\n/m);
   assert.match(ci, /^  push:\n    branches: \[master\]\n    tags: \['v\*\.\*\.\*'\]$/m);
   assert.match(ci, /^  schedule:\n    - cron: '30 6 \* \* 1'$/m);
-  // #309: the old #294 "never job-level guard" assertion is replaced by the
-  // exact fail-safe tag-only invariant. The whole scan runs unless the named
-  // opt-in is exactly true AND GitHub's server context proves a known non-tag
-  // route; both tag indicators and the canonical repo/PR/fork checks are
-  // conjuncts. No checkout, step output, needs, env or secret is consulted.
-  const { guard } = tagOnlyGuard(ci);
-  assert.equal(guard, normalizeExpression(TAG_ONLY_GUARD));
-  assert.doesNotMatch(guard, /needs\.|steps\.|outputs\.|secrets\./);
+  assert.doesNotMatch(prOnlyGuard(ci), /needs\.|steps\.|outputs\.|secrets\.|env\.|vars\./);
 });
 
 test('tag refs always run the whole Security scan, including malformed tag metadata', () => {
-  const { guard } = tagOnlyGuard();
-  assert.equal(guard, normalizeExpression(TAG_ONLY_GUARD));
-  assert.ok(guard.includes("github.ref_type != 'tag'"));
-  assert.ok(guard.includes("!startsWith(github.ref, 'refs/tags/')"));
-  // Both tag checks are conjuncts before the non-tag alternatives. Either
-  // indicator alone therefore forces the full scan; the guard never contains
-  // a positive ref-type tag route.
-  const tagType = guard.indexOf("github.ref_type != 'tag'");
-  const tagPrefix = guard.indexOf("!startsWith(github.ref, 'refs/tags/')");
-  const firstEvent = guard.indexOf('github.event_name');
-  assert.ok(tagType > 0 && tagPrefix > tagType && firstEvent > tagPrefix);
-  assert.doesNotMatch(guard, /github\.ref_type == 'tag'/);
-  assert.equal((guard.match(/refs\/tags\//g) ?? []).length, 1);
+  // A tag ref or tag ref type individually fails the negated conjunction.
+  const guard = prOnlyGuard();
+  assert.match(guard, /github\.ref_type == 'branch'/);
+  assert.match(guard, /startsWith\(github\.ref, 'refs\/pull\/'\)/);
+  assert.doesNotMatch(guard, /\|\||refs\/tags\//);
 });
 
-test('only a branch push or scheduled run on current master is a skippable branch route', () => {
-  const { guard } = tagOnlyGuard();
-  assert.equal(guard, normalizeExpression(TAG_ONLY_GUARD));
-  assert.ok(
-    guard.includes(
-      "(github.event_name == 'push' || github.event_name == 'schedule') && github.ref_type == 'branch' && github.ref == 'refs/heads/master'",
-    ),
-  );
+test('every push, schedule, and future non-PR event still scans', () => {
+  const guard = prOnlyGuard();
   assert.deepEqual(
-    [...new Set([...(guard.match(/refs\/heads\/[^' ]+/g) ?? [])])],
-    ['refs/heads/master'],
+    [...guard.matchAll(/github\.event_name == '([a-z_]+)'/g)].map((match) => match[1]),
+    ['pull_request'],
+  );
+  assert.doesNotMatch(guard, /refs\/heads\/|pull_request_target|\|\|/);
+});
+
+test('the PR waiver is canonical-repository only and does not depend on the PR payload', () => {
+  const guard = prOnlyGuard();
+  assert.match(guard, /^!\( github\.repository == 'lhsalas\/pto-calendar' && /);
+  // It must also work with an empty payload for a PR from a fork to this repo.
+  assert.doesNotMatch(guard, /github\.event\.|github\.(?:head|base)_ref/);
+});
+
+test('missing or unrecognized branch types and non-merge refs still scan', () => {
+  assert.match(
+    prOnlyGuard(),
+    /github\.ref_type == 'branch' && startsWith\(github\.ref, 'refs\/pull\/'\) && endsWith\(github\.ref, '\/merge'\) \)$/,
   );
 });
 
-test('a pull-request skip requires canonical same-repo base/head and the exact merge ref', () => {
-  const { guard } = tagOnlyGuard();
-  assert.equal(guard, normalizeExpression(TAG_ONLY_GUARD));
-  assert.ok(guard.includes("github.event_name == 'pull_request' && github.ref_type == 'branch'"));
-  assert.ok(
-    guard.includes(
-      "github.event_name == 'pull_request' && github.ref_type == 'branch' && github.event.pull_request.base.repo.full_name == 'lhsalas/pto-calendar'",
-    ),
-  );
-  assert.ok(
-    guard.includes("github.event.pull_request.head.repo.full_name == 'lhsalas/pto-calendar'"),
-  );
-  assert.ok(guard.includes('github.event.pull_request.base.repo.id > 0'));
-  assert.ok(
-    guard.includes(
-      'github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id',
-    ),
-  );
-  assert.ok(guard.includes('github.event.pull_request.base.ref == github.base_ref'));
-  assert.ok(guard.includes('github.event.pull_request.head.ref == github.head_ref'));
-  assert.ok(guard.includes("github.base_ref != ''"));
-  assert.ok(guard.includes('github.base_ref != null'));
-  assert.ok(guard.includes("github.head_ref != ''"));
-  assert.ok(guard.includes('github.head_ref != null'));
-  assert.ok(guard.includes('github.event.pull_request.number > 0'));
-  assert.ok(
-    guard.includes("github.ref == format('refs/pull/{0}/merge', github.event.pull_request.number)"),
-  );
-});
-
-test('a pull-request skip requires a recognized branch ref type; missing/unknown values scan', () => {
-  const { guard } = tagOnlyGuard();
-  assert.equal(guard, normalizeExpression(TAG_ONLY_GUARD));
-  // GitHub documents github.ref_type as "The type of ref that triggered the
-  // workflow run. Valid values are branch or tag." A pull_request merge ref is
-  // the non-tag PR merge branch (refs/pull/<n>/merge), so the PR skip requires
-  // the recognized branch value. The outer `!= 'tag'` is not sufficient:
-  // missing, null or unknown types must fail the PR clause and run the scan.
-  const prStart = guard.indexOf("github.event_name == 'pull_request'");
-  const prEnd = guard.indexOf(') ||');
-  const prClause = guard.slice(prStart, prEnd);
-  assert.ok(prStart > 0 && prEnd > prStart);
-  assert.ok(prClause.includes("github.ref_type == 'branch'"));
-  assert.ok(
-    prClause.includes(
-      "github.ref == format('refs/pull/{0}/merge', github.event.pull_request.number)",
-    ),
-  );
-  assert.equal((guard.match(/github\.ref_type == 'branch'/g) ?? []).length, 2);
-  assert.ok(guard.includes("github.ref_type != 'tag'"));
-});
-
-test('fork, unknown, invalid and absent/false opt-in contexts fail safe to the scan', () => {
-  const { guard } = tagOnlyGuard();
-  assert.equal(guard, normalizeExpression(TAG_ONLY_GUARD));
-  // The guard is a single negation of a conjunction. The opt-in is the first
-  // conjunct, so an absent, false or otherwise unequal value runs the whole
-  // scan (GitHub string equality is case-insensitive, so a case variant is not
-  // a second switch); every other requirement must also hold to skip.
-  assert.ok(guard.startsWith('!('));
-  assert.ok(
-    guard.startsWith(
-      "!( vars.PTO_TAG_ONLY_SECURITY_SCAN == 'true' && github.repository == 'lhsalas/pto-calendar'",
-    ),
-  );
-  const eventNames = [
-    ...new Set([...guard.matchAll(/github\.event_name == '([a-z_]+)'/g)].map((match) => match[1])),
-  ].sort();
-  assert.deepEqual(eventNames, ['pull_request', 'push', 'schedule']);
-  assert.equal((guard.match(/vars\./g) ?? []).length, 1, 'the named opt-in is the only variable');
-  assert.equal((guard.match(/github\.repository == 'lhsalas\/pto-calendar'/g) ?? []).length, 1);
-  assert.equal((guard.match(/base\.repo\.full_name == 'lhsalas\/pto-calendar'/g) ?? []).length, 1);
-  assert.equal((guard.match(/head\.repo\.full_name == 'lhsalas\/pto-calendar'/g) ?? []).length, 1);
-  assert.match(guard, /github\.ref == format\('refs\/pull\/\{0\}\/merge'/);
-  assert.doesNotMatch(guard, /needs\.|steps\.|outputs\.|secrets\./);
+test('the old source-scan opt-in cannot pause master or scheduled scans', () => {
+  const ci = readFileSync(ciWorkflow, 'utf8');
+  prOnlyGuard(ci);
+  assert.doesNotMatch(ci, /PTO_TAG_ONLY_SECURITY_SCAN/);
 });
 
 test('exact tuple is accepted visibly without changing the raw report', () => {
@@ -493,7 +404,14 @@ test('the historical CVE-2026-86144 acceptance cannot be inherited by another im
   raw.Metadata = metadata(otherDigest);
   assert.throws(
     () =>
-      evaluateImage(otherDigest, raw, clone(raw), historicalPostgresPolicy, legacySource, '2026-11-15'),
+      evaluateImage(
+        otherDigest,
+        raw,
+        clone(raw),
+        historicalPostgresPolicy,
+        legacySource,
+        '2026-11-15',
+      ),
     /no explicit review/,
   );
 });
@@ -528,7 +446,11 @@ test('only the five reviewed Caddy advisory matches remain accepted', () => {
     0,
   );
   assert.equal(total, 5);
-  assert.ok(committed.images.every((entry) => entry.packages.length === 0 || entry.image.startsWith('caddy:')));
+  assert.ok(
+    committed.images.every(
+      (entry) => entry.packages.length === 0 || entry.image.startsWith('caddy:'),
+    ),
+  );
 });
 
 test('the three patched image packages keep exact inventory coverage and no exceptions', () => {

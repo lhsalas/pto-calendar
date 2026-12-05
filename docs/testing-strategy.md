@@ -820,7 +820,7 @@ The gate script reads only the six artifact pairs above, so it can also be
 pointed at a saved coverage snapshot.
 
 ### 10.2 Triggers
-- `pull_request`: full pipeline.
+- `pull_request`: all PR checks except the authorized PR-only `Security scan` skip below.
 - `push` to `master`: full pipeline.
 - `push` of a semver `v*.*.*` tag: full pipeline for release gating.
 - `schedule` (Mondays, 06:30 UTC): full pipeline, so a newly disclosed advisory
@@ -836,7 +836,7 @@ pointed at a saved coverage snapshot.
   invalid evidence fails the run without an issue. Verified findings can still
   be published when policy rejects them or expires; the separate status job
   preserves the failing scan result.
-  This workflow does not replace the Monday sweep, PR checks, or release scan.
+  This workflow does not replace the Monday sweep, CodeQL, or the release scan.
 - Production database backups run daily at 03:00 UTC on the OCI VM via
   `pto-calendar-backup.timer`, not GitHub Actions.
 
@@ -899,12 +899,22 @@ creation. Existing overlap, audit and browser compatibility cases remain.
 - Cache `node_modules` and Playwright browsers keyed on lockfile hashes.
 
 ### 10.4 Required status checks
-`lint`, `typecheck`, `test-backend-unit`, `test-backend-integration`,
-`test-frontend`, `build`, `deployment-config`, `security`, `e2e`, `docker-smoke`, and
-`coverage-gate` must all pass before merge to `master` — **all current 11 checks**,
-not the stale count of eight in older instructions. The OCI deployment
-workflow lists the same job names, so a release cannot be tagged around a
-failing check.
+PR checks `lint`, `typecheck`, `test-backend-unit`, `test-backend-integration`,
+`test-frontend`, `build`, `deployment-config`, `e2e`, `docker-smoke`, and
+`coverage-gate` must pass before merge to `master`, as must all other
+reported checks, including CodeQL. The full eleven-job CI still runs on
+`master` pushes, release tags, and Mondays. OCI release verification still
+requires that `Security scan` passed on the exact release commit.
+
+**PR-only Security scan waiver (#334 / PR #335).** The owner authorized
+skipping only `jobs.security` (`Security scan` in `.github/workflows/ci.yml`)
+in `lhsalas/pto-calendar` on pull requests going forward, starting with #335,
+to allow source merges while surfacing findings in the Friday report. The
+verified failure on #335 before this change was the same 35 HIGH image findings
+tracked in #247; the npm audit and CodeQL passed. No finding is excluded.
+A skip produces no scan evidence for that PR and must not be called a pass.
+No expiry or restoration condition was set; loss of this pre-merge scan
+remains an open security item. No release or deployment was authorized.
 
 **Security scan restored in the #294 candidate — the PR #293 owner waiver is
 withdrawn and the full job runs again.** The explicit owner waiver that
@@ -945,15 +955,17 @@ The verified PostgreSQL replacement installs `2.13.9-r5` and carries none
 of those exceptions. Tests preserve the historical tuple as a fixture to
 continue rejecting wrong advisory, version, path, severity and digest matches.
 
-#325, #326, and #328 address the npm and production-base-image blockers.
-The full `Security scan` remains on; CI still audits both locked graphs
-and scans the exact ARM64 production digests. All **11** CI jobs must pass.
+#325, #326, and #328 addressed earlier npm and production-base-image blockers.
+The unchanged `Security scan` still audits both locked graphs and scans the
+exact ARM64 production digests whenever it runs.
 The only remaining temporary risk is the unchanged Caddy scope, expiring
 **2026-12-15 at 00:00 UTC**. Neither the acceptance criteria nor deployment
 guards are relaxed. No deployment or release accompanies this change.
 
-**Temporary tag-only `Security scan` pause (#309, owner-authorized 2026-11-21
-— NOT remediation, NOT a fix).** The owner requested a non-tag CI pause to
+**Historical tag-only `Security scan` pause (#309, owner-authorized 2026-11-21
+— NOT remediation, NOT a fix).** This describes older revisions only. #334
+replaces that job condition and no longer reads `PTO_TAG_ONLY_SECURITY_SCAN`.
+The owner requested a non-tag CI pause to
 continue source delivery while waiting for verified fixes in #247. A skipped
 non-tag scan is not release evidence. The pause does not enforce the
 production release gate.
