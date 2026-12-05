@@ -342,61 +342,194 @@ test('a route failure still fails the named Security scan after successful scann
     assert.equal(runStatus(result, skip), 1, `${result}/${skip}`);
   }
 
-  // Exercise the current verifier's actual check selection, never a live API
-  // or a deployment. Every original check other than the route status passes.
+  // Exercise the real replacement verifier (the #308 production release gate),
+  // never a live API or a deployment. Every job other than the route-dependent
+  // Security scan passes, and the run itself is reported as successful, so the
+  // rejection can only come from the named Security scan job.
   const deploy = readFileSync(resolve(root, '.github/workflows/deploy-oci.yml'), 'utf8');
-  const verifier = deploy.split('\n      - name: Verify CI succeeded for this commit\n')[1];
-  const code = verifier.split('\n          script: |\n')[1].split('\n      - name:')[0];
-  const jobList = /const CI_JOB_NAMES = \[([\s\S]*?)\];/.exec(code)?.[1];
+  const gateStep = deploy.split('\n      - name: Verify CI succeeded for this commit\n')[1];
+  assert.ok(gateStep, 'the production release gate step must exist');
+  const gateBlock = gateStep.split('\n          script: |\n')[1];
+  assert.ok(gateBlock, 'the production release gate must be an inline script');
+  const gateLines = [];
+  for (const line of gateBlock.split('\n')) {
+    if (/^ {6}- (?:name|uses|run|if|env|id|with)\b/.test(line)) break;
+    if (/^ {2}[A-Za-z0-9_-]+:\s*$/.test(line)) break;
+    gateLines.push(line);
+  }
+  const code = gateLines.join('\n');
+  const jobList = /const EXPECTED_JOBS = \[([\s\S]*?)\];/.exec(code)?.[1];
   assert.ok(jobList);
   const originals = [...jobList.matchAll(/'([^']+)'/g)].map((match) => match[1]);
   assert.ok(originals.includes('Security scan'));
+  const stepList = /const REQUIRED_SECURITY_STEPS = \[([\s\S]*?)\];/.exec(code)?.[1];
+  assert.ok(stepList);
+  const requiredSteps = [...stepList.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  assert.ok(requiredSteps.includes('Require conclusive scan routing'));
+  const TAG = 'v2.0.7';
   const sha = 'a'.repeat(40);
+  const runId = 1;
+  const trustedSha = 'b'.repeat(40);
+  const trustedTree = 'c'.repeat(40);
+  const releaseTree = 'd'.repeat(40);
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
   const verify = new AsyncFunction('github', 'context', 'core', 'process', code);
-  const check = (name, conclusion) => ({
-    app: { slug: 'github-actions' },
-    name,
-    status: 'completed',
-    conclusion,
-  });
+  const snapshotEntry = (path, mode, type, entrySha) => ({ path, mode, type, sha: entrySha });
+  const treeEntries = [
+    snapshotEntry('.github/workflows/ci.yml', '100644', 'blob', 'e'.repeat(40)),
+    snapshotEntry('.nvmrc', '100644', 'blob', 'f'.repeat(40)),
+    snapshotEntry('.trivyignore.yaml', '100644', 'blob', '0'.repeat(40)),
+    snapshotEntry('infra/security', '040000', 'tree', '1'.repeat(40)),
+  ];
   const verifyRelease = async (routeResult) => {
     const scanResult = runStatus(routeResult, 'false') === 0 ? 'success' : 'failure';
-    const checks = [
-      ...originals.map((name) => check(name, name === 'Security scan' ? scanResult : 'success')),
-      check('Verify Security scan route', routeResult),
-    ];
+    const jobs = originals.map((name) => ({
+      name,
+      status: 'completed',
+      conclusion: name === 'Security scan' ? scanResult : 'success',
+      run_id: runId,
+      run_attempt: 1,
+      head_sha: sha,
+      started_at: '2026-01-02T00:05:00Z',
+      steps:
+        name === 'Security scan'
+          ? requiredSteps.map((stepName) => ({
+              name: stepName,
+              status: 'completed',
+              conclusion: 'success',
+            }))
+          : [{ name: 'Set up job', status: 'completed', conclusion: 'success' }],
+    }));
+    const run = {
+      id: runId,
+      workflow_id: 303070139,
+      name: 'CI',
+      path: '.github/workflows/ci.yml',
+      event: 'push',
+      head_branch: TAG,
+      head_sha: sha,
+      run_attempt: 1,
+      run_number: 299,
+      status: 'completed',
+      conclusion: 'success',
+      repository: { id: 1281882910 },
+      head_repository: { id: 1281882910 },
+      created_at: '2026-01-02T00:00:00Z',
+      run_started_at: '2026-01-02T00:00:00Z',
+    };
     let passed = false;
     let failure;
     await verify(
       {
         rest: {
-          checks: {
-            listForRef: async ({ ref }) => {
-              assert.equal(ref, sha);
-              return { data: { check_runs: checks } };
+          repos: {
+            get: async () => ({
+              data: {
+                id: 1281882910,
+                full_name: 'lhsalas/pto-calendar',
+                default_branch: 'master',
+              },
+            }),
+          },
+          git: {
+            getRef: async ({ ref }) => {
+              // The Git API takes the short form and answers with the
+              // canonical full ref.
+              assert.equal(ref, `tags/${TAG}`);
+              return { data: { ref: `refs/tags/${TAG}`, object: { type: 'commit', sha } } };
+            },
+            getTag: async () => assert.fail('the fixture uses a lightweight tag'),
+            getCommit: async ({ commit_sha }) => {
+              assert.ok(commit_sha === trustedSha || commit_sha === sha, commit_sha);
+              return {
+                data: {
+                  sha: commit_sha,
+                  tree: { sha: commit_sha === trustedSha ? trustedTree : releaseTree },
+                },
+              };
+            },
+            getTree: async ({ tree_sha, recursive }) => {
+              assert.equal(recursive, '1');
+              assert.ok(tree_sha === trustedTree || tree_sha === releaseTree, tree_sha);
+              return { data: { sha: tree_sha, truncated: false, tree: treeEntries } };
+            },
+          },
+          issues: {
+            get: async ({ issue_number }) => {
+              assert.equal(issue_number, 247);
+              return {
+                data: {
+                  id: 6355669911,
+                  number: 247,
+                  state: 'closed',
+                  state_reason: 'completed',
+                  // Closed strictly before the chosen attempt started.
+                  closed_at: '2026-01-01T00:00:00Z',
+                  created_at: '2025-12-01T00:00:00Z',
+                  html_url: 'https://github.com/lhsalas/pto-calendar/issues/247',
+                  repository_url: 'https://api.github.com/repos/lhsalas/pto-calendar',
+                },
+              };
+            },
+          },
+          actions: {
+            getWorkflow: async () => ({
+              data: {
+                id: 303070139,
+                name: 'CI',
+                path: '.github/workflows/ci.yml',
+                state: 'active',
+              },
+            }),
+            getWorkflowRun: async ({ run_id }) => {
+              assert.equal(run_id, runId);
+              return { data: run };
+            },
+            listWorkflowRuns: async ({ head_sha, event }) => {
+              assert.equal(head_sha, sha);
+              assert.equal(event, 'push');
+              return { data: { total_count: 1, workflow_runs: [run] } };
+            },
+            listJobsForWorkflowRunAttempt: async ({ run_id, attempt_number }) => {
+              assert.equal(run_id, runId);
+              assert.equal(attempt_number, 1);
+              return { data: { total_count: jobs.length, jobs } };
             },
           },
         },
       },
-      { repo: { owner: 'fixture', repo: 'fixture' } },
       {
-        info: (message) => {
-          if (message.startsWith('CI succeeded')) passed = true;
+        repo: { owner: 'lhsalas', repo: 'pto-calendar' },
+        eventName: 'workflow_run',
+        ref: 'refs/heads/master',
+        payload: {
+          workflow_run: {
+            id: runId,
+            run_attempt: 1,
+            event: 'push',
+            head_branch: TAG,
+            head_sha: sha,
+          },
         },
+      },
+      {
+        info: () => {},
+        notice: () => assert.fail('the complete fixture must not be ignored'),
         setFailed: (message) => {
           failure = message;
         },
-        notice: () => assert.fail('the complete check fixture must not need retries'),
+        setOutput: (key, value) => {
+          if (key === 'accepted' && value === 'true') passed = true;
+        },
       },
-      { env: { TARGET_SHA: sha } },
+      { env: { DEPLOY_RUN_ATTEMPT: '1', DEPLOY_WORKFLOW_SHA: trustedSha } },
     );
     return { passed, failure };
   };
   assert.deepEqual(await verifyRelease('success'), { passed: true, failure: undefined });
   const failedRoute = await verifyRelease('failure');
   assert.equal(failedRoute.passed, false);
-  assert.match(failedRoute.failure, /Security scan.*aborting deploy/);
+  assert.match(failedRoute.failure, /Security scan.*concluded 'failure'/);
 });
 
 test('the permissionless route step recognizes only exact numeric PR merge refs', (t) => {

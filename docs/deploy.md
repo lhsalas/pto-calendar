@@ -178,32 +178,71 @@ Do not run the development seed in production.
 
 ## 3. Deploying releases
 
-The OCI deployment workflow is `.github/workflows/deploy-oci.yml`. It is
-gated by `OCI_PRODUCTION_DEPLOY_ENABLED=true` and triggers from two
-sources:
+**Production hold (owner-authorized 2026-11-21, #309).** #247 remains open
+and blocks #269. `OCI_PRODUCTION_DEPLOY_ENABLED` remains `false`, and neither
+deployment route is authorized during the hold. Exact-release verification
+does not lift the hold, change the flag, create or publish a release, or
+authorize a release tag, dispatch, direct-host recovery, or other production
+action.
 
-**Production hold (owner-authorized 2026-11-21, #309).** #247 natively blocks
-#269. The OCI production automation switch remains `false`; #309 changes
-no deployment workflow and authorizes no release tag, dispatch, direct-host
-recovery, or production action. Tag CI uses the tagged revision's workflow.
-The #309 guard covers the configured `v*.*.*` tag trigger for a revision that
-contains the guard. With #334, only pull requests skip `Security scan`;
-configured release tags, `master` pushes, and scheduled CI run the full job.
-Neither guard protects older revisions (for example `82cfc73`, which could
-skip the job) or tags outside the trigger.
+The OCI deployment workflow is `.github/workflows/deploy-oci.yml`. Once
+separately authorized and enabled, it has two entrypoints:
 
 - `workflow_run: workflows: [CI], types: [completed]` — observes completed
-  CI. The automatic route evaluates the upstream event, workflow conclusion,
-  and release tag name. It does not verify the individual security job.
-- `workflow_dispatch` — manual deployment. The job still polls the CI check
-  runs API for up to 5 minutes (20 × 15 s) before failing. Manual dispatch is
-  not authorized during the production hold above.
+  CI. Only CI triggered by an eligible release-tag push can qualify.
+- `workflow_dispatch` — takes an exact `v`-prefixed release tag, not `master`
+  or a bare commit SHA. The release tag's CI must have completed before
+  dispatch.
 
-Before any separately approved re-enable, verify actual #247 remediation and
-independently confirm every check on full CI for the exact release tag, ref,
-and commit SHA, including that both the npm audits and the image scan ran and
-passed. A skipped, failed, missing, older or non-tag scan is not release
-evidence. Upstream workflow success alone is insufficient.
+Both routes fail closed unless the canonical `lhsalas/pto-calendar#247` was
+closed as completed **strictly before** the qualifying CI attempt started
+(same-second equality is not evidence), and a single trusted CI run's current
+attempt for the exact release-tag ref and commit SHA shows that every job
+passed. The three real steps of `Security scan` — the npm dependency audit, the
+pinned production image (Trivy) scan, and `Require conclusive scan routing` —
+must each actually run and pass. Overall workflow success alone is
+insufficient. There is no fallback to an older attempt, an older run, evidence
+combined across runs or attempts, or a PR run where `Security scan` is skipped.
+Missing, pending, mismatched, skipped, or failed evidence prevents deployment,
+as do transient API problems that prevent verification.
+
+Both routes use the same selector: the **latest** eligible release-tag push run
+of the exact verified commit, ordered by the canonical `run_number` (which
+increases for each distinct run of the workflow and stays the same for a rerun
+attempt; `run_id` is identity only, never an ordering key), validated from the
+complete commit-scoped run history. A duplicated or contradictory run number,
+or creation times that contradict run-number order, fails the gate instead of
+being resolved by picking a run. The commit-scoped query also returns genuine
+unrelated rows, such as the `master` push of the same commit or another tag;
+those are ignored. An entry that could be a release-tag candidate but is
+malformed (missing `head_repository`, attempt, run number, canonical
+timestamps or identity) fails the gate instead of being dropped, so a newer
+malformed entry can never be replaced by an older successful run. The
+automatic route additionally requires the triggering run id and attempt to be
+that latest candidate.
+
+The release commit's CI definition and reviewed scanner code and acceptance
+policy must be object-identical to the trusted default-branch workflow
+snapshot: `.github/workflows/ci.yml`, the `infra/security` subtree,
+`.trivyignore.yaml` and `.nvmrc` are compared as immutable Git object ids,
+while `.npmrc` and a root `trivy-secret.yaml` (Trivy's default
+`--secret-config`, resolved from the repository-root scan working directory)
+are compared by presence and regular-blob identity, from complete,
+non-truncated recursive trees. Nothing from the release commit is checked out,
+imported or executed. A mismatched CI or scanner revision therefore cannot
+supply release evidence, and a branch that merely shares the short
+`head_branch` form of a release tag cannot satisfy the gate either.
+
+The accepted verification outputs are bound to the current deploy workflow
+attempt (`github.run_attempt`), so a deploy-only rerun cannot inherit the
+outputs of an omitted verification job.
+
+Tag CI uses the tagged revision's workflow. The #309 guard covers the
+configured `v*.*.*` tag trigger for a revision that contains the guard. With
+#334, only pull requests skip `Security scan`; configured release tags,
+`master` pushes, and scheduled CI run the full job. Neither guard protects
+older revisions (for example `82cfc73`, which could skip the job) or tags
+outside the trigger.
 
 Configure these production repository values:
 
@@ -222,10 +261,23 @@ hostname points at the reserved IP via DNS and is reachable on ports 80 and
 TLS termination path simple and avoids depending on DNS for the deploy.
 
 There is no direct tag-push trigger in `deploy-oci.yml`: ordinary `master` or
-PR CI completion is not a release, and neither deployment route is authorized
-while the production hold is in place.
+PR CI completion is not a release.
 
-Direct-host recovery on the VM is not an alternative to these prerequisites.
+**Separate blocker for any future re-enable (not covered by this workflow).**
+The gate refuses to run from anything but the canonical default-branch
+revision of `deploy-oci.yml`, and it binds the accepted outputs to the current
+deploy attempt. That does **not** by itself protect against historical workflow
+revisions that are still dispatchable, nor against a stale privileged rerun of
+an older revision, and the `production` environment currently has no
+independently enforced branch policy or protection that excludes them. This
+document does not claim that every historical revision of the workflow is
+gated. `OCI_PRODUCTION_DEPLOY_ENABLED` remains `false`; before any *future,
+separately authorized* re-enable, an independently enforced control that
+excludes historical dispatch and stale privileged reruns must be in place. No
+repository, environment or protection setting is changed by this verification
+work.
+
+Do not fall back to direct-host recovery on the VM if verification fails.
 After the hold is lifted, obtain separate authorization for recovery and use
 the verified release ref and expected commit SHA:
 
