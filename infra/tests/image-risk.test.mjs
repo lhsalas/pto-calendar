@@ -27,6 +27,7 @@ import { productionImages } from '../security/production-images.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const ciWorkflow = resolve(root, '.github/workflows/ci.yml');
+const routeStatusHeading = '\n      - name: Require conclusive scan routing\n';
 const normalizeExpression = (value) => value.replace(/\s+/g, ' ').trim();
 // #334: pin the full exception expression. No other route or environment
 // toggle can opt out; both ref checks prevent a tag from matching the PR route.
@@ -252,19 +253,22 @@ test('all eleven original CI jobs and the full scanning procedure remain', () =>
     assert.ok(ci.includes(`\n  ${job}:\n`), `missing required job: ${job}`);
   }
   const security = ci.split('\n  security:\n')[1].split('\n  e2e:\n')[0];
+  const [scan, routeStatus, ...extra] = security.split(routeStatusHeading);
+  assert.ok(routeStatus && !extra.length, 'one route status step must follow the full scan');
+  assert.doesNotMatch(routeStatus, /^ {6}- /m, 'route status must be the last step');
   assert.doesNotMatch(security, /continue-on-error|contents: write|security-events: write/);
   assert.match(security, /contents: read/);
-  assert.match(security, /run: node infra\/security\/audit\.mjs/);
-  assert.match(security, /version: v0\.76\.2/);
-  assert.match(security, /run: node infra\/security\/scan-production-images\.mjs/);
-  assert.match(security, /if: always\(\)/);
-  assert.match(security, /if-no-files-found: error/);
-  assert.match(security, /retention-days: 30/);
+  assert.match(scan, /run: node infra\/security\/audit\.mjs/);
+  assert.match(scan, /version: v0\.76\.2/);
+  assert.match(scan, /run: node infra\/security\/scan-production-images\.mjs/);
+  assert.match(scan, /if: always\(\)/);
+  assert.match(scan, /if-no-files-found: error/);
+  assert.match(scan, /retention-days: 30/);
   assert.match(security, /^ {4}permissions:\n {6}contents: read$/m);
   assert.equal(
-    (security.match(/^ {6}- /gm) ?? []).length,
+    (scan.match(/^ {6}- /gm) ?? []).length,
     6,
-    'the unchanged scanner steps must remain the only Security scan steps',
+    'all six original scanner steps must precede the routing result',
   );
   assert.deepEqual(security.match(/^ {4}needs:.*$/gm), ['    needs: security-route']);
   assert.doesNotMatch(security, /^ {4}(?:outputs|env|continue-on-error)\s*:/m);
@@ -304,6 +308,95 @@ test('failed, skipped or empty route validation cannot opt out of the scan', () 
     prOnlyGuard(),
     /^!cancelled\(\) && !\( needs\.security-route\.result == 'success' && needs\.security-route\.outputs\.skip == 'true' && /,
   );
+});
+
+test('a route failure still fails the named Security scan after successful scanners', async () => {
+  const ci = readFileSync(ciWorkflow, 'utf8');
+  const security = ci.split('\n  security:\n')[1].split('\n  e2e:\n')[0];
+  const status = security.split(routeStatusHeading)[1];
+  assert.match(status, /^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
+  assert.match(status, /^ {10}ROUTE_RESULT: \$\{\{ needs\.security-route\.result \}\}$/m);
+  assert.match(status, /^ {10}ROUTE_SKIP: \$\{\{ needs\.security-route\.outputs\.skip \}\}$/m);
+  const script = /^ {8}run: \|\n((?: {10}.*\n)+)/m.exec(status)?.[1];
+  assert.ok(script, 'missing route result shell step');
+
+  const runStatus = (routeResult, skip) => {
+    const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', script], {
+      env: { PATH: '/usr/bin:/bin', ROUTE_RESULT: routeResult, ROUTE_SKIP: skip },
+      encoding: 'utf8',
+    });
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    return result.status;
+  };
+
+  assert.equal(runStatus('success', 'false'), 0);
+  for (const [result, skip] of [
+    ['failure', 'false'],
+    ['skipped', ''],
+    ['cancelled', 'false'],
+    ['', 'false'],
+    ['success', ''],
+    ['success', 'true'],
+  ]) {
+    assert.equal(runStatus(result, skip), 1, `${result}/${skip}`);
+  }
+
+  // Exercise the current verifier's actual check selection, never a live API
+  // or a deployment. Every original check other than the route status passes.
+  const deploy = readFileSync(resolve(root, '.github/workflows/deploy-oci.yml'), 'utf8');
+  const verifier = deploy.split('\n      - name: Verify CI succeeded for this commit\n')[1];
+  const code = verifier.split('\n          script: |\n')[1].split('\n      - name:')[0];
+  const jobList = /const CI_JOB_NAMES = \[([\s\S]*?)\];/.exec(code)?.[1];
+  assert.ok(jobList);
+  const originals = [...jobList.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  assert.ok(originals.includes('Security scan'));
+  const sha = 'a'.repeat(40);
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const verify = new AsyncFunction('github', 'context', 'core', 'process', code);
+  const check = (name, conclusion) => ({
+    app: { slug: 'github-actions' },
+    name,
+    status: 'completed',
+    conclusion,
+  });
+  const verifyRelease = async (routeResult) => {
+    const scanResult = runStatus(routeResult, 'false') === 0 ? 'success' : 'failure';
+    const checks = [
+      ...originals.map((name) => check(name, name === 'Security scan' ? scanResult : 'success')),
+      check('Verify Security scan route', routeResult),
+    ];
+    let passed = false;
+    let failure;
+    await verify(
+      {
+        rest: {
+          checks: {
+            listForRef: async ({ ref }) => {
+              assert.equal(ref, sha);
+              return { data: { check_runs: checks } };
+            },
+          },
+        },
+      },
+      { repo: { owner: 'fixture', repo: 'fixture' } },
+      {
+        info: (message) => {
+          if (message.startsWith('CI succeeded')) passed = true;
+        },
+        setFailed: (message) => {
+          failure = message;
+        },
+        notice: () => assert.fail('the complete check fixture must not need retries'),
+      },
+      { env: { TARGET_SHA: sha } },
+    );
+    return { passed, failure };
+  };
+  assert.deepEqual(await verifyRelease('success'), { passed: true, failure: undefined });
+  const failedRoute = await verifyRelease('failure');
+  assert.equal(failedRoute.passed, false);
+  assert.match(failedRoute.failure, /Security scan.*aborting deploy/);
 });
 
 test('the permissionless route step recognizes only exact numeric PR merge refs', (t) => {

@@ -913,6 +913,9 @@ in `lhsalas/pto-calendar` on pull requests going forward, starting with #335,
 to allow source merges while surfacing findings in the Friday report. The
 permissionless route job requires a positive numeric PR merge ref; missing,
 malformed, or failed validation leaves the scan on.
+Failed or missing route validation also fails the named `Security scan`
+check after scanning, even if the scanners themselves pass, so existing
+release verification does not accept an inconclusive result.
 The verified failure on #335 before this change was the same 35 HIGH image findings
 tracked in #247; the npm audit and CodeQL passed. No finding is excluded.
 A skip produces no scan evidence for that PR and must not be called a pass.

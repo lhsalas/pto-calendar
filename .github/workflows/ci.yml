@@ -356,6 +356,19 @@ jobs:
           path: security-reports/
           if-no-files-found: error
           retention-days: 30
+      # Keep inconclusive routing visible to release verifiers that require
+      # this check by name. Do not prevent scans or artifact retention.
+      - name: Require conclusive scan routing
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          ROUTE_RESULT: ${{ needs.security-route.result }}
+          ROUTE_SKIP: ${{ needs.security-route.outputs.skip }}
+        run: |
+          if [[ "$ROUTE_RESULT" != 'success' || "$ROUTE_SKIP" != 'false' ]]; then
+            echo '::error::Security scan route validation did not confirm the full scan.'
+            exit 1
+          fi
 
   e2e:
     name: E2E (Playwright)
