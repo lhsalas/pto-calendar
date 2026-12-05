@@ -187,9 +187,10 @@ sources:
 no deployment workflow and authorizes no release tag, dispatch, direct-host
 recovery, or production action. Tag CI uses the tagged revision's workflow.
 The #309 guard covers the configured `v*.*.*` tag trigger for a revision that
-contains the guard or an independently verified restoration of the full scan.
-It does not protect older revisions (for example `82cfc73`, which could skip
-the job) or tags outside the trigger.
+contains the guard. With #334, only pull requests skip `Security scan`;
+configured release tags, `master` pushes, and scheduled CI run the full job.
+Neither guard protects older revisions (for example `82cfc73`, which could
+skip the job) or tags outside the trigger.
 
 - `workflow_run: workflows: [CI], types: [completed]` — observes completed
   CI. The automatic route evaluates the upstream event, workflow conclusion,
