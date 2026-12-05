@@ -307,13 +307,36 @@ uploaded. This proof does not change image pins, authorize production use or
 publication, or close [#247](https://github.com/lhsalas/pto-calendar/issues/247).
 The existing publication workflow is unchanged.
 
-For a local rerun, use native Linux AMD64 with Podman, the Node version in
-`.nvmrc`, `jq`, Python 3, standard Linux tools, and network access to the public base
-images, signed Alpine packages, and fresh Trivy advisory data. Verify the
-Trivy 0.76.2 release archive against the AMD64 SHA-256 in the proof workflow
-before extracting its binary. From the repository root:
+The supplemental filesystem scan uses Umoci to merge layers from the verified
+image archive, so container initialization cannot replace inherited files.
+The proof checks that `/etc/hosts` and `/etc/hostname` match their archived
+bytes without logging their contents. The scan covers regular-file bytes in
+the merged filesystem, not files deleted in historical layers. Runtime smoke
+tests still start containers separately. Each job first runs daemon-free
+regression fixtures for the archive merge and scan input. Neither the fixtures
+nor the candidate checks constitute release proof.
+
+For a local rerun, use a non-root user on native Linux AMD64 with Podman,
+the Node version in `.nvmrc`, `jq`, Python 3.11+ (standard library only),
+standard Linux tools, and network access to the public base images, signed
+Alpine packages, and fresh Trivy advisory data. Verify the official Trivy
+0.76.2 release archive against the AMD64 SHA-256 in the proof workflow before
+extracting its binary.
+Download `umoci.linux.amd64` from the
+[official Umoci v0.6.0 release](https://github.com/opencontainers/umoci/releases/tag/v0.6.0).
+In the download directory, check the pinned SHA-256 before making it
+executable:
 
 ```sh
+printf '%s  %s\n' b51c267ec394499e42c6fde47f240b7b7dba57ea49df0b5acd304378b82a3b71 umoci.linux.amd64 |
+  sha256sum --check --strict && chmod 700 umoci.linux.amd64
+```
+
+From the repository root, using the absolute paths to the verified binaries:
+
+```sh
+export UMOCI_BIN=/absolute/path/to/verified/umoci.linux.amd64
+python3 infra/runtime-base-images/test_archive_scan_rootfs.py
 TRIVY_BIN=/absolute/path/to/verified/trivy CONTAINER_ENGINE=podman \
   bash infra/runtime-base-images/verify-busybox.sh nginx amd64
 TRIVY_BIN=/absolute/path/to/verified/trivy CONTAINER_ENGINE=podman \

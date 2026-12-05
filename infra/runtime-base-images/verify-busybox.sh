@@ -3,7 +3,8 @@
 # images (Nginx and PostgreSQL). VERIFY ONLY.
 #
 # Usage:
-#   TRIVY_BIN=/absolute/path/to/trivy CONTAINER_ENGINE=docker \
+#   TRIVY_BIN=/absolute/path/to/trivy UMOCI_BIN=/absolute/path/to/verified/umoci \
+#   CONTAINER_ENGINE=docker \
 #     bash infra/runtime-base-images/verify-busybox.sh <nginx|postgres> <amd64|arm64>
 #
 # CONTAINER_ENGINE may be docker (default) or podman (rootless local runs).
@@ -17,10 +18,12 @@
 # signature- and SHA-256-verified Alpine v3.24 busybox family (busybox,
 # busybox-binsh, ssl_client) from 1.37.0-r31 to 1.37.0-r32 offline from those
 # exact APK bytes, proves the runtime behaviour, scans the exact tested archive
-# with a checksum-verified Trivy, additionally scans the merged candidate
-# filesystem for secrets, verifies that every owned resource was disposed and
-# prints one sanitized summary. A passing run is evidence for one native
-# architecture on one runner; it is not release or production proof.
+# with a checksum-verified Trivy, additionally reconstructs the merged
+# candidate filesystem offline from those same archive bytes with the
+# checksum-pinned official Umoci unpacker and scans it for secrets, verifies
+# that every owned resource was disposed and prints one sanitized summary. A
+# passing run is evidence for one native architecture on one runner; it is not
+# release or production proof.
 set -Eeuo pipefail
 umask 077
 
@@ -51,6 +54,13 @@ readonly TRIVY_VERSION="0.76.2"
 readonly AMD64_TRIVY_SHA="6a972c69606c7b3ea4c6bdcc6fc9332ea9ad38381624310c1e85cc77345909f3"
 readonly ARM64_TRIVY_SHA="7844c3851b28470b6d7f0975fa0b3262c5b2272c9a54a91f522801bb8926f51f"
 
+# Official Open Containers Umoci rootless unpacker, used only to merge the
+# already hashed archive layers. It is not a container runtime and the merged
+# bundle is never executed.
+readonly UMOCI_VERSION="0.6.0"
+readonly AMD64_UMOCI_SHA="b51c267ec394499e42c6fde47f240b7b7dba57ea49df0b5acd304378b82a3b71"
+readonly ARM64_UMOCI_SHA="5cfd17f2e7a4bcf9ed67ea1b955ca893d200349b9ce6a3d3707dba415f458a1f"
+
 # Signed Alpine v3.24 APK payloads for the exact busybox-family patch release.
 readonly AMD64_BUSYBOX_APK_SHA="5aa726009dd00e4b0f07cc78b8ed7310c02dd628e2cc093cd8d2af577538b88b"
 readonly AMD64_BUSYBOX_BINSH_APK_SHA="d07c503fd58968b3246c37a03084f053e58aaa81e7317a89983e603e93c30b8b"
@@ -69,7 +79,7 @@ readonly NGINX_CONF="${REPO_ROOT}/frontend/nginx.conf"
 readonly PRODUCTION_IMAGES="${REPO_ROOT}/infra/security/production-images.mjs"
 
 usage() {
-  printf 'Usage: TRIVY_BIN=/absolute/path/to/trivy [CONTAINER_ENGINE=docker|podman] %s <nginx|postgres> <amd64|arm64>\n' "$0" >&2
+  printf 'Usage: TRIVY_BIN=/absolute/path/to/trivy UMOCI_BIN=/absolute/path/to/umoci [CONTAINER_ENGINE=docker|podman] %s <nginx|postgres> <amd64|arm64>\n' "$0" >&2
   exit 2
 }
 
@@ -140,6 +150,7 @@ case "$PLATFORM" in
         ;;
     esac
     TRIVY_EXPECTED_SHA="$AMD64_TRIVY_SHA"
+    UMOCI_EXPECTED_SHA="$AMD64_UMOCI_SHA"
     BUSYBOX_APK_SHA="$AMD64_BUSYBOX_APK_SHA"
     BUSYBOX_BINSH_APK_SHA="$AMD64_BUSYBOX_BINSH_APK_SHA"
     SSL_CLIENT_APK_SHA="$AMD64_SSL_CLIENT_APK_SHA"
@@ -156,6 +167,7 @@ case "$PLATFORM" in
         ;;
     esac
     TRIVY_EXPECTED_SHA="$ARM64_TRIVY_SHA"
+    UMOCI_EXPECTED_SHA="$ARM64_UMOCI_SHA"
     BUSYBOX_APK_SHA="$ARM64_BUSYBOX_APK_SHA"
     BUSYBOX_BINSH_APK_SHA="$ARM64_BUSYBOX_BINSH_APK_SHA"
     SSL_CLIENT_APK_SHA="$ARM64_SSL_CLIENT_APK_SHA"
@@ -205,8 +217,11 @@ fi
 for tool in sha256sum jq tar python3 mktemp stat find grep awk sed head id readlink tr seq sleep wc diff sort uname cut cp; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool not found: $tool"
 done
+[ -f "${SCRIPT_DIR}/archive_scan_rootfs.py" ] \
+  || fail "missing helper: archive_scan_rootfs.py"
 
 [ "$(uname -s)" = "Linux" ] || fail "verify-busybox.sh requires a Linux host"
+[ "$(id -u)" -ne 0 ] || fail "run verification as an unprivileged user"
 HOST_ARCH="$(normalize_arch "$(uname -m)" || true)"
 [ "$HOST_ARCH" = "$PLATFORM" ] \
   || fail "host architecture is ${HOST_ARCH:-unknown}, not native ${PLATFORM}; no emulation is used"
@@ -257,6 +272,15 @@ TRIVY_BIN="$(readlink -f -- "$TRIVY_BIN")"
   || fail "TRIVY_BIN checksum does not match the verified Trivy ${TRIVY_VERSION} binary for ${PLATFORM}"
 [ "$("$TRIVY_BIN" --version | awk '/^Version:/ {print $2; exit}')" = "$TRIVY_VERSION" ] \
   || fail "TRIVY_BIN is not Trivy ${TRIVY_VERSION}"
+
+[ -n "${UMOCI_BIN:-}" ] || fail "UMOCI_BIN is required (absolute path to a verified Umoci ${UMOCI_VERSION} binary)"
+[[ "$UMOCI_BIN" = /* ]] || fail "UMOCI_BIN must be an absolute path"
+[ -x "$UMOCI_BIN" ] || fail "UMOCI_BIN is not executable"
+UMOCI_BIN="$(readlink -f -- "$UMOCI_BIN")"
+[ "$(sha256sum -- "$UMOCI_BIN" | awk '{print $1}')" = "$UMOCI_EXPECTED_SHA" ] \
+  || fail "UMOCI_BIN checksum does not match the verified Umoci ${UMOCI_VERSION} binary for ${PLATFORM}"
+[ "$("$UMOCI_BIN" --version | awk '/^umoci version/ {print $3; exit}')" = "$UMOCI_VERSION" ] \
+  || fail "UMOCI_BIN is not Umoci ${UMOCI_VERSION}"
 
 # --- Disposable runner scratch ---------------------------------------------
 SCRATCH_ROOT="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
@@ -1024,128 +1048,85 @@ DB_META="${TRIVY_CACHE}/db/metadata.json"
 jq -e '.Version == 2 and (.UpdatedAt | type == "string" and length > 0)' "$DB_META" >/dev/null 2>&1 \
   || fail "Trivy vulnerability DB metadata is missing or malformed"
 
-# --- Independent merged-filesystem secret scan -----------------------------
+# --- Independent archive-derived merged-filesystem secret scan --------------
 # Trivy skips filesystem secret scanning for layers it infers as an image base,
-# so the merged candidate filesystem is scanned separately with `trivy rootfs`.
-# The export comes from a never-started container of the exact tested image, so
-# the scanner sees the complete merged tree with no base-layer shortcut. This
-# covers the merged filesystem only; it makes no claim about files that were
-# deleted in historical layers.
-printf 'verify-busybox: exporting the exact tested image and scanning the merged filesystem for secrets\n'
-EXPORT_CONTAINER="pto-busybox-verify-${IMAGE_NAME}-${PLATFORM}-${RUN_ID}-export"
-if "$ENGINE" container inspect "$EXPORT_CONTAINER" >/dev/null 2>&1; then
-  fail "container name already exists on this runner: ${EXPORT_CONTAINER}"
-fi
-claim_container_name "$EXPORT_CONTAINER"
-export_options=(--name "$EXPORT_CONTAINER" --network none --read-only --entrypoint /bin/false)
-if [ "$IMAGE_NAME" = "postgres" ]; then
-  export_options+=(--tmpfs /var/lib/postgresql/data:rw,mode=1777)
-fi
-"$ENGINE" create "${export_options[@]}" "$IMAGE_TAG" >"${LOGS}/export-create.log" 2>&1 \
-  || fail "unable to create the stopped export container for the tested image"
-capture_container_id "$EXPORT_CONTAINER"
-[ "$("$ENGINE" container inspect --format '{{.State.Status}}' "$EXPORT_CONTAINER" 2>/dev/null)" = created ] \
-  || fail "candidate export container is not in the never-started state"
-EXPORT_CONTAINER_IMAGE="$(normalize_id "$("$ENGINE" container inspect --format '{{.Image}}' "$EXPORT_CONTAINER" 2>/dev/null || true)")"
-[ "$EXPORT_CONTAINER_IMAGE" = "$CAND_ENGINE_IMAGE_ID" ] \
-  || fail "export container is not bound to the exact tested candidate image"
-EXPORT_TAR="${SCRATCH}/merged-export.tar"
-"$ENGINE" export --output "$EXPORT_TAR" "$EXPORT_CONTAINER" >"${LOGS}/export.log" 2>&1 \
-  || fail "unable to export the merged filesystem of the tested image"
-"$ENGINE" rm -f -v "$EXPORT_CONTAINER" >/dev/null 2>&1 \
-  || fail "unable to remove the stopped export container"
-[ -s "$EXPORT_TAR" ] || fail "merged filesystem export is empty"
+# so the merged candidate filesystem is reconstructed offline from the same
+# already hashed candidate.tar bytes and scanned separately with `trivy rootfs`.
+# No container is created and no engine export is used: a container runtime may
+# overlay /etc/hosts and /etc/hostname before an export, which would replace
+# inherited image bytes. The merge is delegated to the checksum-pinned official
+# Open Containers Umoci unpacker, which applies ordered Docker/OCI whiteout and
+# opaque semantics; the bundle is never executed. This covers the merged
+# filesystem only; it makes no claim about files that were deleted in historical
+# layers.
+printf 'verify-busybox: reconstructing the merged filesystem from the tested archive and scanning it for secrets\n'
+ARCHIVE_SCAN_ROOT="${SCRATCH}/archive-rootfs"
+ARCHIVE_MERGE_WORK="${SCRATCH}/archive-merge"
+ARCHIVE_MERGE_META="${SCRATCH}/archive-merge.json"
+mkdir -m 0700 "$ARCHIVE_SCAN_ROOT" "$ARCHIVE_MERGE_WORK"
+python3 -I "${SCRIPT_DIR}/archive_scan_rootfs.py" \
+  --archive "$ARCHIVE" \
+  --archive-sha256 "$ARCHIVE_SHA" \
+  --config-sha256 "$CAND_CONFIG_SHA" \
+  --platform "linux/${PLATFORM}" \
+  --umoci "$UMOCI_BIN" \
+  --umoci-sha256 "$UMOCI_EXPECTED_SHA" \
+  --workdir "$ARCHIVE_MERGE_WORK" \
+  --scan-root "$ARCHIVE_SCAN_ROOT" \
+  --metadata "$ARCHIVE_MERGE_META" \
+  --log "${LOGS}/archive-merge.log" \
+  || fail "unable to reconstruct the merged filesystem from the tested archive"
+[ -s "$ARCHIVE_MERGE_META" ] || fail "merged filesystem reconstruction produced no metadata"
+MERGE_LAYERS="$(jq -er '.layers' "$ARCHIVE_MERGE_META" 2>>"${LOGS}/jq.log")" \
+  || fail "merged filesystem metadata is invalid"
+MERGE_REGULAR_FILES="$(jq -er '.regularFiles' "$ARCHIVE_MERGE_META" 2>>"${LOGS}/jq.log")" \
+  || fail "merged filesystem metadata is invalid"
+MERGE_LINKS="$(jq -er '.linksNotMaterialized' "$ARCHIVE_MERGE_META" 2>>"${LOGS}/jq.log")" \
+  || fail "merged filesystem metadata is invalid"
+case "${MERGE_LAYERS}:${MERGE_REGULAR_FILES}:${MERGE_LINKS}" in
+  *[!0-9:]*) fail "merged filesystem metadata is not numeric" ;;
+esac
+[ "$MERGE_LAYERS" -ge 1 ] || fail "merged filesystem reconstruction reported no layers"
+[ "$MERGE_REGULAR_FILES" -ge 1 ] || fail "merged filesystem reconstruction reported no regular files"
+jq -e '.configShaVerified == true and .diffIdsVerified == true
+       and .anchors.etcHosts == true and .anchors.etcHostname == true' \
+  "$ARCHIVE_MERGE_META" >/dev/null 2>>"${LOGS}/jq.log" \
+  || fail "archive-derived config, DiffID or inherited anchor verification did not pass"
 
-EXPORT_ROOT="${SCRATCH}/merged-rootfs"
-mkdir -m 0700 "$EXPORT_ROOT"
-# Materialize regular content (including in-archive hardlink aliases), never
-# links, devices or archive-supplied ownership/modes. No host link is followed,
-# even during the binding checks below.
-counts="$(python3 -I - "$EXPORT_TAR" "$EXPORT_ROOT" 2>"${LOGS}/extract.log" <<'ROOTFS_FILES'
-from pathlib import Path, PurePosixPath
-from shutil import copyfileobj
-import sys
-import tarfile
-
-def safe_path(name):
-    path = PurePosixPath(name)
-    if path.is_absolute() or ".." in path.parts or any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
-        raise ValueError("unsafe rootfs member name")
-    return path
-
-root = Path(sys.argv[2])
-files = links = 0
-with tarfile.open(sys.argv[1], "r:*") as archive:
-    entries = {}
-    for member in archive:
-        path = safe_path(member.name)
-        if path in entries or (not path.parts and not member.isdir()):
-            raise ValueError("duplicate or invalid rootfs member")
-        if not (member.isdir() or member.issym() or member.islnk() or member.isreg()):
-            raise ValueError("unsupported rootfs member type")
-        entries[path] = member
-
-    for path, member in entries.items():
-        if member.isdir():
-            continue
-        if member.issym():
-            links += 1
-            continue
-        visited = {path}
-        while member.islnk():
-            target = safe_path(member.linkname)
-            if target not in entries or target in visited:
-                raise ValueError("invalid rootfs hardlink")
-            visited.add(target)
-            member = entries[target]
-        if not member.isreg():
-            raise ValueError("rootfs hardlink does not target a regular member")
-        destination = root.joinpath(*path.parts)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with archive.extractfile(member) as source, destination.open("xb") as output:
-            copyfileobj(source, output)
-        files += 1
-if not files:
-    raise ValueError("empty rootfs")
-print(files, links)
-ROOTFS_FILES
-)" \
-  || fail "unable to extract the merged filesystem into private scratch"
-[[ "$counts" =~ ^[1-9][0-9]*\ [0-9]+$ ]] || fail "invalid merged filesystem inventory"
-read -r EXPORT_REGULAR_FILES EXPORT_SYMLINKS <<<"$counts"
-
-# Inventory-aware binding: the exported tree must be the tested candidate, with
-# files inherited from the immutable child present as well.
+# Inventory-aware binding: the reconstructed tree must be the tested candidate,
+# with files inherited from the immutable child present as well.
 for required in bin/busybox etc/alpine-release etc/apk/world etc/apk/repositories; do
-  [ -f "${EXPORT_ROOT}/${required}" ] \
+  [ -f "${ARCHIVE_SCAN_ROOT}/${required}" ] \
     || fail "merged filesystem is missing an expected candidate file"
 done
 case "$IMAGE_NAME" in
   nginx)
     for required in usr/sbin/nginx docker-entrypoint.sh; do
-      [ -e "${EXPORT_ROOT}/${required}" ] \
+      [ -f "${ARCHIVE_SCAN_ROOT}/${required}" ] \
         || fail "merged filesystem is missing an expected inherited base file"
     done
     ;;
   postgres)
     for required in usr/local/bin/gosu usr/local/bin/postgres; do
-      [ -e "${EXPORT_ROOT}/${required}" ] \
+      [ -f "${ARCHIVE_SCAN_ROOT}/${required}" ] \
         || fail "merged filesystem is missing an expected inherited base file"
     done
     ;;
 esac
-EXPORTED_ALPINE="$(tr -d '\r\n' <"${EXPORT_ROOT}/etc/alpine-release")"
-[ "$EXPORTED_ALPINE" = "$ALPINE_VERSION" ] || fail "merged filesystem is not Alpine ${ALPINE_VERSION}"
+MERGED_ALPINE="$(tr -d '\r\n' <"${ARCHIVE_SCAN_ROOT}/etc/alpine-release")"
+[ "$MERGED_ALPINE" = "$ALPINE_VERSION" ] || fail "merged filesystem is not Alpine ${ALPINE_VERSION}"
 IMAGE_BUSYBOX_SHA="$(run_sh "$IMAGE_TAG" 'sha256sum /bin/busybox' | awk '{print $1}')" \
   || fail "unable to read the candidate busybox payload digest"
-EXPORTED_BUSYBOX_SHA="$(sha256sum -- "${EXPORT_ROOT}/bin/busybox" | awk '{print $1}')"
-[ "$EXPORTED_BUSYBOX_SHA" = "$IMAGE_BUSYBOX_SHA" ] \
+MERGED_BUSYBOX_SHA="$(sha256sum -- "${ARCHIVE_SCAN_ROOT}/bin/busybox" | awk '{print $1}')"
+[ "$MERGED_BUSYBOX_SHA" = "$IMAGE_BUSYBOX_SHA" ] \
   || fail "merged filesystem busybox payload does not match the tested image"
 BASE_WORLD_SHA="$(run_sh "$BASE_CHILD_REF" 'sha256sum /etc/apk/world' | awk '{print $1}')" \
   || fail "unable to read the immutable child apk world digest"
-EXPORTED_WORLD_SHA="$(sha256sum -- "${EXPORT_ROOT}/etc/apk/world" | awk '{print $1}')"
-[ "$EXPORTED_WORLD_SHA" = "$BASE_WORLD_SHA" ] \
+MERGED_WORLD_SHA="$(sha256sum -- "${ARCHIVE_SCAN_ROOT}/etc/apk/world" | awk '{print $1}')"
+[ "$MERGED_WORLD_SHA" = "$BASE_WORLD_SHA" ] \
   || fail "merged filesystem apk world does not match the verified immutable child"
+[ -z "$(find "$ARCHIVE_SCAN_ROOT" -type l -print -quit)" ] \
+  || fail "merged filesystem scan tree contains a link"
 
 ROOTFS_RAW="${SCRATCH}/trivy-rootfs-raw.json"
 (
@@ -1163,7 +1144,7 @@ ROOTFS_RAW="${SCRATCH}/trivy-rootfs-raw.json"
       --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
       --ignorefile '' --ignore-policy '' --ignore-status '' --vex '' --skip-vex-repo-update \
       --exit-code 0 --no-progress \
-      --format json --output "$ROOTFS_RAW" "$EXPORT_ROOT" >"${LOGS}/trivy-rootfs.log" 2>&1
+      --format json --output "$ROOTFS_RAW" "$ARCHIVE_SCAN_ROOT" >"${LOGS}/trivy-rootfs.log" 2>&1
 ) || fail "the merged filesystem secret scan did not complete"
 
 [ -s "$ROOTFS_RAW" ] || fail "Trivy produced no merged filesystem report"
@@ -1225,7 +1206,7 @@ summary() {
   printf 'base config digest (archive config bytes): sha256:%s\n' "$BASE_CONFIG_SHA_ACTUAL"
   printf 'candidate config digest (archive config bytes): sha256:%s\n' "$CAND_CONFIG_SHA"
   printf 'candidate archive sha256: %s\n' "$ARCHIVE_SHA"
-  printf 'local engine identity (run/export only): base %s, candidate %s\n' \
+  printf 'local engine identity (local only, not a digest proof): base %s, candidate %s\n' \
     "$BASE_ENGINE_IMAGE_ID" "$CAND_ENGINE_IMAGE_ID"
   printf 'alpine: %s\n' "$CAND_ALPINE"
   printf 'runtime: %s %s\n' "$IMAGE_NAME" "$CAND_RUNTIME_VERSION"
@@ -1237,8 +1218,8 @@ summary() {
   printf 'runtime checks: %s\n' "$RUNTIME_CHECKS"
   printf 'trivy archive scan: %s (binary sha256 %s); vulnerabilities by severity: %s; fixable HIGH/CRITICAL: %s; archive secret findings (any severity): %s; alpine packages reported: %s\n' \
     "$TRIVY_VERSION" "$TRIVY_EXPECTED_SHA" "$SEVERITY_JSON" "$BLOCKING_FIXABLE" "$TOTAL_SECRETS" "$SCAN_PKG_COUNT"
-  printf 'trivy merged filesystem secret scan: trivy rootfs --scanners secret over the merged candidate filesystem exported from a never-started container of the exact tested candidate image (regular files: %s; symlinks not materialized: %s); secret findings (any severity): %s; merged filesystem only, no claim about files deleted in historical layers\n' \
-    "$EXPORT_REGULAR_FILES" "$EXPORT_SYMLINKS" "$ROOTFS_SECRETS"
+  printf 'trivy merged filesystem secret scan: trivy rootfs --scanners secret over the merged candidate filesystem reconstructed offline from the tested archive bytes with Umoci %s (layers: %s; regular files: %s; links not materialized: %s); secret findings (any severity): %s; archive derived; both inherited digest comparisons passed; merged filesystem only, no claim about files deleted in historical layers\n' \
+    "$UMOCI_VERSION" "$MERGE_LAYERS" "$MERGE_REGULAR_FILES" "$MERGE_LINKS" "$ROOTFS_SECRETS"
   printf 'combined secret findings (archive scan + merged filesystem scan): %s\n' "$COMBINED_SECRETS"
   printf 'disposal: owned containers=%s, owned test images=%s, scratch evidence removed; absence verified before this summary\n' \
     "$OWNED_CONTAINER_COUNT" "$OWNED_IMAGE_COUNT"
