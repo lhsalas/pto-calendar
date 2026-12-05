@@ -296,3 +296,28 @@ diagnosis and is not part of the publication set.
 - This change does not modify compose files, workflows, the security scan
   policy, GHCR publication, or deployment; those remain owned by the
   integrator.
+
+## BusyBox candidate proof (verification only)
+
+[#339](https://github.com/lhsalas/pto-calendar/issues/339) adds a separate
+pull-request proof for Nginx and PostgreSQL candidates. Each is checked on
+native AMD64 (`ubuntu-24.04`) and native ARM64 (`ubuntu-24.04-arm`) with Docker.
+Only sanitized proof summaries are emitted; no raw reports or images are
+uploaded. This proof does not change image pins, authorize production use or
+publication, or close [#247](https://github.com/lhsalas/pto-calendar/issues/247).
+The existing publication workflow is unchanged.
+
+For a local rerun, use native Linux AMD64 with Podman, the Node version in
+`.nvmrc`, `jq`, Python 3, standard Linux tools, and network access to the public base
+images, signed Alpine packages, and fresh Trivy advisory data. Verify the
+Trivy 0.76.2 release archive against the AMD64 SHA-256 in the proof workflow
+before extracting its binary. From the repository root:
+
+```sh
+TRIVY_BIN=/absolute/path/to/verified/trivy CONTAINER_ENGINE=podman \
+  bash infra/runtime-base-images/verify-busybox.sh nginx amd64
+TRIVY_BIN=/absolute/path/to/verified/trivy CONTAINER_ENGINE=podman \
+  bash infra/runtime-base-images/verify-busybox.sh postgres amd64
+```
+
+Local AMD64 results do not substitute for either native ARM64 job.
