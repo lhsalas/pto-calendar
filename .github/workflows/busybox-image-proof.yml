@@ -1,0 +1,89 @@
+name: Verify BusyBox image candidates
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/busybox-image-proof.yml'
+      - 'infra/runtime-base-images/verify-busybox.sh'
+      - 'infra/runtime-base-images/archive_scan_rootfs.py'
+      - 'infra/runtime-base-images/test_archive_scan_rootfs.py'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: BusyBox proof (${{ matrix.kind }}, ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [nginx, postgres]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            asset: trivy_0.76.2_Linux-64bit.tar.gz
+            sha256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+            umoci_sha256: b51c267ec394499e42c6fde47f240b7b7dba57ea49df0b5acd304378b82a3b71
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            asset: trivy_0.76.2_Linux-ARM64.tar.gz
+            sha256: ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+            umoci_sha256: 5cfd17f2e7a4bcf9ed67ea1b955ca893d200349b9ce6a3d3707dba415f458a1f
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.nvmrc'
+          package-manager-cache: false
+      - name: Install checksum-verified Trivy 0.76.2
+        timeout-minutes: 5
+        shell: bash
+        env:
+          TRIVY_ASSET: ${{ matrix.asset }}
+          TRIVY_SHA: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/trivy-bin"
+          cd "$RUNNER_TEMP/trivy-bin"
+          curl --fail --silent --show-error --location --proto '=https' \
+            --proto-redir '=https' --max-time 90 --retry 3 \
+            "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/$TRIVY_ASSET" -o "$TRIVY_ASSET"
+          printf '%s  %s\n' "$TRIVY_SHA" "$TRIVY_ASSET" | sha256sum --check --strict
+          tar -xzf "$TRIVY_ASSET" -- trivy
+          rm -- "$TRIVY_ASSET"
+      - name: Install checksum-verified Umoci 0.6.0
+        timeout-minutes: 5
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          UMOCI_SHA: ${{ matrix.umoci_sha256 }}
+        run: |
+          set -euo pipefail
+          case "$ARCH" in amd64|arm64) ;; *) exit 1 ;; esac
+          umask 077
+          mkdir "$RUNNER_TEMP/umoci-bin"
+          cd "$RUNNER_TEMP/umoci-bin"
+          curl --fail --silent --show-error --location --proto '=https' \
+            --proto-redir '=https' --max-time 90 --retry 3 \
+            "https://github.com/opencontainers/umoci/releases/download/v0.6.0/umoci.linux.$ARCH" -o umoci
+          printf '%s  %s\n' "$UMOCI_SHA" umoci | sha256sum --check --strict
+          chmod 700 umoci
+      - name: Verify the native BusyBox candidate
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          case "$KIND" in nginx|postgres) ;; *) exit 1 ;; esac
+          case "$ARCH" in amd64|arm64) ;; *) exit 1 ;; esac
+          export UMOCI_BIN="$RUNNER_TEMP/umoci-bin/umoci"
+          python3 infra/runtime-base-images/test_archive_scan_rootfs.py
+          TRIVY_BIN="$RUNNER_TEMP/trivy-bin/trivy" CONTAINER_ENGINE=docker \
+            bash infra/runtime-base-images/verify-busybox.sh "$KIND" "$ARCH"
