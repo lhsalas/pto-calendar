@@ -31,7 +31,10 @@ const normalizeExpression = (value) => value.replace(/\s+/g, ' ').trim();
 // #334: pin the full exception expression. No other route or environment
 // toggle can opt out; both ref checks prevent a tag from matching the PR route.
 const PR_ONLY_GUARD = `
+  !cancelled() &&
   !(
+  needs.security-route.result == 'success' &&
+  needs.security-route.outputs.skip == 'true' &&
   github.repository == 'lhsalas/pto-calendar' &&
   github.event_name == 'pull_request' &&
   github.ref_type == 'branch' &&
@@ -240,6 +243,7 @@ test('all eleven original CI jobs and the full scanning procedure remain', () =>
     'test-frontend',
     'build',
     'deployment-config',
+    'security-route',
     'security',
     'e2e',
     'docker-smoke',
@@ -262,12 +266,13 @@ test('all eleven original CI jobs and the full scanning procedure remain', () =>
     6,
     'the unchanged scanner steps must remain the only Security scan steps',
   );
-  assert.doesNotMatch(security, /^ {4}(?:needs|outputs|env|continue-on-error)\s*:/m);
+  assert.deepEqual(security.match(/^ {4}needs:.*$/gm), ['    needs: security-route']);
+  assert.doesNotMatch(security, /^ {4}(?:outputs|env|continue-on-error)\s*:/m);
   assert.doesNotMatch(security, /waive_security_scan|PTO_SOURCE_DELIVERY|source-scan-waiver/i);
   assert.match(ci, /^on:\n  pull_request:\n/m);
   assert.match(ci, /^  push:\n    branches: \[master\]\n    tags: \['v\*\.\*\.\*'\]$/m);
   assert.match(ci, /^  schedule:\n    - cron: '30 6 \* \* 1'$/m);
-  assert.doesNotMatch(prOnlyGuard(ci), /needs\.|steps\.|outputs\.|secrets\.|env\.|vars\./);
+  assert.doesNotMatch(prOnlyGuard(ci), /steps\.|secrets\.|env\.|vars\./);
 });
 
 test('tag refs always run the whole Security scan, including malformed tag metadata', () => {
@@ -289,9 +294,73 @@ test('every push, schedule, and future non-PR event still scans', () => {
 
 test('the PR waiver is canonical-repository only and does not depend on the PR payload', () => {
   const guard = prOnlyGuard();
-  assert.match(guard, /^!\( github\.repository == 'lhsalas\/pto-calendar' && /);
+  assert.match(guard, /github\.repository == 'lhsalas\/pto-calendar' && /);
   // It must also work with an empty payload for a PR from a fork to this repo.
   assert.doesNotMatch(guard, /github\.event\.|github\.(?:head|base)_ref/);
+});
+
+test('failed, skipped or empty route validation cannot opt out of the scan', () => {
+  assert.match(
+    prOnlyGuard(),
+    /^!cancelled\(\) && !\( needs\.security-route\.result == 'success' && needs\.security-route\.outputs\.skip == 'true' && /,
+  );
+});
+
+test('the permissionless route step recognizes only exact numeric PR merge refs', (t) => {
+  const ci = readFileSync(ciWorkflow, 'utf8');
+  const route = ci.split('\n  security-route:\n')[1].split('\n  security:\n')[0];
+  assert.match(route, /^ {4}permissions: \{\}$/m);
+  assert.match(route, /^ {4}outputs:\n {6}skip: \$\{\{ steps\.classify\.outputs\.skip \}\}$/m);
+  assert.doesNotMatch(route, /uses:|github\.event\.|GH_TOKEN|GITHUB_TOKEN|secrets\./);
+  assert.doesNotMatch(route, /^ {4}(?:if|needs):/m);
+  const script = /^ {8}run: \|\n((?: {10}.*\n)+)/m.exec(route)?.[1];
+  assert.ok(script, 'the route step must use explicit shell validation');
+  const directory = mkdtempSync(join(tmpdir(), 'scan-route-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const output = join(directory, 'output');
+  const pr = {
+    PATH: '/usr/bin:/bin',
+    HOME: directory,
+    GITHUB_OUTPUT: output,
+    GITHUB_REPOSITORY: 'lhsalas/pto-calendar',
+    GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_REF_TYPE: 'branch',
+    GITHUB_REF: 'refs/pull/335/merge',
+  };
+  const cases = [
+    ['valid PR without payload, including forks', {}, true],
+    ['another positive PR number', { GITHUB_REF: 'refs/pull/1/merge' }, true],
+    ['empty ref', { GITHUB_REF: '' }, false],
+    ['nonnumeric PR ref', { GITHUB_REF: 'refs/pull/not-a-number/merge' }, false],
+    ['extra segment', { GITHUB_REF: 'refs/pull/123/extra/merge' }, false],
+    ['empty number', { GITHUB_REF: 'refs/pull//merge' }, false],
+    ['zero', { GITHUB_REF: 'refs/pull/0/merge' }, false],
+    ['leading zero', { GITHUB_REF: 'refs/pull/0335/merge' }, false],
+    ['wrong case', { GITHUB_REF: 'REFS/PULL/335/MERGE' }, false],
+    ['non-merge ref', { GITHUB_REF: 'refs/pull/335/head' }, false],
+    ['tag ref', { GITHUB_REF: 'refs/tags/v1.2.3' }, false],
+    ['tag type', { GITHUB_REF_TYPE: 'tag' }, false],
+    ['missing ref type', { GITHUB_REF_TYPE: '' }, false],
+    ['missing event', { GITHUB_EVENT_NAME: '' }, false],
+    ['push', { GITHUB_EVENT_NAME: 'push' }, false],
+    ['schedule', { GITHUB_EVENT_NAME: 'schedule' }, false],
+    ['PR target event', { GITHUB_EVENT_NAME: 'pull_request_target' }, false],
+    ['noncanonical repo', { GITHUB_REPOSITORY: 'fork/pto-calendar' }, false],
+  ];
+  for (const [name, overrides, expected] of cases) {
+    writeFileSync(output, '');
+    const result = spawnSync(
+      'bash',
+      ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
+      {
+        env: { ...pr, ...overrides },
+        encoding: 'utf8',
+      },
+    );
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    assert.equal(readFileSync(output, 'utf8'), `skip=${expected}\n`, name);
+  }
 });
 
 test('missing or unrecognized branch types and non-merge refs still scan', () => {

@@ -902,15 +902,18 @@ creation. Existing overlap, audit and browser compatibility cases remain.
 PR checks `lint`, `typecheck`, `test-backend-unit`, `test-backend-integration`,
 `test-frontend`, `build`, `deployment-config`, `e2e`, `docker-smoke`, and
 `coverage-gate` must pass before merge to `master`, as must all other
-reported checks, including CodeQL. The full eleven-job CI still runs on
-`master` pushes, release tags, and Mondays. OCI release verification still
-requires that `Security scan` passed on the exact release commit.
+reported checks, including CodeQL and `Verify Security scan route`. All
+eleven original CI jobs still run on `master` pushes, release tags, and Mondays.
+OCI release verification still requires `Security scan` to pass on the exact
+release commit.
 
 **PR-only Security scan waiver (#334 / PR #335).** The owner authorized
 skipping only `jobs.security` (`Security scan` in `.github/workflows/ci.yml`)
 in `lhsalas/pto-calendar` on pull requests going forward, starting with #335,
 to allow source merges while surfacing findings in the Friday report. The
-verified failure on #335 before this change was the same 35 HIGH image findings
+permissionless route job requires a positive numeric PR merge ref; missing,
+malformed, or failed validation leaves the scan on.
+The verified failure on #335 before this change was the same 35 HIGH image findings
 tracked in #247; the npm audit and CodeQL passed. No finding is excluded.
 A skip produces no scan evidence for that PR and must not be called a pass.
 No expiry or restoration condition was set; loss of this pre-merge scan
