@@ -638,7 +638,7 @@ Jobs (run in order, with `needs:` dependencies):
 | 7 | `deployment-config` | ubuntu-latest | lint, typecheck | validate OCI Compose/Caddy headers, deployment scripts, workflow guards, retirement isolation, supply-chain pins, and the Node.js runtime baseline |
 | 8 | `security` | ubuntu-latest | — | audit the locked npm graphs, scan the pinned production base images for OS and runtime vulnerabilities |
 | 9 | `e2e` | ubuntu-latest + postgres service | build | playwright install, playwright test, upload trace/video on failure |
-| 10 | `docker-smoke` | ubuntu-latest | build | start the all-in-one compose stack, poll `/health`, assert the images run the supported Node.js baseline, login + validate auto-seeded holidays + validate the seed endpoint, tear down with `-v` |
+| 10 | `docker-smoke` | ubuntu-24.04-arm | build | verify Node and Alpine package versions in each stage, start the all-in-one Compose stack, check health, sign in, verify seed data and reseeding, tear down with `-v` |
 | 11 | `coverage-gate` | ubuntu-latest | 3, 4, 5 | check the integration/frontend/api-client/agent-auth/CLI/MCP reports; test the coverage-gate parser; enforce the 95% workspace floor; publish the coverage table in the job summary and post the same text as a PR comment |
 
 The `build` job runs `npm run agent:pack:check` after `npm run build`. The
@@ -662,32 +662,31 @@ floors.
 ### 10.1a Node.js runtime baseline
 
 `.nvmrc` is the single source of truth for the supported Node.js runtime. It
-pins one 24.x patch level, and the same value is used by:
+pins a release on the Node.js LTS line, and the same value is used by:
 
 - `actions/setup-node` in every workflow, via `node-version-file: '.nvmrc'`, so
-  a cached runner can never silently fall back to an older 24.x patch level;
-- the version in the `ghcr.io/lhsalas/pto-calendar-node` image tag in
+  a cached runner can never silently fall back to an older release;
+- the version in the Docker Official Node Alpine image tag in
   `backend/Dockerfile` and `frontend/Dockerfile`, pinned by digest;
 - the `engines.node` floor in the root `package.json` and root lockfile metadata.
 
 `npm run node:baseline:check` (`infra/tests/node-baseline.test.mjs`) asserts
-these stay in sync and that the pinned version is at least **24.23.0**. Its
+these stay in sync and that the pinned version is at least **26.14.0**. Its
 daemon-free runtime-checker regression tests reject older/newer
 patches, other majors, malformed versions and a floor override.
 
-The Docker smoke job builds, exports and executes `backend:build`,
+The native ARM64 Docker smoke job builds and executes `backend:build`,
 `frontend:build` and `backend:runtime` from the actual Dockerfiles, then runs
 `infra/tests/node-runtime-check.mjs` with an exact `.nvmrc` match. Backend build
 is also the all-in-one migration/production bootstrap target; backend runtime
-is the production migration/API target. It retains the all-in-one backend and
-migration service probes and application smoke. The final nginx image is not
-misrepresented as a Node runtime. These checks validate executed artifacts,
-not only tags or image-config environment metadata; they use the CI runner's
-native platform, while the production base security scan remains linux/arm64.
+is the production migration/API target. Each Node stage installs the signed
+Alpine OpenSSL and BusyBox fixes before it builds the app. The job also checks
+the all-in-one backend and migration services. The security job scans the
+pinned upstream image on `linux/arm64`.
 
 Bump `.nvmrc`, the `MINIMUM_SUPPORTED_VERSION` constant in
 `infra/tests/node-version.mjs`, root engine/lock metadata and the container
-digests together whenever a newer 24.x security release ships. Preserve exact
+digests together whenever a newer LTS release is adopted. Preserve exact
 alignment; a newer or other-major container runtime must not silently pass.
 
 ### 10.1b Workspace coverage floor (#313)
@@ -1108,7 +1107,7 @@ GitHub Actions updates. Dependabot never publishes a release and never edits a
 digest or an action pin on its own: the pipeline still requires images to be
 pinned by digest and release actions to be pinned to a commit SHA.
 
-The Node.js runtime stays on the latest LTS line, which is 24.x at the moment.
+The Node.js runtime uses the 26.x LTS line.
 The patch level is pinned in `.nvmrc`, the container base image tag has to
 match it, and `@types/node` is held to the same major. Dependabot may propose
 a rebuild of the same image tag and a patch or minor update inside the LTS

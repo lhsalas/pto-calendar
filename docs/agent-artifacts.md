@@ -18,7 +18,7 @@ historical or future version.
 
 ## Runtime floor
 
-- Node.js `>=24.23.0` (`.nvmrc` pins `24.23.0`; the root and workspace
+- Node.js `>=26.14.0` (`.nvmrc` pins `26.14.0`; the root and workspace
   manifests declare the floor). The pack and smoke entries refuse an older
   runtime.
 - npm `>=10.0.0` from the Node toolchain (validated with npm `11.19.1`).

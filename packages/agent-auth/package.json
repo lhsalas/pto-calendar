@@ -6,7 +6,7 @@
   "description": "Local origin-bound credential profiles for PTO agent adapters",
   "license": "UNLICENSED",
   "engines": {
-    "node": ">=24.23.0",
+    "node": ">=26.14.0",
     "npm": ">=10.0.0"
   },
   "main": "./dist/index.js",
@@ -33,7 +33,7 @@
     "format:check": "prettier --ignore-path ../../.gitignore --check \"**/*.{ts,js,json,md}\""
   },
   "devDependencies": {
-    "@types/node": "^24.19.4",
+    "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",

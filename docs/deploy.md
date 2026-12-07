@@ -21,11 +21,14 @@ the existing Firebase-to-OCI redirect.
 
 ### Node.js runtime baseline
 
-The supported Node.js version is **24.23.0**. `.nvmrc` determines the Node
+The supported Node.js version is **26.14.0**. `.nvmrc` determines the Node
 version in the container base image tag, CI runtime, and `engines.node`
-floor. `backend/Dockerfile` and `frontend/Dockerfile` pin the same verified
-`ghcr.io/lhsalas/pto-calendar-node` image by digest. The image uses the official
-Node 24.23.0 Alpine base and the separately patched Alpine OpenSSL libraries.
+floor. `backend/Dockerfile` and `frontend/Dockerfile` pin the same Docker
+Official Node 26 Alpine index by digest. Each Node stage installs the signed
+Alpine OpenSSL and BusyBox fixes using
+`infra/runtime-base-images/install-node-alpine-fixes.sh`. The security job
+scans the pinned upstream base, and Docker smoke builds and checks the actual
+application images on native ARM64.
 
 The [temporary image-risk policy (#273)](image-risk-acceptance.md) expires
 2026-12-15; it is accepted risk, **not remediation**, and #247 remains
@@ -33,12 +36,14 @@ open/high priority. Any replacement digest requires its own scan and explicit
 policy review rather than inheriting acceptance. The dated [#248 review](node-security-review-2026-11-15.md)
 records the retired 24.22.3 pin and does not authorize its successor.
 
-When a new Node.js 24.x security release ships, update together:
+Update these pins together for a new Node.js LTS release.
 
 1. `.nvmrc`.
 2. `MINIMUM_SUPPORTED_VERSION` in `infra/tests/node-version.mjs`.
 3. The `FROM` digest in `backend/Dockerfile` and `frontend/Dockerfile`.
-4. The `engines.node` floor in the root `package.json` and root lockfile metadata.
+4. The `engines.node` floor in the root and agent workspace manifests and lockfile.
+5. For an LTS major upgrade, `SUPPORTED_MAJOR`, the `@types/node` versions, and
+   the Dependabot rule for the Node types.
 
 `npm run node:baseline:check` fails when these drift, and the Docker smoke
 job exports and executes both Node builder stages and the backend runtime,
@@ -47,9 +52,9 @@ all-in-one migrations and production bootstrap; production migrations use the
 runtime stage. The final frontend image is nginx and contains no Node runtime.
 
 For current immutable pins and evidence, see [the image-risk policy](image-risk-acceptance.md).
-The image-build workflow runs separate native AMD64 and ARM64 verification before
-pushing an image. It never deploys; a build or registry hash alone cannot authorize
-release. The unchanged normal CI scan must pass on the exact source and pins.
+The custom base-image publisher verifies native AMD64 and ARM64 before upload.
+Production release verification requires a successful security scan for the
+exact release source and image pins.
 
 ### Compute and storage
 

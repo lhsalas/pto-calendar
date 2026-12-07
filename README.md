@@ -166,6 +166,10 @@ All 16 tracked enhancements (8 frontend issues #18–#26 and 8 backend hardening
 
 ## Getting Started
 
+Use Node.js 26.14.0 LTS for local development. Run `nvm install` and `nvm use`
+from the repository root to select the version in `.nvmrc`. The official
+Linux binaries require `libatomic` (`libatomic1` on Debian and Ubuntu).
+
 ```bash
 npm install
 npm run db:up

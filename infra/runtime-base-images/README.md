@@ -1,5 +1,9 @@
 # PTO Calendar runtime base images (OpenSSL remediation)
 
+The app's Node 26 stages use the Docker Official Alpine index and run
+`install-node-alpine-fixes.sh` during the application build. The standalone
+Node recipe below records the earlier published Node 24 base.
+
 Build/test source for native-architecture Nginx and Node.js runtime base
 images patched for `CVE-2026-124709`. This directory deliberately performs
 **no publishing, registry login/push, deployment, compose/policy edit, scanner

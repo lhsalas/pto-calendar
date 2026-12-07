@@ -41,15 +41,11 @@ updates:
       - dependency-name: js-yaml
         update-types:
           - version-update:semver-major
-      # The Node.js type definitions have to match the runtime major, and the
-      # runtime stays on the latest LTS line (24.x for now). Dependabot
-      # otherwise proposes the current release line, which is not an LTS
-      # release. Anything from 25 upwards is ignored; patch and minor updates
-      # inside 24.x keep flowing. Remove this rule when the runtime moves to
-      # the next LTS line.
+      # Keep the Node.js types on the runtime's 26.x line. Update this bound
+      # when upgrading the pinned runtime to the next LTS major.
       - dependency-name: '@types/node'
         versions:
-          - '>=25'
+          - '>=27'
 
   - package-ecosystem: docker
     directory: '/backend'
@@ -64,7 +60,7 @@ updates:
         patterns:
           - '*'
     ignore:
-      # The Node.js runtime stays on the latest LTS line, which is 24.x at the
+      # The Node.js runtime stays on the latest LTS line, which is 26.x at the
       # moment. The patch level is pinned in `.nvmrc` and the base image tag
       # has to match it, so Dependabot may only propose a rebuild of the same
       # tag. Moving to another major is a deliberate change, not an update,
@@ -86,7 +82,7 @@ updates:
         patterns:
           - '*'
     ignore:
-      # The Node.js runtime stays on the latest LTS line, which is 24.x at the
+      # The Node.js runtime stays on the latest LTS line, which is 26.x at the
       # moment. The patch level is pinned in `.nvmrc` and the base image tag
       # has to match it, so Dependabot may only propose a rebuild of the same
       # tag. Moving to another major is a deliberate change, not an update,
@@ -120,7 +116,7 @@ updates:
       - dependency-name: postgres
         update-types:
           - version-update:semver-major
-      # The Node.js runtime stays on the latest LTS line, which is 24.x at the
+      # The Node.js runtime stays on the latest LTS line, which is 26.x at the
       # moment. The patch level is pinned in `.nvmrc` and the base image tag
       # has to match it, so Dependabot may only propose a rebuild of the same
       # tag. Moving to another major is a deliberate change, not an update,
