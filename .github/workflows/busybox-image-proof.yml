@@ -4,14 +4,37 @@ on:
   pull_request:
     paths:
       - '.github/workflows/busybox-image-proof.yml'
+      - '.github/workflows/production-base-images.yml'
       - 'infra/runtime-base-images/verify-busybox.sh'
       - 'infra/runtime-base-images/archive_scan_rootfs.py'
       - 'infra/runtime-base-images/test_archive_scan_rootfs.py'
+      - 'infra/tests/production-base-images-workflow.test.mjs'
+      - 'infra/tests/busybox-export-destination.test.mjs'
 
 permissions:
   contents: read
 
 jobs:
+  workflow-guard:
+    name: Production base-image workflow guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.nvmrc'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - name: Check the dynamic matrix shape and every plan selection
+        run: node --test infra/tests/production-base-images-workflow.test.mjs
+      - name: Check the hand-off destination contract and the commit point
+        run: node --test infra/tests/busybox-export-destination.test.mjs
+
   verify:
     name: BusyBox proof (${{ matrix.kind }}, ${{ matrix.arch }})
     strategy:
@@ -87,3 +110,63 @@ jobs:
           python3 infra/runtime-base-images/test_archive_scan_rootfs.py
           TRIVY_BIN="$RUNNER_TEMP/trivy-bin/trivy" CONTAINER_ENGINE=docker \
             bash infra/runtime-base-images/verify-busybox.sh "$KIND" "$ARCH"
+      - name: Verify the publisher hand-off and the pre-credential archive acceptance
+        shell: bash
+        env:
+          KIND: ${{ matrix.kind }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          umask 077
+          case "$KIND" in nginx|postgres) ;; *) exit 1 ;; esac
+          case "$ARCH" in amd64|arm64) ;; *) exit 1 ;; esac
+          export UMOCI_BIN="$RUNNER_TEMP/umoci-bin/umoci"
+          export TRIVY_BIN="$RUNNER_TEMP/trivy-bin/trivy"
+          export PTO_BUSYBOX_EXPORT_DIR="$RUNNER_TEMP/verified"
+          python3 infra/runtime-base-images/test_archive_scan_rootfs.py
+          CONTAINER_ENGINE=docker bash infra/runtime-base-images/verify-busybox.sh "$KIND" "$ARCH"
+
+          # The controlled publisher's own "verify archives before obtaining
+          # registry credentials" acceptance, exercised on native Docker with no
+          # registry credentials, no login and no push.
+          cd "$PTO_BUSYBOX_EXPORT_DIR"
+          test -s verification.json
+          checksum=$(sha256sum image.tar)
+          [[ $(cat SHA256SUMS) == "$checksum" ]]
+          archive_sha=${checksum%% *}
+          verified="pto-$KIND-verified:$ARCH"
+          case "$KIND" in
+            postgres) version=16.16 ;;
+            nginx) version=1.30.8 ;;
+            *) exit 1 ;;
+          esac
+          jq -e --arg arch "$ARCH" --arg tag "$verified" --arg sha "$archive_sha" \
+            --arg kind "$KIND" --arg version "$version" '
+            .status == "passed" and .nativeArchitecture.verified == true and
+            .nativeArchitecture.arch == $arch and .nativeArchitecture.platform == ("linux/" + $arch) and
+            .image.tag == $tag and .image.archive == "image.tar" and .image.archiveSha256 == $sha and
+            .versions[$kind] == $version and .versions.openssl == "3.5.10-r0" and
+            ($kind != "postgres" or (.versions.libxml2 == "2.13.9-r5" and
+              .versions.gosu == "1.20" and .versions.go == "go1.26.11")) and
+            .scan.tool == "trivy" and .scan.version == "0.76.2" and
+            .scan.ignoreFile == false and .scan.ignoreUnfixed == false and .scan.allSeverities == true and
+            .scan.scanners == ["vuln", "secret"] and .scan.blockingFixableHighCritical == 0 and
+            .scan.imageConfigSecrets == true and .scan.secretFindings == 0 and
+            .policy.secretFindingsBlockingAtAnySeverity == true
+          ' verification.json >/dev/null
+          # Evidence specific to the BusyBox r32 source, on top of the gate above.
+          jq -e '
+            .source.kind == "busybox-r32" and
+            .versions.busybox == "1.37.0-r32" and
+            .scan.blockingFixableHighCritical == 0 and
+            .scan.secretFindings == 0 and
+            .scan.mergedFilesystemSecretFindings == 0 and
+            .scan.mergedFilesystemSecretScan.archiveDerived == true
+          ' verification.json >/dev/null
+          docker load --input image.tar
+          [[ $(docker image inspect "$verified" --format '{{.Os}}/{{.Architecture}}') == "linux/$ARCH" ]]
+          config=$(docker image inspect "$verified" --format '{{.Id}}')
+          [[ "$config" =~ ^sha256:[0-9a-f]{64}$ ]]
+          jq -e --arg config "$config" '.image.configID == $config' verification.json >/dev/null
+          docker image rm -f "$verified" >/dev/null
+          printf 'pre-credential acceptance passed for %s on linux/%s (no login, no push, no upload)\n' "$KIND" "$ARCH"

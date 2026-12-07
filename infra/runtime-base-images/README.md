@@ -348,3 +348,119 @@ TRIVY_BIN=/absolute/path/to/verified/trivy CONTAINER_ENGINE=podman \
 ```
 
 Local AMD64 results do not substitute for either native ARM64 job.
+
+## BusyBox r32 publisher hand-off (opt-in)
+
+[#346](https://github.com/lhsalas/pto-calendar/issues/346) lets the verified
+BusyBox r32 candidate reach the controlled publisher without changing the
+verification-only pull-request proof. The hand-off is **off by default**: with
+`PTO_BUSYBOX_EXPORT_DIR` unset, `verify-busybox.sh` behaves exactly as before
+and disposes the tested archive with its scratch directory.
+
+### Destination contract
+
+`PTO_BUSYBOX_EXPORT_DIR` names a path that **must not exist yet**. The contract
+is validated before any tool, engine or scanner precondition and before any
+cleanup trap is installed, so a rejected destination is never touched by this
+invocation at all.
+
+- The path must be absolute, canonical, and free of `.`, `..` and empty (`//`)
+  components.
+- Its parent must already exist, must be canonical (`readlink -f` resolves to
+  itself, so no ancestor is a symlink), and must be owned by the invoking user.
+- The parent must be outside the repository working tree, and neither the
+  destination nor its parent may be inside the disposable scratch directory.
+- The destination must not exist in any form — not a directory, not a file, not
+  a symlink, not a broken symlink.
+
+A destination that already exists is always **rejected** and is never created,
+modified, overwritten, descended into or cleaned. That keeps a previously
+committed hand-off, a hand-off produced concurrently by another invocation, and
+any unrelated user data intact. #346 does not require accepting an existing
+empty directory: production and CI both pass a fresh path.
+
+When the contract is satisfied the script writes the exact native-tested archive
+in the publisher's existing artifact contract:
+
+- `image.tar` — the tested candidate, saved from the publisher reference
+  `pto-<kind>-verified:<arch>`
+- `SHA256SUMS` — `sha256sum image.tar`, in the directory itself
+- `verification.json` — the publisher's contract plus a `source` block
+
+### One archive, scanned and published
+
+There is exactly **one** `save`. When a hand-off is requested the tested
+candidate is tagged with the publisher's own reference _before_ that single
+save, so the bytes consumed by the Trivy archive scan, the merged-filesystem
+reconstruction and the merged-filesystem secret scan are byte-for-byte the bytes
+that are later published. No second archive is produced.
+
+The archive must still carry exactly the publisher repository tag. Docker writes
+the unqualified reference and the publisher loads it with Docker, so the
+unqualified tag is required under `docker`; a rootless Podman engine's own
+`localhost/` normalisation is accepted for Podman only. After the owned candidate
+and publisher tags have been disposed, the staged archive is loaded into the
+engine and resolved under the publisher's unqualified reference, proving it is
+self-contained, and the loaded image is removed again.
+
+### Nothing partial is ever exposed, and the commit is atomic
+
+The scanned archive is copied into a **private** staging directory created with
+`mktemp -d` inside the destination's parent, so it is guaranteed to be a
+directory this invocation created and the commit is a same-filesystem rename.
+Every publisher contract check — including the mirrored publisher `jq` gate —
+runs against the staged files, and the destination is still absent throughout.
+
+**Commit point.** After every check has passed and the owned containers, owned
+images and scratch evidence have been disposed and verified absent, the whole
+staging directory is published with a single no-clobber directory rename
+(`mv --no-clobber -T`). The complete set therefore appears atomically; an
+incomplete set is never visible at the destination.
+
+A skipped no-clobber move must never masquerade as success, so the commit is
+verified afterwards: the staging directory must be gone, the destination must be
+a directory rather than a symlink, and it must be the same device/inode as the
+staged directory. If the destination appeared first — for example because a
+concurrent invocation committed — this invocation fails and **modifies
+nothing**.
+
+**Failure trap ownership.** The trap removes only a staging directory this
+invocation created with `mktemp`. It never deletes, overwrites or descends
+through the destination: a committed set stays intact, and a rejected or
+concurrently produced destination is left exactly as it was found.
+
+`verification.json` records `scan.rawEvidenceRetainedInRunnerTemp: false`,
+because the raw Trivy reports are deleted with the scratch directory and their
+absence is verified before the summary is printed.
+
+The hand-off still never logs in, never pushes, never tags for a registry and
+never changes a production pin. `production-base-images.yml` keeps its
+master-only, `workflow_dispatch`-only and `inputs.publish` guards, and its
+`verification.json` gate is unchanged.
+
+### Selecting one family
+
+`production-base-images.yml` accepts two new dispatch inputs:
+
+- `kind` — `all` (default, previous behaviour), `postgres`, `nginx` or `node`
+- `source` — `upstream` (default, `validate.sh`) or `busybox-r32`
+  (`verify-busybox.sh` with the hand-off enabled)
+
+`busybox-r32` supports `nginx` and `postgres` only; requesting `node` with it
+fails the plan job. This lets the Nginx and PostgreSQL families be verified and
+handed off while the Node candidate remains blocked in
+[#247](https://github.com/lhsalas/pto-calendar/issues/247).
+
+Local hand-off rerun, using the same verified binaries as above:
+
+```sh
+TRIVY_BIN=/absolute/path/to/verified/trivy \
+UMOCI_BIN=/absolute/path/to/verified/umoci.linux.amd64 \
+CONTAINER_ENGINE=podman \
+PTO_BUSYBOX_EXPORT_DIR=/absolute/path/to/fresh/absent/dir \
+  bash infra/runtime-base-images/verify-busybox.sh nginx amd64
+```
+
+The destination must not exist; the run creates it at the commit point. It must
+contain exactly `image.tar`, `SHA256SUMS` and `verification.json` afterwards. A
+local AMD64 hand-off does not substitute for either native ARM64 job.
