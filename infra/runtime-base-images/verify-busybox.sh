@@ -213,6 +213,66 @@ if command -v node >/dev/null 2>&1; then
   ANCHOR_MODE="production-images.mjs"
 fi
 
+# --- Optional publisher hand-off: destination contract -------------------
+# Validated before any tool, engine or scanner precondition and before any
+# cleanup trap exists, so a rejected destination can never be touched by this
+# invocation. The contract is deliberately strict:
+#
+#   * the path must be absolute, canonical and free of ., .. and empty (//)
+#     components;
+#   * its parent must already exist, must be canonical (readlink -f resolves to
+#     itself, so no ancestor is a symlink) and must be owned by the invoking
+#     user;
+#   * the parent must not be inside the repository working tree;
+#   * the destination must NOT exist in any form.
+#
+# A destination that already exists is always rejected and is never created,
+# modified, overwritten, descended into or cleaned by this invocation. That
+# keeps a previously committed hand-off, a hand-off produced concurrently by
+# another invocation, and any unrelated user data intact. #346 does not require
+# accepting an existing empty directory: production and CI both pass a fresh
+# path.
+EXPORT_DIR=""
+EXPORT_IMAGE_TAG=""
+EXPORT_STAGE_DIR=""
+EXPORT_STAGE_CREATED=0
+EXPORT_READY=0
+EXPORT_EXPOSED=0
+EXPORT_ARCHIVE_SHA=""
+if [ -n "${PTO_BUSYBOX_EXPORT_DIR:-}" ]; then
+  case "$PTO_BUSYBOX_EXPORT_DIR" in
+    /*) ;;
+    *) fail "PTO_BUSYBOX_EXPORT_DIR must be an absolute path" ;;
+  esac
+  EXPORT_DIR="${PTO_BUSYBOX_EXPORT_DIR%/}"
+  [ -n "$EXPORT_DIR" ] || fail "PTO_BUSYBOX_EXPORT_DIR must not be the filesystem root"
+  case "$EXPORT_DIR" in
+    *//*) fail "PTO_BUSYBOX_EXPORT_DIR must not contain empty path components" ;;
+  esac
+  case "/${EXPORT_DIR}/" in
+    *"/../"*|*"/./"*) fail "PTO_BUSYBOX_EXPORT_DIR must not contain . or .. components" ;;
+  esac
+  EXPORT_PARENT="$(dirname -- "$EXPORT_DIR")"
+  [ -d "$EXPORT_PARENT" ] || fail "PTO_BUSYBOX_EXPORT_DIR parent directory does not exist"
+  [ ! -L "$EXPORT_PARENT" ] || fail "PTO_BUSYBOX_EXPORT_DIR parent directory must not be a symlink"
+  EXPORT_PARENT_REAL="$(readlink -f -- "$EXPORT_PARENT")"
+  [ "$EXPORT_PARENT_REAL" = "$EXPORT_PARENT" ] \
+    || fail "PTO_BUSYBOX_EXPORT_DIR parent directory must be canonical (no symlinked ancestor)"
+  [ "$(stat -c '%u' -- "$EXPORT_PARENT")" = "$(id -u)" ] \
+    || fail "PTO_BUSYBOX_EXPORT_DIR parent directory must be owned by the invoking user"
+  case "$EXPORT_PARENT" in
+    "$REPO_ROOT"|"$REPO_ROOT"/*) fail "PTO_BUSYBOX_EXPORT_DIR must not be inside the repository working tree" ;;
+  esac
+  # The destination must not exist at all. This single rule is what makes the
+  # commit a no-clobber directory rename and removes every need to clean
+  # anything in the destination.
+  [ ! -e "$EXPORT_DIR" ] || fail "PTO_BUSYBOX_EXPORT_DIR must not already exist; pass a fresh path"
+  [ ! -L "$EXPORT_DIR" ] || fail "PTO_BUSYBOX_EXPORT_DIR must not already exist; pass a fresh path"
+  EXPORT_BASENAME="$(basename -- "$EXPORT_DIR")"
+  [ -n "$EXPORT_BASENAME" ] || fail "PTO_BUSYBOX_EXPORT_DIR must name a directory"
+  EXPORT_IMAGE_TAG="pto-${IMAGE_NAME}-verified:${PLATFORM}"
+fi
+
 # --- Host, engine and scanner preconditions --------------------------------
 for tool in sha256sum jq tar python3 mktemp stat find grep awk sed head id readlink tr seq sleep wc diff sort uname cut cp; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool not found: $tool"
@@ -383,18 +443,12 @@ cleanup() {
   if [ -n "${SCRATCH:-}" ]; then
     rm -rf -- "$SCRATCH" >/dev/null 2>&1 || true
   fi
-  # A staging directory must never survive, and a failed run must never leave a
-  # partial or unverified archive set in the destination. Only the three files
-  # this script creates are ever removed; any other file is left untouched.
-  if [ -n "${EXPORT_STAGE_DIR:-}" ]; then
+  # Only a staging directory this invocation created with mktemp is removed.
+  # The destination is never created, written, descended into or cleaned here:
+  # a committed set stays intact, and a rejected or concurrently produced
+  # destination is left exactly as it was found.
+  if [ "${EXPORT_STAGE_CREATED:-0}" -eq 1 ] && [ -n "${EXPORT_STAGE_DIR:-}" ]; then
     rm -rf -- "$EXPORT_STAGE_DIR" >/dev/null 2>&1 || true
-  fi
-  if [ "$rc" -ne 0 ] && [ -n "${EXPORT_DIR:-}" ]; then
-    rm -f -- "$EXPORT_DIR/image.tar" "$EXPORT_DIR/SHA256SUMS" "$EXPORT_DIR/verification.json" \
-      >/dev/null 2>&1 || true
-    if [ "${EXPORT_DIR_CREATED:-0}" -eq 1 ]; then
-      rmdir -- "$EXPORT_DIR" >/dev/null 2>&1 || true
-    fi
   fi
   exit "$rc"
 }
@@ -417,58 +471,18 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   esac
 fi
 
-# --- Optional publisher hand-off -------------------------------------------
-# Unset means VERIFY ONLY: nothing is written, the tested archive is disposed
-# with the scratch directory and the pull-request proof workflow is unchanged.
-# When PTO_BUSYBOX_EXPORT_DIR is set, the SAME archive bytes that the Trivy
-# archive scan, the merged-filesystem reconstruction and the merged-filesystem
-# secret scan consumed are written to that directory in the controlled
-# publisher's existing artifact contract (image.tar, SHA256SUMS,
-# verification.json). Nothing is exposed in the destination until every check
-# has passed and the owned resources have been disposed. This never logs in,
-# never pushes, never tags for a registry and never changes a production pin;
-# the CI publisher keeps its own master-only, explicit-publish guards.
-EXPORT_DIR=""
-EXPORT_IMAGE_TAG=""
-EXPORT_STAGE_DIR=""
-EXPORT_ARCHIVE_SHA=""
-EXPORT_DIR_CREATED=0
-EXPORT_READY=0
-EXPORT_EXPOSED=0
-if [ -n "${PTO_BUSYBOX_EXPORT_DIR:-}" ]; then
-  case "$PTO_BUSYBOX_EXPORT_DIR" in
-    /*) ;;
-    *) fail "PTO_BUSYBOX_EXPORT_DIR must be an absolute path" ;;
-  esac
-  EXPORT_DIR="${PTO_BUSYBOX_EXPORT_DIR%/}"
-  [ -n "$EXPORT_DIR" ] || fail "PTO_BUSYBOX_EXPORT_DIR must not be the filesystem root"
-  # Reject traversal components instead of silently normalising them away.
-  case "/${EXPORT_DIR}/" in
-    *"/../"*|*"/./"*) fail "PTO_BUSYBOX_EXPORT_DIR must not contain . or .. components" ;;
-  esac
-  [ ! -L "$EXPORT_DIR" ] || fail "PTO_BUSYBOX_EXPORT_DIR must not be a symlink"
+# --- Optional publisher hand-off: scratch containment ---------------------
+# The destination contract is validated earlier, before any precondition. Only
+# the disposable scratch relationship remains to be checked here.
+if [ -n "$EXPORT_DIR" ]; then
   case "$EXPORT_DIR" in
     "$SCRATCH"|"$SCRATCH"/*) fail "PTO_BUSYBOX_EXPORT_DIR must not be inside the disposable scratch directory" ;;
-    "$REPO_ROOT"|"$REPO_ROOT"/*) fail "PTO_BUSYBOX_EXPORT_DIR must not be inside the repository working tree" ;;
   esac
-  EXPORT_PARENT="$(dirname -- "$EXPORT_DIR")"
-  [ -d "$EXPORT_PARENT" ] || fail "PTO_BUSYBOX_EXPORT_DIR parent directory does not exist"
-  [ ! -L "$EXPORT_PARENT" ] || fail "PTO_BUSYBOX_EXPORT_DIR parent directory must not be a symlink"
-  [ "$(stat -c '%u' -- "$EXPORT_PARENT")" = "$(id -u)" ] \
-    || fail "PTO_BUSYBOX_EXPORT_DIR parent directory must be owned by the invoking user"
-  if [ -e "$EXPORT_DIR" ]; then
-    [ -d "$EXPORT_DIR" ] || fail "PTO_BUSYBOX_EXPORT_DIR exists and is not a directory"
-    [ "$(stat -c '%u' -- "$EXPORT_DIR")" = "$(id -u)" ] \
-      || fail "PTO_BUSYBOX_EXPORT_DIR must be owned by the invoking user"
-    [ -z "$(find "$EXPORT_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ] \
-      || fail "PTO_BUSYBOX_EXPORT_DIR must be empty so a stale archive can never be handed off"
-  fi
-  EXPORT_IMAGE_TAG="pto-${IMAGE_NAME}-verified:${PLATFORM}"
-  # Stage beside the destination so the final publication is a same-filesystem
-  # rename and no partially verified set is ever visible in the destination.
-  EXPORT_STAGE_DIR="${EXPORT_DIR}.pto-export-staging.$$"
-  [ ! -e "$EXPORT_STAGE_DIR" ] || fail "publisher hand-off staging path already exists: ${EXPORT_STAGE_DIR##*/}"
+  case "$EXPORT_PARENT" in
+    "$SCRATCH"|"$SCRATCH"/*) fail "PTO_BUSYBOX_EXPORT_DIR parent must not be inside the disposable scratch directory" ;;
+  esac
 fi
+
 
 # Explicit empty registry auth: no user, CI or runner credential can be used.
 printf '%s\n' '{"auths":{}}' > "${REGISTRY_AUTH_DIR}/config.json"
@@ -1297,8 +1311,15 @@ if [ -n "$EXPORT_DIR" ]; then
   # to the archive that is handed off.
   [ "$(sha256sum -- "$ARCHIVE" | awk '{print $1}')" = "$ARCHIVE_SHA" ] \
     || fail "the scanned archive changed after scanning"
-  mkdir -m 0700 -- "$EXPORT_STAGE_DIR" \
-    || fail "unable to create the publisher hand-off staging directory"
+  # A private mktemp sibling inside the destination's parent: mktemp guarantees
+  # this invocation created it, so the failure trap can only ever remove a
+  # directory it owns. The parent is the destination's parent, so the commit
+  # below is a same-filesystem rename.
+  EXPORT_STAGE_DIR="$(mktemp -d "${EXPORT_PARENT}/.${EXPORT_BASENAME}.pto-export-staging.XXXXXX")" \
+    || fail "unable to create a private publisher hand-off staging directory"
+  EXPORT_STAGE_CREATED=1
+  [ -d "$EXPORT_STAGE_DIR" ] || fail "the publisher hand-off staging path is not a directory"
+  [ ! -L "$EXPORT_STAGE_DIR" ] || fail "the publisher hand-off staging path must not be a symlink"
   [ "$(stat -c '%u' -- "$EXPORT_STAGE_DIR")" = "$(id -u)" ] \
     || fail "publisher hand-off staging directory is not owned by the invoking user"
   cp -- "$ARCHIVE" "${EXPORT_STAGE_DIR}/image.tar" \
@@ -1494,27 +1515,35 @@ OWNED_IMAGE_COUNT="${#OWNED_IMAGE_TAGS[@]}"
 # scratch evidence have been disposed and verified absent, are the verified
 # files moved into the destination.
 if [ "$EXPORT_READY" -eq 1 ]; then
-  printf 'verify-busybox: publishing the verified hand-off into the destination\n'
-  if [ ! -e "$EXPORT_DIR" ]; then
-    mkdir -m 0700 -- "$EXPORT_DIR" || fail "unable to create PTO_BUSYBOX_EXPORT_DIR"
-    EXPORT_DIR_CREATED=1
-  fi
-  [ -d "$EXPORT_DIR" ] || fail "PTO_BUSYBOX_EXPORT_DIR is not a directory"
-  [ ! -L "$EXPORT_DIR" ] || fail "PTO_BUSYBOX_EXPORT_DIR must not be a symlink"
-  [ "$(stat -c '%u' -- "$EXPORT_DIR")" = "$(id -u)" ] \
-    || fail "PTO_BUSYBOX_EXPORT_DIR must be owned by the invoking user"
-  [ -z "$(find "$EXPORT_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ] \
-    || fail "PTO_BUSYBOX_EXPORT_DIR is no longer empty"
-  for required in image.tar SHA256SUMS verification.json; do
-    mv -f -- "${EXPORT_STAGE_DIR}/${required}" "${EXPORT_DIR}/${required}" \
-      || fail "unable to move the staged ${required} into the destination"
-  done
-  rmdir -- "$EXPORT_STAGE_DIR" \
-    || fail "unable to remove the publisher hand-off staging directory"
+  printf 'verify-busybox: committing the verified hand-off with one no-clobber rename\n'
+  # Commit point. Everything before this is staging; from here on the set is
+  # complete and is never modified or removed by this invocation.
+  #
+  # The destination must still be absent. This script never creates, writes,
+  # descends into or cleans the destination: the whole verified set appears in
+  # one same-filesystem, no-clobber directory rename, so an incomplete set is
+  # never visible and a destination produced by another invocation is never
+  # overwritten.
+  [ ! -e "$EXPORT_DIR" ] && [ ! -L "$EXPORT_DIR" ] \
+    || fail "the destination appeared before the commit; nothing was modified"
+  EXPORT_STAGE_ID="$(stat -c '%d:%i' -- "$EXPORT_STAGE_DIR")"
+  # --no-clobber refuses to replace anything; -T prevents moving *into* an
+  # existing directory.
+  mv --no-clobber -T -- "$EXPORT_STAGE_DIR" "$EXPORT_DIR" \
+    || fail "unable to commit the verified hand-off; nothing was modified"
+  # A skipped no-clobber move must never masquerade as success: the staging
+  # directory must be gone and the destination must be that same directory.
+  [ ! -e "$EXPORT_STAGE_DIR" ] && [ ! -L "$EXPORT_STAGE_DIR" ] \
+    || fail "the no-clobber commit did not move the staging directory; nothing was modified"
+  [ -d "$EXPORT_DIR" ] && [ ! -L "$EXPORT_DIR" ] \
+    || fail "the committed hand-off is not a directory"
+  [ "$(stat -c '%d:%i' -- "$EXPORT_DIR")" = "$EXPORT_STAGE_ID" ] \
+    || fail "the committed hand-off is not the staged directory; nothing was modified"
+  EXPORT_STAGE_CREATED=0
   [ "$(find "$EXPORT_DIR" -mindepth 1 -maxdepth 1 | wc -l)" -eq 3 ] \
-    || fail "destination must contain exactly image.tar, SHA256SUMS and verification.json"
+    || fail "committed hand-off must contain exactly image.tar, SHA256SUMS and verification.json"
   ( cd "$EXPORT_DIR" && sha256sum -c SHA256SUMS >/dev/null ) \
-    || fail "destination archive does not match its SHA256SUMS"
+    || fail "committed archive does not match its SHA256SUMS"
   EXPORT_ARCHIVE_SHA="$ARCHIVE_SHA"
   EXPORT_EXPOSED=1
 fi

@@ -9,6 +9,7 @@ on:
       - 'infra/runtime-base-images/archive_scan_rootfs.py'
       - 'infra/runtime-base-images/test_archive_scan_rootfs.py'
       - 'infra/tests/production-base-images-workflow.test.mjs'
+      - 'infra/tests/busybox-export-destination.test.mjs'
 
 permissions:
   contents: read
@@ -31,6 +32,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Check the dynamic matrix shape and every plan selection
         run: node --test infra/tests/production-base-images-workflow.test.mjs
+      - name: Check the hand-off destination contract and the commit point
+        run: node --test infra/tests/busybox-export-destination.test.mjs
 
   verify:
     name: BusyBox proof (${{ matrix.kind }}, ${{ matrix.arch }})
