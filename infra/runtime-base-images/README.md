@@ -348,3 +348,62 @@ TRIVY_BIN=/absolute/path/to/verified/trivy CONTAINER_ENGINE=podman \
 ```
 
 Local AMD64 results do not substitute for either native ARM64 job.
+
+## BusyBox r32 publisher hand-off (opt-in)
+
+[#346](https://github.com/lhsalas/pto-calendar/issues/346) lets the verified
+BusyBox r32 candidate reach the controlled publisher without changing the
+verification-only pull-request proof. The hand-off is **off by default**: with
+`PTO_BUSYBOX_EXPORT_DIR` unset, `verify-busybox.sh` behaves exactly as before
+and disposes the tested archive with its scratch directory.
+
+When `PTO_BUSYBOX_EXPORT_DIR` is set to an absolute path that is outside the
+disposable scratch directory and outside the repository working tree, and that
+is empty or absent, the script additionally writes the exact native-tested
+archive in the publisher's existing artifact contract:
+
+- `image.tar` — the tested candidate, retagged `pto-<kind>-verified:<arch>`
+- `SHA256SUMS` — `sha256sum image.tar`, in the directory itself
+- `verification.json` — the publisher's contract plus a `source` block
+
+The exported archive must be the archive that was just scanned. The config blob
+bytes and the uncompressed layer DiffIDs must be identical to the scanned
+candidate, the manifest layer layout must match, the archive must carry exactly
+the publisher repository tag, and the archive is reloaded into the engine and
+resolved under the publisher's unqualified reference exactly as the publisher
+does. Only the publisher tag and a local engine's own `localhost/` normalisation
+of it are accepted. `verification.json` is validated against the publisher's own
+gate before it is written, so an unpublishable hand-off fails here rather than
+after the publisher has obtained registry credentials.
+
+The hand-off still never logs in, never pushes, never tags for a registry and
+never changes a production pin. `production-base-images.yml` keeps its
+master-only, `workflow_dispatch`-only and `inputs.publish` guards, and its
+`verification.json` gate is unchanged.
+
+### Selecting one family
+
+`production-base-images.yml` accepts two new dispatch inputs:
+
+- `kind` — `all` (default, previous behaviour), `postgres`, `nginx` or `node`
+- `source` — `upstream` (default, `validate.sh`) or `busybox-r32`
+  (`verify-busybox.sh` with the hand-off enabled)
+
+`busybox-r32` supports `nginx` and `postgres` only; requesting `node` with it
+fails the plan job. This lets the Nginx and PostgreSQL families be verified and
+handed off while the Node candidate remains blocked in
+[#247](https://github.com/lhsalas/pto-calendar/issues/247).
+
+Local hand-off rerun, using the same verified binaries as above:
+
+```sh
+TRIVY_BIN=/absolute/path/to/verified/trivy \
+UMOCI_BIN=/absolute/path/to/verified/umoci.linux.amd64 \
+CONTAINER_ENGINE=podman \
+PTO_BUSYBOX_EXPORT_DIR=/absolute/path/to/fresh/empty/dir \
+  bash infra/runtime-base-images/verify-busybox.sh nginx amd64
+```
+
+The export directory must contain exactly `image.tar`, `SHA256SUMS` and
+`verification.json` afterwards. A local AMD64 hand-off does not substitute for
+either native ARM64 job.

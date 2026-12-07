@@ -7,6 +7,29 @@ on:
         description: Publish the verified multi-arch images to the project GHCR packages
         type: boolean
         default: false
+      kind:
+        description: >-
+          Base-image family to verify. Select a single family to deliver it without
+          the others; 'all' keeps the previous three-family behaviour.
+        type: choice
+        options:
+          - all
+          - postgres
+          - nginx
+          - node
+        default: all
+      source:
+        description: >-
+          Candidate source. 'upstream' rebuilds from the pinned official image
+          (validate.sh). 'busybox-r32' derives the candidate from the immutable child
+          of the currently pinned production image and upgrades only the signed
+          Alpine busybox family to 1.37.0-r32 (verify-busybox.sh). 'busybox-r32'
+          supports nginx and postgres only.
+        type: choice
+        options:
+          - upstream
+          - busybox-r32
+        default: upstream
 
 permissions: {}
 
@@ -15,26 +38,91 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    name: Plan the requested families
+    if: >-
+      github.repository == 'lhsalas/pto-calendar' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      verify_matrix: ${{ steps.plan.outputs.verify_matrix }}
+      publish_matrix: ${{ steps.plan.outputs.publish_matrix }}
+    steps:
+      - name: Resolve the family and source selection
+        id: plan
+        shell: bash
+        env:
+          KIND: ${{ inputs.kind }}
+          SOURCE: ${{ inputs.source }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          case "$KIND" in
+            all) kinds=(postgres nginx node) ;;
+            postgres|nginx|node) kinds=("$KIND") ;;
+            *) echo "::error::unsupported kind: $KIND"; exit 1 ;;
+          esac
+          case "$SOURCE" in
+            upstream|busybox-r32) ;;
+            *) echo "::error::unsupported source: $SOURCE"; exit 1 ;;
+          esac
+          if [ "$SOURCE" = 'busybox-r32' ]; then
+            for kind in "${kinds[@]}"; do
+              case "$kind" in
+                nginx|postgres) ;;
+                *) echo "::error::source busybox-r32 supports nginx and postgres only; requested: $kind"; exit 1 ;;
+              esac
+            done
+          fi
+          verify='[]'
+          publish='[]'
+          for kind in "${kinds[@]}"; do
+            for arch in amd64 arm64; do
+              case "$arch" in
+                amd64)
+                  runner='ubuntu-24.04'
+                  asset='trivy_0.76.2_Linux-64bit.tar.gz'
+                  sha='bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf'
+                  umoci='b51c267ec394499e42c6fde47f240b7b7dba57ea49df0b5acd304378b82a3b71'
+                  ;;
+                arm64)
+                  runner='ubuntu-24.04-arm'
+                  asset='trivy_0.76.2_Linux-ARM64.tar.gz'
+                  sha='ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3'
+                  umoci='5cfd17f2e7a4bcf9ed67ea1b955ca893d200349b9ce6a3d3707dba415f458a1f'
+                  ;;
+                *) echo "::error::unsupported arch: $arch"; exit 1 ;;
+              esac
+              verify="$(jq -c --arg kind "$kind" --arg arch "$arch" --arg runner "$runner" \
+                --arg asset "$asset" --arg sha "$sha" --arg umoci "$umoci" \
+                '. + [{kind: $kind, arch: $arch, runner: $runner, asset: $asset, sha256: $sha, umoci_sha256: $umoci}]' \
+                <<<"$verify")"
+            done
+            publish="$(jq -c --arg kind "$kind" '. + [{kind: $kind}]' <<<"$publish")"
+          done
+          printf 'verify_matrix=%s\n' "$verify" >>"$GITHUB_OUTPUT"
+          printf 'publish_matrix=%s\n' "$publish" >>"$GITHUB_OUTPUT"
+          {
+            printf '## Planned base-image verification\n\n'
+            printf -- '- source: `%s`\n' "$SOURCE"
+            printf -- '- families: `%s`\n' "${kinds[*]}"
+            printf -- '- publish requested: `%s`\n' "$PUBLISH"
+          } >>"$GITHUB_STEP_SUMMARY"
+
   verify:
     name: Verify ${{ matrix.kind }} (${{ matrix.arch }})
+    needs: plan
     if: >-
+      needs.plan.result == 'success' &&
       github.repository == 'lhsalas/pto-calendar' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/master'
     strategy:
       fail-fast: false
-      matrix:
-        kind: [postgres, nginx, node]
-        arch: [amd64, arm64]
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-            asset: trivy_0.76.2_Linux-64bit.tar.gz
-            sha256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            asset: trivy_0.76.2_Linux-ARM64.tar.gz
-            sha256: ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+      matrix: ${{ fromJSON(needs.plan.outputs.verify_matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     permissions:
@@ -57,7 +145,25 @@ jobs:
             "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/$TRIVY_ASSET" -o "$TRIVY_ASSET"
           printf '%s  %s\n' "$TRIVY_SHA" "$TRIVY_ASSET" | sha256sum --check --strict
           tar -xzf "$TRIVY_ASSET" trivy
+      - name: Install checksum-verified Umoci 0.6.0
+        if: ${{ inputs.source == 'busybox-r32' }}
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          UMOCI_SHA: ${{ matrix.umoci_sha256 }}
+        run: |
+          set -euo pipefail
+          case "$ARCH" in amd64|arm64) ;; *) exit 1 ;; esac
+          umask 077
+          mkdir "$RUNNER_TEMP/umoci-bin"
+          cd "$RUNNER_TEMP/umoci-bin"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 90 --retry 3 \
+            "https://github.com/opencontainers/umoci/releases/download/v0.6.0/umoci.linux.$ARCH" -o umoci
+          printf '%s  %s\n' "$UMOCI_SHA" umoci | sha256sum --check --strict
+          chmod 700 umoci
       - name: Build, test and scan the exact image archive
+        if: ${{ inputs.source == 'upstream' }}
         shell: bash
         env:
           ARCH: ${{ matrix.arch }}
@@ -70,6 +176,22 @@ jobs:
             nginx|node) bash infra/runtime-base-images/validate.sh "$KIND" "$ARCH" "$RUNNER_TEMP/verified" ;;
             *) exit 1 ;;
           esac
+      - name: Verify the pinned-image BusyBox r32 candidate and export the tested archive
+        if: ${{ inputs.source == 'busybox-r32' }}
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          case "$KIND" in nginx|postgres) ;; *) exit 1 ;; esac
+          case "$ARCH" in amd64|arm64) ;; *) exit 1 ;; esac
+          export TRIVY_BIN="$RUNNER_TEMP/trivy-bin/trivy"
+          export UMOCI_BIN="$RUNNER_TEMP/umoci-bin/umoci"
+          export CONTAINER_ENGINE=docker
+          export PTO_BUSYBOX_EXPORT_DIR="$RUNNER_TEMP/verified"
+          python3 infra/runtime-base-images/test_archive_scan_rootfs.py
+          bash infra/runtime-base-images/verify-busybox.sh "$KIND" "$ARCH"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-${{ matrix.kind }}-${{ matrix.arch }}
@@ -83,7 +205,7 @@ jobs:
 
   publish:
     name: Push verified ${{ matrix.kind }} artifacts
-    needs: verify
+    needs: [plan, verify]
     if: >-
       needs.verify.result == 'success' &&
       github.repository == 'lhsalas/pto-calendar' &&
@@ -94,8 +216,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix:
-        kind: [postgres, nginx, node]
+      matrix: ${{ fromJSON(needs.plan.outputs.publish_matrix) }}
     permissions:
       packages: write
     steps:

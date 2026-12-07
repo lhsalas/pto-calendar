@@ -404,6 +404,37 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   esac
 fi
 
+# --- Optional publisher hand-off -------------------------------------------
+# Unset means VERIFY ONLY: nothing is written, the tested archive is disposed
+# with the scratch directory and the pull-request proof workflow is unchanged.
+# When PTO_BUSYBOX_EXPORT_DIR is set, the exact native-tested archive is also
+# written to that directory in the controlled publisher's existing artifact
+# contract (image.tar, SHA256SUMS, verification.json). This never logs in,
+# never pushes, never tags for a registry and never changes a production pin;
+# the CI publisher keeps its own master-only, explicit-publish guards.
+EXPORT_DIR=""
+EXPORT_IMAGE_TAG=""
+EXPORT_ARCHIVE_SHA=""
+if [ -n "${PTO_BUSYBOX_EXPORT_DIR:-}" ]; then
+  case "$PTO_BUSYBOX_EXPORT_DIR" in
+    /*) EXPORT_DIR="$(readlink -m -- "$PTO_BUSYBOX_EXPORT_DIR")" ;;
+    *) fail "PTO_BUSYBOX_EXPORT_DIR must be an absolute path" ;;
+  esac
+  case "$EXPORT_DIR" in
+    "$SCRATCH"|"$SCRATCH"/*) fail "PTO_BUSYBOX_EXPORT_DIR must not be inside the disposable scratch directory" ;;
+    "$REPO_ROOT"|"$REPO_ROOT"/*) fail "PTO_BUSYBOX_EXPORT_DIR must not be inside the repository working tree" ;;
+    /) fail "PTO_BUSYBOX_EXPORT_DIR must not be the filesystem root" ;;
+  esac
+  if [ -e "$EXPORT_DIR" ]; then
+    [ -d "$EXPORT_DIR" ] || fail "PTO_BUSYBOX_EXPORT_DIR exists and is not a directory"
+    [ -z "$(find "$EXPORT_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ] \
+      || fail "PTO_BUSYBOX_EXPORT_DIR must be empty so a stale archive can never be handed off"
+  else
+    mkdir -m 0700 -p -- "$EXPORT_DIR" || fail "unable to create PTO_BUSYBOX_EXPORT_DIR"
+  fi
+  EXPORT_IMAGE_TAG="pto-${IMAGE_NAME}-verified:${PLATFORM}"
+fi
+
 # Explicit empty registry auth: no user, CI or runner credential can be used.
 printf '%s\n' '{"auths":{}}' > "${REGISTRY_AUTH_DIR}/config.json"
 chmod 0600 "${REGISTRY_AUTH_DIR}/config.json"
@@ -1185,6 +1216,224 @@ if [ "$BLOCKING_FIXABLE" -ne 0 ] || [ "$TOTAL_SECRETS" -ne 0 ] || [ "$ROOTFS_SEC
   exit 1
 fi
 
+# --- Optional publisher hand-off -------------------------------------------
+# Runs only when PTO_BUSYBOX_EXPORT_DIR is set. The exported archive is proven
+# to be the archive that was just scanned and merged-filesystem-scanned: the
+# config blob bytes and the uncompressed layer DiffIDs must be identical, so the
+# only difference from the scanned archive is the manifest repository tag that
+# the controlled publisher loads. The emitted verification.json is validated
+# against the publisher's own gate before it is written, so a hand-off that
+# would not pass the publisher fails closed here instead.
+if [ -n "$EXPORT_DIR" ]; then
+  printf 'verify-busybox: exporting the exact native-tested archive for the controlled publisher\n'
+  if "$ENGINE" image inspect "$EXPORT_IMAGE_TAG" >/dev/null 2>&1; then
+    fail "publisher image tag already exists on this runner: ${EXPORT_IMAGE_TAG}"
+  fi
+  claim_image_tag "$EXPORT_IMAGE_TAG"
+  "$ENGINE" tag "$IMAGE_TAG" "$EXPORT_IMAGE_TAG" >"${LOGS}/export-tag.log" 2>&1 \
+    || fail "unable to tag the tested candidate for the publisher hand-off"
+  capture_image_id "$EXPORT_IMAGE_TAG"
+
+  EXPORT_ARCHIVE="${EXPORT_DIR}/image.tar"
+  "$ENGINE" save --output "$EXPORT_ARCHIVE" "$EXPORT_IMAGE_TAG" >"${LOGS}/export-save.log" 2>&1 \
+    || fail "unable to save the publisher hand-off archive"
+  [ -s "$EXPORT_ARCHIVE" ] || fail "publisher hand-off archive is empty"
+
+  read_archive_config "$EXPORT_ARCHIVE" || fail "unable to read the publisher hand-off archive config"
+  EXPORT_CONFIG_SHA="$ARCHIVE_CONFIG_SHA"
+  EXPORT_CONFIG_JSON="$ARCHIVE_CONFIG_JSON"
+  [ "$EXPORT_CONFIG_SHA" = "$CAND_CONFIG_SHA" ] \
+    || fail "publisher hand-off archive config bytes differ from the scanned candidate"
+  [ "$(printf '%s' "$EXPORT_CONFIG_JSON" | jq -r '.architecture // ""')" = "$PLATFORM" ] \
+    || fail "publisher hand-off archive config architecture is not ${PLATFORM}"
+  [ "$(printf '%s' "$EXPORT_CONFIG_JSON" | jq -r '.os // ""')" = "linux" ] \
+    || fail "publisher hand-off archive config OS is not linux"
+  [ "$(printf '%s' "$EXPORT_CONFIG_JSON" | jq -cS '.rootfs.diff_ids // []')" \
+      = "$(printf '%s' "$ARCHIVE_CONFIG" | jq -cS '.rootfs.diff_ids // []')" ] \
+    || fail "publisher hand-off archive layer DiffIDs differ from the scanned candidate"
+  [ "$(tar -xOf "$EXPORT_ARCHIVE" manifest.json | jq -cS '.[0].Layers')" \
+      = "$(tar -xOf "$ARCHIVE" manifest.json | jq -cS '.[0].Layers')" ] \
+    || fail "publisher hand-off archive layer layout differs from the scanned candidate"
+  EXPORT_REPO_TAGS="$(tar -xOf "$EXPORT_ARCHIVE" manifest.json | jq -r '[.[0].RepoTags[]?] | join("\n")')"
+  # A local rootless engine may normalise an unqualified local tag with its own
+  # localhost/ prefix. Only the publisher tag and that exact normalisation are
+  # accepted; loadability under the publisher's own unqualified reference is
+  # proven below by reloading the archive exactly as the publisher does.
+  case "$EXPORT_REPO_TAGS" in
+    "$EXPORT_IMAGE_TAG"|"localhost/$EXPORT_IMAGE_TAG") ;;
+    *) fail "publisher hand-off archive must carry exactly the publisher repository tag" ;;
+  esac
+  for needle in "$SCRATCH" "$REPO_ROOT" "$EXPORT_DIR"; do
+    if printf '%s' "$EXPORT_CONFIG_JSON" | grep -Fq "$needle"; then
+      fail "publisher hand-off image metadata references a local runner path"
+    fi
+  done
+
+  # Prove the archive is loadable under the publisher's exact reference and
+  # resolves to the tested candidate, the way the controlled publisher does it.
+  "$ENGINE" image rm -f "$EXPORT_IMAGE_TAG" >"${LOGS}/export-rm.log" 2>&1 || true
+  "$ENGINE" load --input "$EXPORT_ARCHIVE" >"${LOGS}/export-load.log" 2>&1 \
+    || fail "unable to load the publisher hand-off archive"
+  LOADED_ID="$(normalize_id "$("$ENGINE" image inspect --format '{{.Id}}' "$EXPORT_IMAGE_TAG" 2>/dev/null || true)")"
+  [ "$LOADED_ID" = "sha256:${CAND_CONFIG_SHA}" ] \
+    || fail "loaded publisher hand-off image id does not match the tested candidate config bytes"
+  [ "$("$ENGINE" image inspect --format '{{.Os}}/{{.Architecture}}' "$EXPORT_IMAGE_TAG" 2>/dev/null || true)" \
+      = "linux/$PLATFORM" ] \
+    || fail "loaded publisher hand-off image is not linux/${PLATFORM}"
+
+  EXPORT_ARCHIVE_SHA="$(sha256sum -- "$EXPORT_ARCHIVE" | awk '{print $1}')"
+  ( cd "$EXPORT_DIR" && sha256sum image.tar > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null ) \
+    || fail "unable to write the publisher hand-off SHA256SUMS"
+
+  VERSION_SCRIPT="$(cat <<'VERSION_CHECK'
+set -eu
+printf 'alpine=%s\n' "$(cat /etc/alpine-release)"
+printf 'openssl=%s\n' "$(apk --no-network info -v 2>/dev/null | sed -n 's/^libcrypto3-//p' | head -1)"
+printf 'busybox=%s\n' "$(apk --no-network info -v 2>/dev/null | sed -n 's/^busybox-//p' | head -1)"
+printf 'libxml2=%s\n' "$(apk --no-network info -v 2>/dev/null | sed -n 's/^libxml2-//p' | head -1)"
+if command -v nginx >/dev/null 2>&1; then
+  printf 'runtime=%s\n' "$(nginx -v 2>&1 | sed -n 's|.*nginx/||p')"
+else
+  printf 'runtime=%s\n' "$(postgres --version | awk '{print $3}')"
+fi
+if command -v gosu >/dev/null 2>&1; then
+  printf 'gosu=%s\n' "$(gosu --version | awk '{print $1}')"
+  printf 'go=%s\n' "$(gosu --version | sed -n 's/.*(\(go[0-9][^ ]*\) .*/\1/p')"
+fi
+VERSION_CHECK
+)"
+  VERSION_OUT="$(run_sh "$IMAGE_TAG" "$VERSION_SCRIPT")" \
+    || fail "unable to read publisher version metadata from the tested candidate"
+  EXPORT_ALPINE=""; EXPORT_OPENSSL=""; EXPORT_BUSYBOX=""; EXPORT_LIBXML2=""
+  EXPORT_RUNTIME=""; EXPORT_GOSU=""; EXPORT_GO=""
+  while IFS='=' read -r key value; do
+    case "$key" in
+      alpine) EXPORT_ALPINE="$value" ;;
+      openssl) EXPORT_OPENSSL="$value" ;;
+      busybox) EXPORT_BUSYBOX="$value" ;;
+      libxml2) EXPORT_LIBXML2="$value" ;;
+      runtime) EXPORT_RUNTIME="$value" ;;
+      gosu) EXPORT_GOSU="$value" ;;
+      go) EXPORT_GO="$value" ;;
+      *) fail "unexpected publisher version metadata key: ${key}" ;;
+    esac
+  done <<EOF
+$VERSION_OUT
+EOF
+  [ "$EXPORT_ALPINE" = "$ALPINE_VERSION" ] || fail "publisher hand-off Alpine version is not ${ALPINE_VERSION}"
+  [ "$EXPORT_RUNTIME" = "$RUNTIME_VERSION" ] || fail "publisher hand-off runtime version is not ${RUNTIME_VERSION}"
+  [ "$EXPORT_BUSYBOX" = "$BUSYBOX_TO" ] || fail "publisher hand-off busybox version is not ${BUSYBOX_TO}"
+  [ -n "$EXPORT_OPENSSL" ] || fail "publisher hand-off OpenSSL version is empty"
+
+  EXPORT_VERSIONS_JSON="$(jq -n --arg alpine "$EXPORT_ALPINE" --arg name "$IMAGE_NAME" \
+    --arg runtime "$EXPORT_RUNTIME" --arg openssl "$EXPORT_OPENSSL" \
+    --arg busybox "$EXPORT_BUSYBOX" --arg libxml2 "$EXPORT_LIBXML2" \
+    --arg gosu "$EXPORT_GOSU" --arg go "$EXPORT_GO" \
+    '{alpine: $alpine} + {($name): $runtime} + {openssl: $openssl} + {busybox: $busybox}
+     + (if $libxml2 == "" then {} else {libxml2: $libxml2} end)
+     + (if $gosu == "" then {} else {gosu: $gosu, go: $go} end)')"
+  printf '%s' "$EXPORT_VERSIONS_JSON" | jq -e . >/dev/null 2>&1 \
+    || fail "publisher hand-off version metadata is not valid JSON"
+
+  EXPORT_DB_UPDATED="$(jq -r '.UpdatedAt' "$DB_META" 2>>"${LOGS}/jq.log")" \
+    || fail "unable to read the Trivy vulnerability database timestamp"
+  EXPORT_HIGH_SECRETS="$(report_jq '
+    [.Results[]? | (.Secrets // [])[] | select(.Severity == "HIGH" or .Severity == "CRITICAL")]
+    | length' "$SCAN_RAW")"
+
+  jq -n \
+    --arg status "passed" \
+    --arg platform "linux/$PLATFORM" \
+    --arg nativeArch "$PLATFORM" \
+    --arg baseRef "$BASE_INDEX_REF" \
+    --arg baseImageID "$BASE_ENGINE_IMAGE_ID" \
+    --arg imageTag "$EXPORT_IMAGE_TAG" \
+    --arg imageConfigID "sha256:${CAND_CONFIG_SHA}" \
+    --arg archive "image.tar" \
+    --arg archiveSha256 "$EXPORT_ARCHIVE_SHA" \
+    --arg trivyVersion "$TRIVY_VERSION" \
+    --arg trivySha256 "$TRIVY_EXPECTED_SHA" \
+    --arg dbUpdated "$EXPORT_DB_UPDATED" \
+    --arg umociVersion "$UMOCI_VERSION" \
+    --arg baseIndexDigest "sha256:${BASE_INDEX_SHA}" \
+    --arg baseChildDigest "sha256:${BASE_CHILD_SHA}" \
+    --arg baseConfigDigest "sha256:${BASE_CONFIG_SHA_ACTUAL}" \
+    --arg busyboxFrom "$BUSYBOX_FROM" \
+    --arg busyboxTo "$BUSYBOX_TO" \
+    --argjson versions "$EXPORT_VERSIONS_JSON" \
+    --argjson severityCounts "$SEVERITY_JSON" \
+    --argjson blockingFixable "$BLOCKING_FIXABLE" \
+    --argjson highCriticalSecrets "$EXPORT_HIGH_SECRETS" \
+    --argjson totalSecrets "$TOTAL_SECRETS" \
+    --argjson rootfsSecrets "$ROOTFS_SECRETS" \
+    '{
+      status: $status,
+      nativeArchitecture: {verified: true, arch: $nativeArch, platform: $platform},
+      base: {reference: $baseRef, imageID: $baseImageID},
+      image: {tag: $imageTag, configID: $imageConfigID, archive: $archive, archiveSha256: $archiveSha256},
+      versions: $versions,
+      source: {
+        kind: "busybox-r32",
+        derivedFrom: "pinned production image immutable child",
+        baseIndexDigest: $baseIndexDigest,
+        baseChildDigest: $baseChildDigest,
+        baseConfigDigest: $baseConfigDigest,
+        busyboxFrom: $busyboxFrom,
+        busyboxTo: $busyboxTo
+      },
+      scan: {
+        tool: "trivy",
+        version: $trivyVersion,
+        binarySha256: $trivySha256,
+        databaseUpdatedAt: $dbUpdated,
+        rawEvidenceRetainedInRunnerTemp: true,
+        ignoreFile: false,
+        ignoreUnfixed: false,
+        allSeverities: true,
+        scanners: ["vuln", "secret"],
+        imageConfigSecrets: true,
+        severityCounts: $severityCounts,
+        blockingFixableHighCritical: $blockingFixable,
+        secretFindings: $totalSecrets,
+        highCriticalSecrets: $highCriticalSecrets,
+        mergedFilesystemSecretFindings: $rootfsSecrets,
+        mergedFilesystemSecretScan: {
+          tool: "trivy rootfs --scanners secret",
+          unpacker: ("umoci " + $umociVersion),
+          archiveDerived: true
+        }
+      },
+      policy: {status: "passed", fixedHighCriticalBlocking: false, secretFindingsBlockingAtAnySeverity: true}
+    }' > "${EXPORT_DIR}/verification.json"
+
+  # Mirror the controlled publisher's own gate so an unpublishable hand-off
+  # fails here rather than after the publisher has obtained credentials.
+  jq -e --arg arch "$PLATFORM" --arg tag "$EXPORT_IMAGE_TAG" \
+    --arg sha "$EXPORT_ARCHIVE_SHA" --arg kind "$IMAGE_NAME" --arg version "$RUNTIME_VERSION" '
+    .status == "passed" and .nativeArchitecture.verified == true and
+    .nativeArchitecture.arch == $arch and .nativeArchitecture.platform == ("linux/" + $arch) and
+    .image.tag == $tag and .image.archive == "image.tar" and .image.archiveSha256 == $sha and
+    .versions[$kind] == $version and .versions.openssl == "3.5.10-r0" and
+    ($kind != "postgres" or (.versions.libxml2 == "2.13.9-r5" and
+      .versions.gosu == "1.20" and .versions.go == "go1.26.11")) and
+    .scan.tool == "trivy" and .scan.version == "0.76.2" and
+    .scan.ignoreFile == false and .scan.ignoreUnfixed == false and .scan.allSeverities == true and
+    .scan.scanners == ["vuln", "secret"] and .scan.blockingFixableHighCritical == 0 and
+    .scan.imageConfigSecrets == true and .scan.secretFindings == 0 and
+    .policy.secretFindingsBlockingAtAnySeverity == true
+  ' "${EXPORT_DIR}/verification.json" >/dev/null 2>>"${LOGS}/jq.log" \
+    || fail "publisher hand-off verification.json does not satisfy the controlled publisher gate"
+
+  [ "$(find "$EXPORT_DIR" -mindepth 1 -maxdepth 1 | wc -l)" -eq 3 ] \
+    || fail "publisher hand-off directory must contain exactly image.tar, SHA256SUMS and verification.json"
+  for required in image.tar SHA256SUMS verification.json; do
+    [ -s "${EXPORT_DIR}/${required}" ] || fail "publisher hand-off is missing ${required}"
+  done
+  EXPORT_NOTE="local publisher-contract archive written (image.tar, SHA256SUMS, verification.json); no registry login, push or registry tag"
+else
+  EXPORT_NOTE="none (no registry login, push, registry tag, image/archive/report upload; no production or development database touched)"
+fi
+
 # --- Disposal of owned resources -------------------------------------------
 # Every owned container, the disposable test image and the scratch evidence are
 # removed and their absence is verified before any PASS claim is printed.
@@ -1223,7 +1472,7 @@ summary() {
   printf 'combined secret findings (archive scan + merged filesystem scan): %s\n' "$COMBINED_SECRETS"
   printf 'disposal: owned containers=%s, owned test images=%s, scratch evidence removed; absence verified before this summary\n' \
     "$OWNED_CONTAINER_COUNT" "$OWNED_IMAGE_COUNT"
-  printf 'publication: none (no registry login, push, registry tag, image/archive/report upload; no production or development database touched)\n'
+  printf 'publication: %s\n' "$EXPORT_NOTE"
   printf '=== END SANITIZED VERIFICATION SUMMARY ===\n'
 }
 
