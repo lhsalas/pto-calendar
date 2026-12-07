@@ -122,7 +122,12 @@ jobs:
       github.ref == 'refs/heads/master'
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.verify_matrix) }}
+      matrix:
+        # GitHub Actions requires strategy.matrix to be a mapping. A dynamic
+        # combination list must be supplied through `include`, never as a bare
+        # top-level JSON array, which fails workflow evaluation before any job
+        # can be scheduled.
+        include: ${{ fromJSON(needs.plan.outputs.verify_matrix) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     permissions:
@@ -216,7 +221,9 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.publish_matrix) }}
+      matrix:
+        # See the verify job: a dynamic matrix must be a mapping with `include`.
+        include: ${{ fromJSON(needs.plan.outputs.publish_matrix) }}
     permissions:
       packages: write
     steps:

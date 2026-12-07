@@ -358,23 +358,46 @@ verification-only pull-request proof. The hand-off is **off by default**: with
 and disposes the tested archive with its scratch directory.
 
 When `PTO_BUSYBOX_EXPORT_DIR` is set to an absolute path that is outside the
-disposable scratch directory and outside the repository working tree, and that
-is empty or absent, the script additionally writes the exact native-tested
-archive in the publisher's existing artifact contract:
+disposable scratch directory and outside the repository working tree, that is
+empty or absent, and that is neither a symlink nor inside a symlinked parent,
+the script additionally writes the exact native-tested archive in the
+publisher's existing artifact contract:
 
-- `image.tar` — the tested candidate, retagged `pto-<kind>-verified:<arch>`
+- `image.tar` — the tested candidate, saved from the publisher reference
+  `pto-<kind>-verified:<arch>`
 - `SHA256SUMS` — `sha256sum image.tar`, in the directory itself
 - `verification.json` — the publisher's contract plus a `source` block
 
-The exported archive must be the archive that was just scanned. The config blob
-bytes and the uncompressed layer DiffIDs must be identical to the scanned
-candidate, the manifest layer layout must match, the archive must carry exactly
-the publisher repository tag, and the archive is reloaded into the engine and
-resolved under the publisher's unqualified reference exactly as the publisher
-does. Only the publisher tag and a local engine's own `localhost/` normalisation
-of it are accepted. `verification.json` is validated against the publisher's own
-gate before it is written, so an unpublishable hand-off fails here rather than
-after the publisher has obtained registry credentials.
+### One archive, scanned and published
+
+There is exactly **one** `save`. When a hand-off is requested the tested
+candidate is tagged with the publisher's own reference _before_ that single
+save, so the bytes consumed by the Trivy archive scan, the merged-filesystem
+reconstruction and the merged-filesystem secret scan are byte-for-byte the bytes
+that are later published. No second archive is produced.
+
+The archive must still carry exactly the publisher repository tag. Docker writes
+the unqualified reference and the publisher loads it with Docker, so the
+unqualified tag is required under `docker`; a rootless Podman engine's own
+`localhost/` normalisation is accepted for Podman only. After the owned candidate
+and publisher tags have been disposed, the staged archive is loaded into the
+engine and resolved under the publisher's unqualified reference, proving it is
+self-contained, and the loaded image is removed again.
+
+### Nothing partial is ever exposed
+
+The scanned archive is copied into a staging directory **beside** the
+destination, so the final publication is a same-filesystem rename. Every
+publisher contract check — including the mirrored publisher `jq` gate — runs
+against the staged files. The destination is populated only after every check
+has passed and the owned containers, the owned images and the scratch evidence
+have been disposed and verified absent. A non-zero exit, an error or a signal
+removes the staging directory and the three files this script creates in the
+destination; any other file in the destination is never touched.
+
+`verification.json` records `scan.rawEvidenceRetainedInRunnerTemp: false`,
+because the raw Trivy reports are deleted with the scratch directory and their
+absence is verified before the summary is printed.
 
 The hand-off still never logs in, never pushes, never tags for a registry and
 never changes a production pin. `production-base-images.yml` keeps its
