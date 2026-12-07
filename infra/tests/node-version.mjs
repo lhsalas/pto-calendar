@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 // Shared helpers for the Node.js runtime baseline checks.
 //
-// The repository pins one supported Node.js 24.x patch level in `.nvmrc`.
+// The repository pins one supported Node.js release in `.nvmrc`.
 // `.nvmrc` is the single source of truth for:
 //   - the local toolchain (nvm / fnm / asdf),
 //   - the CI runtime (actions/setup-node `node-version-file`),
 //   - the container base image tag version,
 //   - the documented `engines.node` floor.
 //
-// Keep the supported floor aligned with the reviewed Node.js 24.x runtime.
+// Keep the supported floor aligned with the reviewed Node.js runtime.
 // The December 2026 OpenSSL library fix is applied separately in the Alpine
 // base image; the Node version alone is not proof of that OS package fix.
 
-export const MINIMUM_SUPPORTED_VERSION = '24.23.0';
-export const SUPPORTED_MAJOR = 24;
+export const MINIMUM_SUPPORTED_VERSION = '26.14.0';
+export const SUPPORTED_MAJOR = 26;
 export const VERSION_FILE = '.nvmrc';
 
 /** Parse a `vX.Y.Z` / `X.Y.Z` string into a comparable tuple. */

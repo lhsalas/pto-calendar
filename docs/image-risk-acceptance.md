@@ -25,14 +25,15 @@ anonymous access by immutable digest and the unchanged ARM64 CI scan.
 | -------------------------------------------------- | ----------------: | -------------: |
 | Caddy `2-alpine`, `eb4d35b7452d…`                   |                 5 |              5 |
 | `ghcr.io/lhsalas/pto-calendar-nginx`                 |                 0 |              0 |
-| `ghcr.io/lhsalas/pto-calendar-node`                  |                 0 |              0 |
+| Docker Official `node:26.14.0-alpine3.24`           |                 0 |              0 |
 | `ghcr.io/lhsalas/pto-calendar-postgres`              |                 0 |              0 |
 
 These are package/advisory matches, not unique advisory counts. Caddy's exact
 temporary and legacy scopes and expiry are unchanged. The PostgreSQL, Nginx,
-and Node replacements inherit no acceptances. The Node image updates the
-Alpine system OpenSSL libraries, not Node's statically bundled library;
-[#329](https://github.com/lhsalas/pto-calendar/issues/329) tracks that separately.
+and Node entries have empty acceptance lists. The Node scan evaluates the
+Docker Official base. The app build applies signed OpenSSL and BusyBox fixes
+to Alpine. Node's bundled OpenSSL and npm dependencies have separate upstream
+upgrades. [Bundled OpenSSL issue](https://github.com/lhsalas/pto-calendar/issues/329)
 
 The historical November 15 review used the vulnerability DB updated
 `2026-11-15T18:56:37.733847835Z`; its `trivy.db` SHA-256 was

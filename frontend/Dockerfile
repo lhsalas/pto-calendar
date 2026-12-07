@@ -1,4 +1,5 @@
-FROM ghcr.io/lhsalas/pto-calendar-node:24.23.0-alpine3.24-openssl-3.5.10-r0-40d8d374adeb-46723311545-1@sha256:e593bb44a83dc8c85bce8f80262af6a69e19f4106abbe169b4fb2ed6e99a812f AS build
+FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS build
+RUN --mount=type=bind,source=infra/runtime-base-images/install-node-alpine-fixes.sh,target=/tmp/install-node-alpine-fixes.sh sh /tmp/install-node-alpine-fixes.sh
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY frontend/package.json ./frontend/package.json

@@ -2,7 +2,7 @@
 
 Private Node ESM workspace for origin-bound PTO credentials shared by future
 CLI and local stdio MCP adapters. It is unpublished and adds no command,
-network request or server feature. The Node minimum is **24.23.0**.
+network request or server feature. The Node minimum is **26.14.0**.
 
 This is a library for trusted host code. It ships no CLI command, MCP server,
 adapter activation or remote token operation.

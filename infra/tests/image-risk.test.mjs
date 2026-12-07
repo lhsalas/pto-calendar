@@ -748,15 +748,13 @@ test('only the five reviewed Caddy advisory matches remain accepted', () => {
   );
 });
 
-test('the three patched image packages keep exact inventory coverage and no exceptions', () => {
-  for (const [kind, runtimeTargets] of [
-    ['nginx', []],
-    ['node', ['Node.js']],
-    ['postgres', [gosuTarget]],
+test('Nginx, Node and PostgreSQL images keep exact inventory coverage without exceptions', () => {
+  for (const [prefix, runtimeTargets] of [
+    ['ghcr.io/lhsalas/pto-calendar-nginx:', []],
+    ['node:', ['Node.js']],
+    ['ghcr.io/lhsalas/pto-calendar-postgres:', [gosuTarget]],
   ]) {
-    const entry = committed.images.find((candidate) =>
-      candidate.image.startsWith(`ghcr.io/lhsalas/pto-calendar-${kind}:`),
-    );
+    const entry = committed.images.find((candidate) => candidate.image.startsWith(prefix));
     assert.ok(entry);
     assert.deepEqual(entry.targets, [`${entry.image} (alpine 3.24.4)`, ...runtimeTargets]);
     assert.deepEqual(entry.packages, []);

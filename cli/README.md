@@ -15,7 +15,7 @@ mints, broadens or substitutes a token.
 
 ## Requirements and build
 
-The workspace targets the repository Node.js baseline, `>=24.23.0`. The local
+The workspace targets the repository Node.js baseline, `>=26.14.0`. The local
 credential layer defaults to the validated keyring backend and never downgrades
 to a file by itself; `--storage file` is an explicit plaintext opt-in.
 Persistent profiles use the supported Linux backends documented in

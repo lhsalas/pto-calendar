@@ -6,7 +6,7 @@
   "description": "Runtime-neutral typed HTTP client for the PTO Calendar REST API (#259)",
   "license": "UNLICENSED",
   "engines": {
-    "node": ">=24.23.0",
+    "node": ">=26.14.0",
     "npm": ">=10.0.0"
   },
   "main": "./dist/index.js",
@@ -36,7 +36,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
-    "@types/node": "^24.19.4",
+    "@types/node": "^26.6.11",
     "@typescript-eslint/eslint-plugin": "^8.74.0",
     "@typescript-eslint/parser": "^8.18.0",
     "@vitest/coverage-v8": "^5.1.2",

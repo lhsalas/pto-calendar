@@ -2,10 +2,10 @@
 // Static checks for the supported Node.js runtime baseline.
 //
 // These assertions fail the build when a Node runtime can silently fall back
-// to an unpatched 24.x patch level. They complement the executable runtime
+// to an older release. They complement the executable runtime
 // assertion in `node-runtime-check.mjs`, which runs against the real image.
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -53,8 +53,12 @@ if (pinnedVersion) {
 }
 
 const nodeReferencePattern = new RegExp(
-  `^ghcr\\.io/lhsalas/pto-calendar-node:${pinned.replaceAll('.', '\\.')}-alpine3\\.24-openssl-3\\.5\\.10-r0-[0-9a-f]{12}-[0-9]+-[0-9]+@sha256:[0-9a-f]{64}$`,
+  `^node:${pinned.replaceAll('.', '\\.')}-alpine3\\.24@sha256:[0-9a-f]{64}$`,
 );
+const alpinePatchScript = 'infra/runtime-base-images/install-node-alpine-fixes.sh';
+const alpinePatchMount = '/tmp/install-node-alpine-fixes.sh';
+const alpinePatchCommand = `RUN --mount=type=bind,source=${alpinePatchScript},target=${alpinePatchMount} sh ${alpinePatchMount}`;
+check('the signed Alpine package installer exists', existsSync(resolve(root, alpinePatchScript)));
 const expectedNodeStages = {
   'backend/Dockerfile': ['build', 'runtime'],
   'frontend/Dockerfile': ['build'],
@@ -63,22 +67,28 @@ const nodeImages = new Set();
 const nodeTargets = new Set();
 for (const [dockerfile, expected] of Object.entries(expectedNodeStages)) {
   const content = read(dockerfile);
-  const from = content
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => /^FROM\b/i.test(line))
-    .map((line) => /^FROM\s+(\S+)\s+AS\s+(\S+)$/i.exec(line));
+  const stages = content.split(/^[ \t]*(?=FROM\b)/im).filter((part) => /^FROM\b/i.test(part));
+  const from = stages.map((block) => {
+    const [header, firstInstruction] = block.split('\n', 2);
+    const [, reference, name] = /^FROM\s+(\S+)\s+AS\s+(\S+)$/i.exec(header) ?? [];
+    return { reference, name, firstInstruction };
+  });
   const names = dockerfile.startsWith('frontend/') ? [...expected, 'runtime'] : expected;
   check(
     `${dockerfile} declares the expected build and runtime stages`,
-    from.length === names.length && from.every((part, index) => part?.[2] === names[index]),
+    from.length === names.length && from.every((part, index) => part.name === names[index]),
   );
   for (const stage of expected) {
-    const refs = from.filter((part) => part?.[2] === stage);
-    const reference = refs[0]?.[1] ?? '';
+    const refs = from.filter((part) => part.name === stage);
+    const [stageConfig] = refs;
+    const reference = stageConfig?.reference ?? '';
     check(
-      `${dockerfile}:${stage} pins the reviewed Node/OpenSSL image at the .nvmrc version (${pinned})`,
+      `${dockerfile}:${stage} pins the official Alpine image at the .nvmrc version (${pinned})`,
       refs.length === 1 && nodeReferencePattern.test(reference),
+    );
+    check(
+      `${dockerfile}:${stage} installs the signed Alpine package fixes before other build steps`,
+      stageConfig?.firstInstruction === alpinePatchCommand,
     );
     nodeImages.add(reference);
     nodeTargets.add(`${dockerfile.split('/')[0]}:${stage}`);
@@ -121,7 +131,7 @@ const workflows = readdirSync(workflowDir)
 for (const workflow of workflows) {
   const content = read(workflow);
   // Workflows that provision a Node runtime must resolve it from `.nvmrc`, so
-  // a cached runner can never silently fall back to an older 24.x patch level.
+  // a cached runner can never silently fall back to an older release.
   if (content.includes('actions/setup-node')) {
     check(
       `${workflow} resolves the Node version from ${VERSION_FILE}`,
@@ -131,11 +141,11 @@ for (const workflow of workflows) {
   check(
     `${workflow} does not pin a bare Node major version`,
     !/node-version:\s*\$\{\{\s*env\.NODE_VERSION\s*\}\}/.test(content) &&
-      !/node-version:\s*'?24'?\s*$/m.test(content),
+      !/^\s*node-version:\s*['"]?\d+['"]?\s*$/m.test(content),
   );
   check(
     `${workflow} does not declare an unused NODE_VERSION variable`,
-    !/^\s*NODE_VERSION:\s*'24'\s*$/m.test(content),
+    !/^\s*NODE_VERSION:\s*['"]?\d+['"]?\s*$/m.test(content),
   );
 }
 
