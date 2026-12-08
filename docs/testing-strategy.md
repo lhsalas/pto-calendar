@@ -436,9 +436,9 @@ regressions, #281 readiness tests, and all coverage thresholds remain unchanged.
 - Use Supertest to hit Express routes with a real session cookie.
 - The shared rate-limit certification (#253) needs a disposable Redis as well:
   the integration suite reads the explicit fixture `RATE_LIMIT_TEST_REDIS_URL`
-  and fails with a clear error when it is missing. It never falls back to an
-  ambient store and never skips, so a local integration run must point that
-  variable at a disposable Redis (CI starts an isolated service for it).
+  and fails with a clear error when it is missing. CI and the opt-in local
+  runner provision it automatically. When supplying your own fixtures, point
+  the variable at a disposable Redis instance.
 - Cover at minimum:
   - Authenticated member creates own PTO
   - Member edits/deletes own PTO
@@ -557,6 +557,18 @@ Additional shipped journeys (frontend enhancements #18–#26):
 - `tests/fixtures/calendar.ts` — visible grid ranges including adjacent-month bleed.
 
 ### 9.2 Database lifecycle
+- Managed local integration uses `npm run test:integration:local -w backend -- --coverage`.
+  Testcontainers provisions a fresh PostgreSQL 16 and Redis 7 for each worktree invocation
+  on operating system-assigned loopback ports. The runner applies committed Prisma migrations
+  to `pto_test` before running the existing suite. Vitest arguments follow `--` and coverage
+  uses `backend/coverage`. The backup tests use `pto_test` and `pto_restore_test` on the same
+  owned instance and stream client commands through the selected runtime CLI. The runner
+  supplies its own session secret and fixture URLs, skips loading `backend/.env`, and keeps
+  ordinary application rate limits in memory. The real-Redis spec opts into its fixture.
+- External-fixture integration keeps `npm run test:integration -w backend` and
+  `npm run test:integration:coverage -w backend` with explicit disposable database and Redis
+  endpoints. Set `BACKUP_TEST_SOURCE_URL` and `BACKUP_TEST_TARGET_URL` when using a non-default
+  PostgreSQL port. CI retains service containers and the existing coverage gate.
 - CI: GitHub Actions service container `postgres:16` with health check.
 - Local: `npm run db:up` (calls `node bin/container.mjs compose up -d db`, auto-detects podman or docker) for developers; the dev compose file is `docker-compose.yml` and is documented in `README.md`
 - Local: `npm run app:up` (calls `node bin/container.mjs compose -f docker-compose.app.yml up --build`) for the development-only all-in-one stack (db + migrate + backend + frontend, only localhost port 5173) when a contributor has Docker or Podman but not Node.js — exercise this path before merge when the all-in-one compose changes. See `docs/podman.md` for the Podman-specific notes

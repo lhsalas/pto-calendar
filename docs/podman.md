@@ -77,11 +77,35 @@ docker compose -f docker-compose.yml up -d db
 There is intentionally **no `CONTAINER_CLI` env-var override** — keeping
 the wrapper single-purpose and the script small is the goal.
 
+## Managed backend integration tests
+
+The test runner uses the Podman API socket and the installed `podman` CLI. On
+Linux with rootless Podman, enable the user socket and select it for the run.
+
+```bash
+systemctl --user enable --now podman.socket
+export DOCKER_HOST="unix://$(podman info --format '{{.Host.RemoteSocket.Path}}')"
+npm run test:integration:local -w backend -- --coverage
+```
+
+If the socket is unavailable, check `systemctl --user status podman.socket` and
+run `podman --url "$DOCKER_HOST" version` to confirm the CLI can reach it. The
+runner disables the Testcontainers reaper on Podman and explicitly removes its
+containers and attached anonymous volumes on completion, failure, Ctrl+C, and
+SIGTERM. After a hard kill or loss of the runtime, use the unique run ID printed
+at startup to find any remaining fixtures when the socket is available again.
+
+```bash
+run_id='paste the printed run ID'
+podman --url "$DOCKER_HOST" ps -a --filter "label=io.pto-calendar.integration-run=$run_id"
+# Remove only the IDs from that listing, including their anonymous volumes.
+podman --url "$DOCKER_HOST" rm -f -v <container-id> <container-id>
+```
+
 ## Out of scope
 
 - **Cloud production deployment** — production uses the OCI Docker Compose
-  stack. Podman remains supported for the local Docker Compose development and
-  all-in-one demo stacks only; see `docs/deploy.md`.
+  stack. See `docs/deploy.md`.
 - **Podman quadlets / `podman kube play`** — separate architectural
   decision.
 - **CI runners** — GitHub Actions uses the `postgres:16` service
