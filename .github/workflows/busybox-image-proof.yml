@@ -10,6 +10,7 @@ on:
       - 'infra/runtime-base-images/test_archive_scan_rootfs.py'
       - 'infra/tests/production-base-images-workflow.test.mjs'
       - 'infra/tests/busybox-export-destination.test.mjs'
+      - 'infra/tests/busybox-production-anchor.test.mjs'
 
 permissions:
   contents: read
@@ -34,6 +35,8 @@ jobs:
         run: node --test infra/tests/production-base-images-workflow.test.mjs
       - name: Check the hand-off destination contract and the commit point
         run: node --test infra/tests/busybox-export-destination.test.mjs
+      - name: Check the derivation source and the active production anchor
+        run: node --test infra/tests/busybox-production-anchor.test.mjs
 
   verify:
     name: BusyBox proof (${{ matrix.kind }}, ${{ matrix.arch }})

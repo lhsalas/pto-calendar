@@ -311,6 +311,13 @@ uploaded. This proof does not change image pins, authorize production use or
 publication, or close [#247](https://github.com/lhsalas/pto-calendar/issues/247).
 The existing publication workflow is unchanged.
 
+The candidate is always derived from the immutable child of the fixed BusyBox
+r31 predecessor index, so the r31 to r32 derivation inputs never move. Production
+is validated separately: the pinned production reference must be the approved
+BusyBox r32 successor index adopted by
+[#348](https://github.com/lhsalas/pto-calendar/issues/348), and any other
+reference is rejected.
+
 The supplemental filesystem scan uses Umoci to merge layers from the verified
 image archive, so container initialization cannot replace inherited files.
 The proof checks that `/etc/hosts` and `/etc/hostname` match their archived

@@ -14,8 +14,8 @@
 # uploads an image, archive or report, never changes a production pin, compose
 # file, scanner setting or CI control, and never touches a production or
 # development database. It builds one disposable candidate FROM the immutable
-# digest-pinned child of the pinned production image, installs only the
-# signature- and SHA-256-verified Alpine v3.24 busybox family (busybox,
+# digest-pinned child of the fixed BusyBox r31 predecessor index, and installs
+# only the signature- and SHA-256-verified Alpine v3.24 busybox family (busybox,
 # busybox-binsh, ssl_client) from 1.37.0-r31 to 1.37.0-r32 offline from those
 # exact APK bytes, proves the runtime behaviour, scans the exact tested archive
 # with a checksum-verified Trivy, additionally reconstructs the merged
@@ -28,10 +28,17 @@ set -Eeuo pipefail
 umask 077
 
 # --- Immutable, previously verified public identity ------------------------
-# Index digests are the production pins; child and config digests are the
-# exact native manifests/configs observed for those indexes.
+# SOURCE index digests are the fixed BusyBox r31 predecessor this proof derives
+# from; child and config digests are the exact native manifests/configs observed
+# for those indexes. They never change: the r31 -> r32 derivation stays pinned to
+# these immutable inputs even after production adopts the r32 successor.
+#
+# ACTIVE index digests are the approved BusyBox r32 production pins adopted by
+# #348. The proof validates that production is pinned to exactly these digests
+# and rejects any other reference.
 readonly NGINX_REPO="ghcr.io/lhsalas/pto-calendar-nginx"
 readonly NGINX_INDEX_SHA="2300d16888a2f04c3d19a0223583b730a87c28415b4c425c2a4727fc2140a978"
+readonly NGINX_ACTIVE_INDEX_SHA="bb6309edf2577bc8a843303040cbf2a64823d0c5b4b93a7a33d9955f0620194a"
 readonly NGINX_AMD64_CHILD_SHA="fdb754216fd53f45163e444de400785fa4b179fcabf8a03e4c76b44e14da514c"
 readonly NGINX_AMD64_CONFIG_SHA="e6f97c3f94b7fcb73499258143a59c13078737d472205a0a61c36ec62a0dbd13"
 readonly NGINX_ARM64_CHILD_SHA="de5001d6196e0be17811fb5c1be5b38dba001c98ca75f53440528285831903e1"
@@ -39,6 +46,7 @@ readonly NGINX_ARM64_CONFIG_SHA="2ff353682c991a5c8f1f1ea215020482e4d1996d08bacb9
 
 readonly POSTGRES_REPO="ghcr.io/lhsalas/pto-calendar-postgres"
 readonly POSTGRES_INDEX_SHA="eb71c07c7f8f05ac077223698034a84d26e9b0f3c245fcba858ccf50604fdcba"
+readonly POSTGRES_ACTIVE_INDEX_SHA="6aac3deefc6c267e76f1cc99f0d47920d205cd3b014974d5ebdcdc8e0485b051"
 readonly POSTGRES_AMD64_CHILD_SHA="fd493d6fa136ca80e1fe09ff111d0547cf4f21091e8362b8787a3c97bd156c93"
 readonly POSTGRES_AMD64_CONFIG_SHA="0523ecff81e5c88e238e8928f19b673057f5a12829cd00316dd09cb11f523016"
 readonly POSTGRES_ARM64_CHILD_SHA="2d57308a57c2a2ae743021d16b0ff51842f90d74c61de8e7854a93ad9034c9a7"
@@ -124,6 +132,7 @@ case "$IMAGE_NAME" in
   nginx)
     BASE_REPO="$NGINX_REPO"
     BASE_INDEX_SHA="$NGINX_INDEX_SHA"
+    ACTIVE_INDEX_SHA="$NGINX_ACTIVE_INDEX_SHA"
     RUNTIME_VERSION="$NGINX_VERSION"
     PIN_SOURCE="$FRONTEND_DOCKERFILE"
     PIN_KEYWORD="FROM"
@@ -131,6 +140,7 @@ case "$IMAGE_NAME" in
   postgres)
     BASE_REPO="$POSTGRES_REPO"
     BASE_INDEX_SHA="$POSTGRES_INDEX_SHA"
+    ACTIVE_INDEX_SHA="$POSTGRES_ACTIVE_INDEX_SHA"
     RUNTIME_VERSION="$POSTGRES_VERSION"
     PIN_SOURCE="$COMPOSE_FILE"
     PIN_KEYWORD="image:"
@@ -178,23 +188,25 @@ BASE_CHILD_REF="${BASE_REPO}@sha256:${BASE_CHILD_SHA}"
 BASE_INDEX_REF="${BASE_REPO}@sha256:${BASE_INDEX_SHA}"
 
 # --- Read-only repository anchors -------------------------------------------
-# The candidate may only be derived from a reference that is still the pinned
-# production image. The anchors are read, never written.
+# The candidate is derived from the immutable BusyBox r31 predecessor child
+# above. Production must be pinned to the approved BusyBox r32 successor index
+# for the same repository; any other reference is rejected. The anchors are
+# read, never written.
 for anchor in "$COMPOSE_FILE" "$FRONTEND_DOCKERFILE" "$NGINX_CONF" "$PRODUCTION_IMAGES"; do
   [ -f "$anchor" ] || fail "missing read-only anchor: ${anchor#"$REPO_ROOT"/}"
 done
 
-PIN_PATTERN="^[[:space:]]*${PIN_KEYWORD}[[:space:]]+${BASE_REPO}:[A-Za-z0-9][A-Za-z0-9._-]*@sha256:${BASE_INDEX_SHA}([[:space:]]+AS[[:space:]]+[A-Za-z0-9._-]+)?[[:space:]]*$"
+PIN_PATTERN="^[[:space:]]*${PIN_KEYWORD}[[:space:]]+${BASE_REPO}:[A-Za-z0-9][A-Za-z0-9._-]*@sha256:${ACTIVE_INDEX_SHA}([[:space:]]+AS[[:space:]]+[A-Za-z0-9._-]+)?[[:space:]]*$"
 [ "$(grep -cE "$PIN_PATTERN" "$PIN_SOURCE")" -eq 1 ] \
-  || fail "pinned production reference for ${IMAGE_NAME} is not the expected digest in ${PIN_SOURCE#"$REPO_ROOT"/}"
+  || fail "pinned production reference for ${IMAGE_NAME} is not the approved active index digest in ${PIN_SOURCE#"$REPO_ROOT"/}"
 PIN_LINE="$(grep -E "$PIN_PATTERN" "$PIN_SOURCE" | head -1)"
 PINNED_REF="$(printf '%s\n' "$PIN_LINE" \
   | sed -E -e 's/^[[:space:]]*(FROM|image:)[[:space:]]+//' \
           -e 's/[[:space:]]+AS[[:space:]]+[^[:space:]]+[[:space:]]*$//' \
           -e 's/[[:space:]]+$//')"
 case "$PINNED_REF" in
-  "${BASE_REPO}":*@sha256:"${BASE_INDEX_SHA}") ;;
-  *) fail "pinned production reference is not ${BASE_REPO} pinned to the verified index digest" ;;
+  "${BASE_REPO}":*@sha256:"${ACTIVE_INDEX_SHA}") ;;
+  *) fail "pinned production reference is not ${BASE_REPO} pinned to the approved active index digest" ;;
 esac
 grep -Fq "'docker-compose.prod.yml'" "$PRODUCTION_IMAGES" \
   || fail "production image anchor no longer reads docker-compose.prod.yml"
@@ -585,8 +597,8 @@ DOCKERFILE="${BUILD_CONTEXT}/Dockerfile"
 cat > "$DOCKERFILE" <<'CANDIDATE_TEMPLATE'
 # VERIFY-ONLY candidate. Generated by verify-busybox.sh; never published.
 #
-# The base is the immutable, digest-pinned child of the pinned production
-# image. The only change is the busybox family (busybox, busybox-binsh,
+# The base is the immutable, digest-pinned child of the fixed BusyBox r31
+# predecessor index. The only change is the busybox family (busybox, busybox-binsh,
 # ssl_client) from the signed Alpine v3.24 repositories already configured in
 # the base. The APKs are checksum-pinned and signature-verified with the base's
 # default keys BEFORE anything is installed, and the install itself is offline
@@ -1400,6 +1412,7 @@ EOF
     --arg dbUpdated "$EXPORT_DB_UPDATED" \
     --arg umociVersion "$UMOCI_VERSION" \
     --arg baseIndexDigest "sha256:${BASE_INDEX_SHA}" \
+    --arg activeProductionRef "$PINNED_REF" \
     --arg baseChildDigest "sha256:${BASE_CHILD_SHA}" \
     --arg baseConfigDigest "sha256:${BASE_CONFIG_SHA_ACTUAL}" \
     --arg busyboxFrom "$BUSYBOX_FROM" \
@@ -1420,6 +1433,7 @@ EOF
         kind: "busybox-r32",
         derivedFrom: "pinned production image immutable child",
         baseIndexDigest: $baseIndexDigest,
+        activeProductionReference: $activeProductionRef,
         baseChildDigest: $baseChildDigest,
         baseConfigDigest: $baseConfigDigest,
         busyboxFrom: $busyboxFrom,
@@ -1554,7 +1568,8 @@ summary() {
   printf 'target: %s on native linux/%s (engine: %s, host arch: %s)\n' \
     "$IMAGE_NAME" "$PLATFORM" "$ENGINE" "$HOST_ARCH"
   printf 'pin anchor: %s (%s, read-only)\n' "${PIN_SOURCE#"$REPO_ROOT"/}" "$ANCHOR_MODE"
-  printf 'base index digest: sha256:%s\n' "$BASE_INDEX_SHA"
+  printf 'derivation source index digest: sha256:%s\n' "$BASE_INDEX_SHA"
+  printf 'active production index digest: sha256:%s\n' "$ACTIVE_INDEX_SHA"
   printf 'base child digest: sha256:%s\n' "$BASE_CHILD_SHA"
   printf 'base config digest (archive config bytes): sha256:%s\n' "$BASE_CONFIG_SHA_ACTUAL"
   printf 'candidate config digest (archive config bytes): sha256:%s\n' "$CAND_CONFIG_SHA"
