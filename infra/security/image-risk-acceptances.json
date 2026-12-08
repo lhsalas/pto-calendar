@@ -56,9 +56,9 @@
       ]
     },
     {
-      "image": "ghcr.io/lhsalas/pto-calendar-nginx:1.30.8-alpine3.24-slim-openssl-3.5.10-r0-40d8d374adeb-46723311545-1@sha256:2300d16888a2f04c3d19a0223583b730a87c28415b4c425c2a4727fc2140a978",
+      "image": "ghcr.io/lhsalas/pto-calendar-nginx:1.30.8-alpine3.24-slim-openssl-3.5.10-r0-9fe89f7d4a76-47964424691-1@sha256:bb6309edf2577bc8a843303040cbf2a64823d0c5b4b93a7a33d9955f0620194a",
       "targets": [
-        "ghcr.io/lhsalas/pto-calendar-nginx:1.30.8-alpine3.24-slim-openssl-3.5.10-r0-40d8d374adeb-46723311545-1@sha256:2300d16888a2f04c3d19a0223583b730a87c28415b4c425c2a4727fc2140a978 (alpine 3.24.4)"
+        "ghcr.io/lhsalas/pto-calendar-nginx:1.30.8-alpine3.24-slim-openssl-3.5.10-r0-9fe89f7d4a76-47964424691-1@sha256:bb6309edf2577bc8a843303040cbf2a64823d0c5b4b93a7a33d9955f0620194a (alpine 3.24.4)"
       ],
       "packages": []
     },
@@ -71,9 +71,9 @@
       "packages": []
     },
     {
-      "image": "ghcr.io/lhsalas/pto-calendar-postgres:16.16-alpine3.24-openssl-3.5.10-r0-40d8d374adeb-46723311545-1@sha256:eb71c07c7f8f05ac077223698034a84d26e9b0f3c245fcba858ccf50604fdcba",
+      "image": "ghcr.io/lhsalas/pto-calendar-postgres:16.16-alpine3.24-openssl-3.5.10-r0-9fe89f7d4a76-47964429126-1@sha256:6aac3deefc6c267e76f1cc99f0d47920d205cd3b014974d5ebdcdc8e0485b051",
       "targets": [
-        "ghcr.io/lhsalas/pto-calendar-postgres:16.16-alpine3.24-openssl-3.5.10-r0-40d8d374adeb-46723311545-1@sha256:eb71c07c7f8f05ac077223698034a84d26e9b0f3c245fcba858ccf50604fdcba (alpine 3.24.4)",
+        "ghcr.io/lhsalas/pto-calendar-postgres:16.16-alpine3.24-openssl-3.5.10-r0-9fe89f7d4a76-47964429126-1@sha256:6aac3deefc6c267e76f1cc99f0d47920d205cd3b014974d5ebdcdc8e0485b051 (alpine 3.24.4)",
         "usr/local/bin/gosu"
       ],
       "packages": []

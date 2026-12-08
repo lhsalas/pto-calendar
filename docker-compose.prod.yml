@@ -9,7 +9,7 @@ name: pto-calendar-prod
 
 services:
   db:
-    image: ghcr.io/lhsalas/pto-calendar-postgres:16.16-alpine3.24-openssl-3.5.10-r0-40d8d374adeb-46723311545-1@sha256:eb71c07c7f8f05ac077223698034a84d26e9b0f3c245fcba858ccf50604fdcba
+    image: ghcr.io/lhsalas/pto-calendar-postgres:16.16-alpine3.24-openssl-3.5.10-r0-9fe89f7d4a76-47964429126-1@sha256:6aac3deefc6c267e76f1cc99f0d47920d205cd3b014974d5ebdcdc8e0485b051
     container_name: pto-calendar-db-prod
     restart: unless-stopped
     environment:
