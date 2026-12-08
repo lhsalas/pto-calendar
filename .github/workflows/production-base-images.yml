@@ -22,9 +22,10 @@ on:
         description: >-
           Candidate source. 'upstream' rebuilds from the pinned official image
           (validate.sh). 'busybox-r32' derives the candidate from the immutable child
-          of the currently pinned production image and upgrades only the signed
-          Alpine busybox family to 1.37.0-r32 (verify-busybox.sh). 'busybox-r32'
-          supports nginx and postgres only.
+          of the verified BusyBox r31 predecessor index and upgrades only the signed
+          Alpine busybox family to 1.37.0-r32, while separately validating that
+          production is pinned to the adopted r32 anchor (verify-busybox.sh).
+          'busybox-r32' supports nginx and postgres only.
         type: choice
         options:
           - upstream
