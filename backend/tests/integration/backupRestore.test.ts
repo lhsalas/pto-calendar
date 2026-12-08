@@ -92,7 +92,9 @@ case "$tool" in
     printf 'psql-open\\n' >> "$MOCK_LOG"
     if [[ -n "$MOCK_SNAPSHOT_DB" ]]; then
       opts=(-X -h "$MOCK_HOST" -p "$MOCK_PORT" -U pto -d "$MOCK_SNAPSHOT_DB" -qAt -v ON_ERROR_STOP=1)
-      if [[ "$MOCK_RUNNER" == 'podman-container' ]]; then
+      if [[ "$MOCK_RUNNER" == 'managed-container' ]]; then
+        "$MOCK_PSQL" "$MOCK_RUNTIME_HOST_FLAG" "$MOCK_RUNTIME_HOST" exec -i -e PGPASSWORD=pto "$MOCK_CONTAINER_ID" psql "\${opts[@]}"
+      elif [[ "$MOCK_RUNNER" == 'podman-container' ]]; then
         podman exec -i -e PGPASSWORD=pto pto-calendar-db psql "\${opts[@]}"
       else
         PGPASSWORD=pto "$MOCK_PSQL" "\${opts[@]}"
@@ -246,6 +248,7 @@ function runBackupWithMock(options: BackupMockOptions = {}): BackupMockResult {
       env: {
         PATH: `${bin}:${process.env.PATH ?? ''}`,
         HOME: root,
+        XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
         TMPDIR: root,
         INSTALL_DIR: installDir,
         BACKUP_DIR: backupDir,
@@ -257,9 +260,12 @@ function runBackupWithMock(options: BackupMockOptions = {}): BackupMockResult {
           options.migrationState ?? (options.constraintPresent === false ? 'absent' : 'applied'),
         MOCK_SNAPSHOT_DB: options.realSnapshot ? TARGET_DB : '',
         MOCK_RUNNER: options.realSnapshot ? runner : '',
-        MOCK_PSQL: options.realSnapshot ? resolveTool('psql') : '',
-        MOCK_HOST: fixtureHost,
-        MOCK_PORT: fixturePort,
+        MOCK_PSQL: options.realSnapshot ? (managed?.cli ?? resolveTool('psql')) : '',
+        MOCK_RUNTIME_HOST_FLAG: managed?.hostFlag,
+        MOCK_RUNTIME_HOST: managed?.host,
+        MOCK_CONTAINER_ID: managed?.id,
+        MOCK_HOST: managed ? '127.0.0.1' : fixtureHost,
+        MOCK_PORT: managed ? '5432' : fixturePort,
         MOCK_SCHEMA_DUMP: options.schemaDump ?? MOCK_SCHEMA_WITH_CONSTRAINT,
         MOCK_DATA_DUMP: MOCK_DATA_DUMP,
         MOCK_FAIL_DATA_DUMP: options.failDataDump === true ? 'true' : 'false',
@@ -276,9 +282,33 @@ function runBackupWithMock(options: BackupMockOptions = {}): BackupMockResult {
   }
 }
 
-type Runner = 'pg_dump' | 'podman-container' | 'none';
+type Runner = 'managed-container' | 'pg_dump' | 'podman-container' | 'none';
+
+function managedPostgres():
+  { id: string; cli: string; hostFlag: string; host: string } | undefined {
+  const id = process.env.PTO_TEST_POSTGRES_ID;
+  if (id === undefined) return undefined;
+  const cli = process.env.PTO_TEST_RUNTIME_CLI;
+  const hostFlag = process.env.PTO_TEST_RUNTIME_HOST_FLAG;
+  const host = process.env.PTO_TEST_RUNTIME_HOST;
+  if (
+    !/^[0-9a-f]{64}$/.test(id) ||
+    !cli?.startsWith('/') ||
+    !['--host', '--url'].includes(hostFlag ?? '') ||
+    !host?.startsWith('unix:///') ||
+    !hostFlag
+  ) {
+    throw new Error(
+      'Managed backup tests require the owned PostgreSQL container and runtime socket.',
+    );
+  }
+  return { id, cli, hostFlag, host };
+}
+
+const managed = managedPostgres();
 
 function detectRunner(): Runner {
+  if (managed) return 'managed-container';
   for (const candidate of ['pg_dump', '/usr/lib/postgresql/16/bin/pg_dump']) {
     const probe = spawnSync(candidate, ['--version'], { stdio: 'ignore' });
     if (probe.status === 0) return 'pg_dump';
@@ -320,19 +350,21 @@ function runPgSql(sqlArgs: string[], input?: string): string {
   const subArgs = [
     ...(tool === 'psql' ? ['-X'] : []),
     '-h',
-    fixtureHost,
+    managed ? '127.0.0.1' : fixtureHost,
     '-p',
-    fixturePort,
+    managed ? '5432' : fixturePort,
     '-U',
     source.username,
     ...sqlArgs.slice(1),
   ];
   const resolvedTool = runner === 'pg_dump' ? resolveTool(tool) : tool;
-  const fullArgs =
-    runner === 'pg_dump'
+  const containerArgs = ['exec', '-i', '-e', 'PGPASSWORD=pto', managed?.id ?? LOCAL_CONTAINER];
+  const fullArgs = managed
+    ? [managed.hostFlag, managed.host, ...containerArgs, resolvedTool, ...subArgs]
+    : runner === 'pg_dump'
       ? subArgs
-      : ['exec', '-i', '-e', `PGPASSWORD=pto`, LOCAL_CONTAINER, resolvedTool, ...subArgs];
-  const cmd = runner === 'pg_dump' ? resolvedTool : 'podman';
+      : [...containerArgs, resolvedTool, ...subArgs];
+  const cmd = managed?.cli ?? (runner === 'pg_dump' ? resolvedTool : 'podman');
   const env =
     runner === 'pg_dump' ? { PATH: process.env.PATH, PGPASSWORD: source.password } : undefined;
   const result = spawnSync(cmd, fullArgs, {

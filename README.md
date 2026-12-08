@@ -223,6 +223,18 @@ Per-workspace commands take the same shape, for example
 
 The backend reads `backend/.env` automatically on `npm run dev` and `npm run test:integration`. No `source` step is required. Existing shell env vars (e.g. production overrides) always win over the file.
 
+For an isolated backend integration run, start Docker and use the following commands after `npm ci`.
+The runner uses `/var/run/docker.sock` by default. Set `DOCKER_HOST` to the absolute `unix://` URL
+for another local socket and keep the matching CLI on `PATH`. See [rootless Podman](docs/podman.md#managed-backend-integration-tests).
+
+```bash
+npm run test:integration:local -w backend
+npm run test:integration:local -w backend -- --coverage
+```
+
+Each invocation provisions PostgreSQL 16 and Redis 7 on separate loopback ports, migrates its own
+database, and cleans up after the tests. Host PostgreSQL clients and `backend/.env` are unnecessary.
+
 For a disposable local Playwright run see [`docs/testing-strategy.md` §8.3](docs/testing-strategy.md#83-configuration): export `DATABASE_URL`/`VITE_API_BASE_URL` explicitly in both terminals — `npm run test:e2e` alone only overrides the DB URL and still needs the matching backend.
 
 ## Shared API Client Package
