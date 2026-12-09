@@ -95,7 +95,7 @@ Run from the repository root with `-w packages/api-client`:
 | Command                                        | Effect                                     |
 | ---------------------------------------------- | ------------------------------------------ |
 | `npm run build -w packages/api-client`         | Emit `dist/` ESM plus `.d.ts` declarations |
-| `npm run lint -w packages/api-client`          | ESLint over the package                    |
+| `npm run lint -w packages/api-client`          | Oxlint over the package                    |
 | `npm run typecheck -w packages/api-client`     | `tsc --noEmit` over sources and tests      |
 | `npm run test -w packages/api-client`          | Vitest unit suite                          |
 | `npm run test:coverage -w packages/api-client` | Vitest unit suite with the coverage gate   |

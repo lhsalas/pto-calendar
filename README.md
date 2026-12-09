@@ -203,7 +203,8 @@ The standalone host flow (`npm run dev`) and the dev-only Postgres (`npm run db:
 | `npm run dev`                 | Run backend + frontend together (concurrently)      |
 | `npm run build`               | Build the apps and private workspaces               |
 | `npm run start`               | Start the compiled backend (`node dist/index.js`)   |
-| `npm run lint`                | ESLint across all workspaces                        |
+| `npm run lint`                | Oxlint across all workspaces                        |
+| `npm run test:lint-config`    | Oxlint parity and fetch-guard regression checks     |
 | `npm run typecheck`           | `tsc --noEmit` in all workspaces                    |
 | `npm run format`              | Oxfmt write                                         |
 | `npm run format:check`        | Oxfmt check                                         |
