@@ -17,7 +17,7 @@
     "test:e2e": "DATABASE_URL=postgresql://pto:pto@localhost:5432/pto_test?schema=public playwright test"
   },
   "dependencies": {
-    "lucide-react": "^1.87.0",
+    "lucide-react": "^1.88.0",
     "motion": "^14.14.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -36,7 +36,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "eslint-plugin-react-hooks": "7.1.1",
     "jsdom": "^31.0.1",
-    "msw": "^3.0.8",
+    "msw": "^3.0.9",
     "tailwindcss": "^4.0.0",
     "typescript": "~6.0.3",
     "vite": "^8.4.1",
