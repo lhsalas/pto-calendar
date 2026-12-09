@@ -59,7 +59,8 @@ export const PTO_LOCAL_ERROR_CODES = [
 ] as const;
 
 export type PtoApiErrorCode =
-  (typeof PTO_SERVICE_ERROR_CODES)[number] | (typeof PTO_LOCAL_ERROR_CODES)[number];
+  | (typeof PTO_SERVICE_ERROR_CODES)[number]
+  | (typeof PTO_LOCAL_ERROR_CODES)[number];
 
 /** One fixed message per code. Nothing else is ever shown to a caller. */
 const MESSAGES: Readonly<Record<string, string>> = {

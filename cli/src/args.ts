@@ -249,7 +249,8 @@ interface Scan {
 
 /** The outcome of a scan. */
 type ScanResult =
-  { readonly ok: true; readonly scan: Scan } | { readonly ok: false; readonly message: string };
+  | { readonly ok: true; readonly scan: Scan }
+  | { readonly ok: false; readonly message: string };
 
 /** The outcome of a command build. */
 type CommandResult =
@@ -258,7 +259,8 @@ type CommandResult =
 
 /** The outcome of a validated option. */
 type OptionResult<T> =
-  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string };
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly message: string };
 
 /** The option spec of one scan. */
 type OptionSpec = typeof OPTION_SPEC | typeof WRITE_OPTION_SPEC;

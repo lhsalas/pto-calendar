@@ -285,7 +285,8 @@ function runBackupWithMock(options: BackupMockOptions = {}): BackupMockResult {
 type Runner = 'managed-container' | 'pg_dump' | 'podman-container' | 'none';
 
 function managedPostgres():
-  { id: string; cli: string; hostFlag: string; host: string } | undefined {
+  | { id: string; cli: string; hostFlag: string; host: string }
+  | undefined {
   const id = process.env.PTO_TEST_POSTGRES_ID;
   if (id === undefined) return undefined;
   const cli = process.env.PTO_TEST_RUNTIME_CLI;

@@ -84,7 +84,8 @@ export interface ErrorReply {
 
 /** One complete frame, or the notice that a frame was too large and was discarded. */
 export type FrameEvent =
-  { readonly kind: 'frame'; readonly bytes: Buffer } | { readonly kind: 'oversize' };
+  | { readonly kind: 'frame'; readonly bytes: Buffer }
+  | { readonly kind: 'oversize' };
 
 /** What the guard does with one complete frame. */
 export type FrameVerdict =
