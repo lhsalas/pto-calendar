@@ -73,9 +73,9 @@ approval. Actual per-call approval and rejection evidence belongs to
 #266–#268.
 
 - Tools: `pto_create { mode, startDate, endDate, dayPart, note?,
-idempotencyKey, previewId? }`, `pto_update { mode, id, expectedVersion,
-changes, previewId? }`, `pto_delete { mode, id, expectedVersion,
-previewId? }`, with `mode = preview | apply`. `previewId` is admitted
+  idempotencyKey, previewId? }`, `pto_update { mode, id, expectedVersion,
+  changes, previewId? }`, `pto_delete { mode, id, expectedVersion,
+  previewId? }`, with `mode = preview | apply`. `previewId` is admitted
   only on `apply` and is required there. There is no `actAs`, owner, role,
   credential, URL, header, path, shell, `confirmed` or acting-user argument.
   Unknown arguments are rejected before any store or network access.

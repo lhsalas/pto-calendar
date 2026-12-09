@@ -128,7 +128,9 @@ type DeleteWrite = Extract<WriteCommand, { readonly kind: 'delete' }>;
 
 /** A successful write. Each member is the contract's success for that kind. */
 export type WriteSuccess =
-  CliSuccessFor<'create'> | CliSuccessFor<'update'> | CliSuccessFor<'delete'>;
+  | CliSuccessFor<'create'>
+  | CliSuccessFor<'update'>
+  | CliSuccessFor<'delete'>;
 
 /**
  * The failure of a write. The recovery is a top-level member, as the contract's

@@ -30,7 +30,13 @@ export interface ListAllOptions {
 
 /** Why a traversal stopped. */
 export type ListAllReason =
-  'complete' | 'drift' | 'budget' | 'deadline' | 'aborted' | 'error' | 'invalid-response';
+  | 'complete'
+  | 'drift'
+  | 'budget'
+  | 'deadline'
+  | 'aborted'
+  | 'error'
+  | 'invalid-response';
 
 /** The typed cause of an incomplete traversal. */
 export interface ListAllFailure {

@@ -377,7 +377,8 @@ interface Pinned {
 
 /** The settled result of a callback or of a cleanup step. */
 type Outcome<T> =
-  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown };
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: unknown };
 
 /* ------------------------------------------------------------------------- */
 /* Input validation. Nothing here touches the disk.                           */

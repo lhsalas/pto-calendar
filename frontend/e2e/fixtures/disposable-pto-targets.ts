@@ -132,7 +132,8 @@ export function checkedHttpOrigin(raw: string | undefined, label: string): strin
 }
 
 export type RequestOriginGuardClose =
-  { closed: true; failure?: Error } | { closed: false; error: Error };
+  | { closed: true; failure?: Error }
+  | { closed: false; error: Error };
 
 export interface RequestOriginGuard {
   /**

@@ -30,7 +30,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "format:check": "prettier --ignore-path ../../.gitignore --check \"**/*.{ts,js,json,md}\""
+    "format:check": "oxfmt --ignore-path ../../.gitignore --check \"**/*.{ts,js,json,md}\""
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

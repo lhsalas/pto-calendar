@@ -124,7 +124,8 @@ describe('credential-safe logging boundary', () => {
 
     const [record] = parseRecords(lines);
     const items = (record?.['err'] as Record<string, unknown> | undefined)?.['items'] as
-      unknown[] | undefined;
+      | unknown[]
+      | undefined;
     expect(Array.isArray(items)).toBe(true);
     // The array never grows past the bound, and the excess is reported.
     expect(items).toHaveLength(101);

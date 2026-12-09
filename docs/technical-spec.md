@@ -1191,7 +1191,7 @@ function expandPTOToDates(pto) {
 - Centralized permission logic — `AuthorizationService` is the single source of truth for note-visibility (`canViewNote`) and modification rights (`canModifyPTO`)
 - Tailwind v4 builds CSS via `@tailwindcss/vite`; `autoprefixer` is not required and should not be installed
 - Design tokens (palette, typography, radii, motion) are defined once in a Tailwind v4 `@theme` block in `frontend/src/index.css` and consumed by every component
-- Dependency hygiene: prune unused `dependencies`/`devDependencies` after each sprint. A dependency is unused if no `import`/`require` references it in `src/` or `tests/` (excluding config-only packages like `eslint`/`prettier`/`husky`/`lint-staged`). Currently confirmed runtime deps: `bcryptjs`, `cookie-session`, `cors`, `express`, `express-rate-limit`, `helmet`, `pino`, `pino-http`, `zod`, `@prisma/client`
+- Dependency hygiene: prune unused `dependencies`/`devDependencies` after each sprint. A dependency is unused if no `import`/`require` references it in `src/` or `tests/` (excluding config-only packages like `eslint`/`oxfmt`/`husky`/`lint-staged`). Currently confirmed runtime deps: `bcryptjs`, `cookie-session`, `cors`, `express`, `express-rate-limit`, `helmet`, `pino`, `pino-http`, `zod`, `@prisma/client`
 
 ## 14. Testing Specification
 

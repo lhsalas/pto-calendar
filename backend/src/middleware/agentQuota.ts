@@ -28,7 +28,11 @@ import type { AuthContext } from '../services/auth/authContext.js';
  * same attempt twice, and it never creates a counter that does not exist.
  */
 export type QuotaKind =
-  'bearer-failure' | 'user-traffic' | 'token-traffic' | 'token-issuance' | 'token-password';
+  | 'bearer-failure'
+  | 'user-traffic'
+  | 'token-traffic'
+  | 'token-issuance'
+  | 'token-password';
 
 /** One namespace per counter. Namespaces never share a key space. */
 const QUOTA_PREFIX: Record<QuotaKind, string> = {
