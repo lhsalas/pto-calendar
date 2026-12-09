@@ -282,7 +282,7 @@ it was implemented. This documentation marks no new agent feature complete.
 - Add DB migration step to deployment runbook
 - Add deployment documentation (local Docker compose + internal host instructions)
 - Validate build and startup scripts end-to-end against a clean environment
-- Audit `package.json` files for unused dependencies and remove them (per `technical-spec.md` §13.4 dep hygiene rule: prune any dependency that is not imported anywhere in `src/` or `tests/`, except config-only packages like `eslint`/`prettier`/`husky`/`lint-staged`)
+- Audit `package.json` files for unused dependencies and remove them (per `technical-spec.md` §13.4 dep hygiene rule: prune any dependency that is not imported anywhere in `src/` or `tests/`, except config-only packages like `eslint`/`oxfmt`/`husky`/`lint-staged`)
 
 ### Story 5.3: CI pipeline runs all checks on every PR
 **As** the team

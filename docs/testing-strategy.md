@@ -37,7 +37,7 @@ This document defines the testing and automation strategy for the PTO calendar M
 | E2E | Playwright | Strong cookie/session support, trace viewer, cross-browser |
 | Coverage | `@vitest/coverage-v8` | `text`, `lcov`, `json-summary` reporters |
 | Lint | ESLint | TypeScript + React plugins |
-| Format | Prettier | Hooked via lint-staged |
+| Format | Oxfmt | Hooked via lint-staged |
 | Type check | `tsc --noEmit` | Backend, frontend, API client, agent credentials, CLI and MCP in CI |
 | Mutation (post-MVP) | Stryker | Optional, not enforced for MVP |
 
@@ -641,7 +641,7 @@ Jobs (run in order, with `needs:` dependencies):
 
 | # | Job | Runs on | Needs | Steps |
 |---|---|---|---|---|
-| 1 | `lint` | ubuntu-latest | — | install, eslint, prettier check |
+| 1 | `lint` | ubuntu-latest | — | install, Oxfmt check, ESLint |
 | 2 | `typecheck` | ubuntu-latest | — | install, `tsc --noEmit` across all workspaces |
 | 3 | `test-backend-unit` | ubuntu-latest | — | backend unit suite with coverage and separate unit artifact |
 | 4 | `test-backend-integration` | ubuntu-latest + postgres + redis services | — | vitest run backend integration suite, coverage |
@@ -1136,7 +1136,7 @@ assessment, an owner and an expiry date.
 
 ## 11. Pre-commit & Local Hooks
 
-- `lint-staged` runs ESLint + Prettier on staged files.
+- `lint-staged` runs Oxfmt on staged files matching the existing extension glob.
 - `husky` pre-commit hook invokes `lint-staged`.
 - Local `npm run test:ci` mirrors CI jobs for fast feedback.
 
@@ -1148,7 +1148,7 @@ assessment, an owner and an expiry date.
 "test:e2e":        "playwright test"
 "test:ci":         "npm run lint && npm run typecheck && npm run test:coverage && npm run test:e2e"
 "lint":            "eslint ."
-"format":          "prettier --write ."
+"format":          "oxfmt \"**/*.{ts,tsx,js,jsx,json,md,yml,yaml,css}\""
 "prod:config:check": "node infra/tests/prod-headers.test.mjs"
 "deploy:scripts:check": "node infra/tests/deploy-scripts.test.mjs"
 ```

@@ -205,8 +205,8 @@ The standalone host flow (`npm run dev`) and the dev-only Postgres (`npm run db:
 | `npm run start`               | Start the compiled backend (`node dist/index.js`)   |
 | `npm run lint`                | ESLint across all workspaces                        |
 | `npm run typecheck`           | `tsc --noEmit` in all workspaces                    |
-| `npm run format`              | Prettier write                                      |
-| `npm run format:check`        | Prettier check                                      |
+| `npm run format`              | Oxfmt write                                         |
+| `npm run format:check`        | Oxfmt check                                         |
 | `npm run test`                | Vitest unit suites in all workspaces                |
 | `npm run test:coverage`       | Vitest with coverage for all workspaces             |
 | `npm run test:e2e`            | Playwright E2E suite                                |

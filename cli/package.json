@@ -24,7 +24,7 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run build:test && vitest run",
     "test:coverage": "npm run build:test && vitest run --coverage",
-    "format:check": "prettier --ignore-path ../.gitignore --check \"**/*.{ts,mjs,js,json,md}\""
+    "format:check": "oxfmt --ignore-path ../.gitignore --check \"**/*.{ts,mjs,js,json,md}\""
   },
   "dependencies": {
     "@pto-calendar/agent-auth": "0.1.0",
