@@ -30,10 +30,9 @@ updates:
           - minor
           - patch
     ignore:
-      # typescript-eslint declares a peer range of ">=4.8.4 <6.1.0", so
-      # TypeScript 7 is outside the supported range and the type-aware lint
-      # rules would run against an unsupported compiler. Remove this rule
-      # when typescript-eslint supports TypeScript 7.
+      # TypeScript stays on the existing 6.0 line for this tooling migration.
+      # Oxlint does not establish TypeScript 7 safety, and the React Hooks JS
+      # plugin is pinned separately; reassess this bound in a dedicated upgrade.
       - dependency-name: typescript
         versions:
           - '>=7'

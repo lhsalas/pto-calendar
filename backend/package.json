@@ -10,7 +10,7 @@
     "build:ts": "tsc -p tsconfig.build.json",
     "build:assets": "node scripts/copy-assets.mjs",
     "start": "node dist/index.js",
-    "lint": "eslint .",
+    "lint": "oxlint .",
     "format": "oxfmt \"**/*.{ts,js,json,md}\"",
     "format:check": "oxfmt --check \"**/*.{ts,js,json,md}\"",
     "typecheck": "tsc --noEmit",
@@ -59,16 +59,11 @@
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/supertest": "^7.2.1",
-    "@typescript-eslint/eslint-plugin": "^8.74.0",
-    "@typescript-eslint/parser": "^8.18.0",
     "@vitest/coverage-v8": "^5.1.2",
-    "eslint": "^10.16.0",
-    "eslint-config-prettier": "^10.1.9",
     "supertest": "^7.3.2",
     "testcontainers": "12.2.2",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
-    "typescript-eslint": "^8.74.0",
     "vitest": "^5.1.0"
   }
 }

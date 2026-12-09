@@ -36,7 +36,7 @@ This document defines the testing and automation strategy for the PTO calendar M
 | API mocking in component tests | MSW | Reuses OpenAPI schemas where possible |
 | E2E | Playwright | Strong cookie/session support, trace viewer, cross-browser |
 | Coverage | `@vitest/coverage-v8` | `text`, `lcov`, `json-summary` reporters |
-| Lint | ESLint | TypeScript + React plugins |
+| Lint | Oxlint | Native TypeScript rules plus pinned React Hooks JS plugin and local fetch guard |
 | Format | Oxfmt | Hooked via lint-staged |
 | Type check | `tsc --noEmit` | Backend, frontend, API client, agent credentials, CLI and MCP in CI |
 | Mutation (post-MVP) | Stryker | Optional, not enforced for MVP |
@@ -167,16 +167,27 @@ The test toolchain is pinned to a supported, patched line: `vitest` and
 `@vitest/coverage-v8` are on the matching 5.1.x line, `vite` is on the patched 8.3.x
 line, and `concurrently` and `lint-staged` are on patched releases.
 
-ESLint 10 runs the stable React Hooks 7 recommended rules, including compiler
-diagnostics. The frontend keeps the previous core recommended-rule baseline;
-the three unrelated core additions in ESLint 10 are not enabled by this
-migration. Both workspaces use one ESLint version.
+Oxlint 1.97.0 runs the frontend's previous core and TypeScript rule baseline.
+All 16 `eslint-plugin-react-hooks@7.1.1` recommended rules, including compiler
+diagnostics, run through Oxlint's JavaScript-plugin API under the
+`react-hooks-js` alias; the 14 overlapping native React rules stay disabled.
+The local `pto/no-restricted-fetch` rule preserves issue #77's bare-`fetch()`
+selector, message, and three exemptions. `npm run test:lint-config` exercises
+these compatibility paths through normal Oxlint config discovery, and CI runs
+it in the existing **Lint** job. JavaScript plugins are alpha, so both Oxlint
+and the Hooks plugin remain exactly pinned.
 
-All five workspaces declare TypeScript `~6.0.3`, resolving one 6.0.x compiler.
-This stays inside the existing typescript-eslint 8.72 peer range
-(`>=4.8.4 <6.1.0`); TypeScript 7 remains blocked by Dependabot's `>=7`
-ignore rule. Keep the strict compiler settings, NodeNext/backend and
-Bundler/frontend module resolution, explicit global types, and backend build
+`eslint-plugin-react-hooks` still declares ESLint as a peer. npm therefore
+keeps `eslint@10.16.0` in the lockfile even though no direct ESLint dependency
+or ESLint config remains; `npm explain eslint` shows that peer resolution.
+Do not add a peer override to hide it.
+
+All six workspaces declare TypeScript `~6.0.3`, resolving one 6.0.x compiler.
+The former typescript-eslint peer constraint is retired with the ESLint
+configs, but TypeScript 7 is not independently validated and remains blocked
+by Dependabot's `>=7` ignore rule. Keep the strict compiler settings,
+NodeNext/backend and Bundler/frontend module resolution, explicit global types,
+and backend build
 `rootDir` unchanged. Do not suppress migration errors with `ignoreDeprecations`
 or broaden `skipLibCheck`; the matcher declaration regression below must also
 typecheck with `skipLibCheck: false`. See the
@@ -641,7 +652,7 @@ Jobs (run in order, with `needs:` dependencies):
 
 | # | Job | Runs on | Needs | Steps |
 |---|---|---|---|---|
-| 1 | `lint` | ubuntu-latest | — | install, Oxfmt check, ESLint |
+| 1 | `lint` | ubuntu-latest | — | install, Oxfmt check, Oxlint across six workspaces, lint-config regression tests |
 | 2 | `typecheck` | ubuntu-latest | — | install, `tsc --noEmit` across all workspaces |
 | 3 | `test-backend-unit` | ubuntu-latest | — | backend unit suite with coverage and separate unit artifact |
 | 4 | `test-backend-integration` | ubuntu-latest + postgres + redis services | — | vitest run backend integration suite, coverage |
@@ -962,9 +973,10 @@ release that pins a non-vulnerable `effect` (3.22.1 or later), and update it
 whenever the pinned parent version or the patched `effect` version changes;
 never widen it into a global `effect` override, and never edit a pinned
 dependency's declared requirement in the lockfile to simulate the fix. The
-locked production graph now audits clean and the development graph keeps seven
-moderate findings in the `typescript-eslint`/`minimatch` chain, which are
-reported and do not block; neither graph has a high or critical npm finding.
+locked production graph audits clean and the development graph keeps eight
+moderate findings in the `testcontainers`/`archiver`/`glob`/`minimatch` chain,
+which are reported and do not block; neither graph has a high or critical npm
+finding.
 
 **Historical PostgreSQL exception (#294):** `CVE-2026-86144` was explicitly
 accepted for the retired `f46107955874…` digest's `libxml2 2.13.9-r2` only.
@@ -1136,8 +1148,9 @@ assessment, an owner and an expiry date.
 
 ## 11. Pre-commit & Local Hooks
 
-- `lint-staged` runs Oxfmt on staged files matching the existing extension glob.
+- `lint-staged` runs Oxfmt on staged files matching the existing extension glob; Oxlint runs through `npm run lint`.
 - `husky` pre-commit hook invokes `lint-staged`.
+- `npm run test:lint-config` runs the Oxlint compatibility regressions used by CI.
 - Local `npm run test:ci` mirrors CI jobs for fast feedback.
 
 ### npm scripts
@@ -1147,7 +1160,8 @@ assessment, an owner and an expiry date.
 "test:coverage":   "vitest run --coverage"
 "test:e2e":        "playwright test"
 "test:ci":         "npm run lint && npm run typecheck && npm run test:coverage && npm run test:e2e"
-"lint":            "eslint ."
+"lint":            "oxlint ."
+"test:lint-config": "node --test infra/tests/oxlint-config.test.mjs"
 "format":          "oxfmt \"**/*.{ts,tsx,js,jsx,json,md,yml,yaml,css}\""
 "prod:config:check": "node infra/tests/prod-headers.test.mjs"
 "deploy:scripts:check": "node infra/tests/deploy-scripts.test.mjs"
@@ -1155,7 +1169,7 @@ assessment, an owner and an expiry date.
 
 The root `lint`, `typecheck`, `test`, `test:coverage` and `build` scripts run
 the backend, frontend, API client (`packages/api-client`), agent
-credentials (`packages/agent-auth`), and `cli` in turn. The
+credentials (`packages/agent-auth`), `cli`, and `mcp` in turn. The
 per-workspace form is `npm run <script> -w <workspace>`.
 
 ## 12. Reporting & Artifacts
