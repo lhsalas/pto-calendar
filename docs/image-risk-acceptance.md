@@ -25,7 +25,7 @@ anonymous access by immutable digest and the unchanged ARM64 CI scan.
 | -------------------------------------------------- | ----------------: | -------------: |
 | Caddy `2-alpine`, `eb4d35b7452d…`                   |                 5 |              5 |
 | `ghcr.io/lhsalas/pto-calendar-nginx`                 |                 0 |              0 |
-| Docker Official `node:26.14.0-alpine3.24`           |                 0 |              0 |
+| Docker Official `node:26.15.0-alpine3.24`           |                 0 |              0 |
 | `ghcr.io/lhsalas/pto-calendar-postgres`              |                 0 |              0 |
 
 These are package/advisory matches, not unique advisory counts. Caddy's exact

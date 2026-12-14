@@ -21,7 +21,7 @@ the existing Firebase-to-OCI redirect.
 
 ### Node.js runtime baseline
 
-The supported Node.js version is **26.14.0**. `.nvmrc` determines the Node
+The supported Node.js version is **26.15.0**. `.nvmrc` determines the Node
 version in the container base image tag, CI runtime, and `engines.node`
 floor. `backend/Dockerfile` and `frontend/Dockerfile` pin the same Docker
 Official Node 26 Alpine index by digest. Each Node stage installs the signed
