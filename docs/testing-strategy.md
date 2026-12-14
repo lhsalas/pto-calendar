@@ -1223,6 +1223,7 @@ per-workspace form is `npm run <script> -w <workspace>`.
 | #32 B6 Shared Zod schemas | Unit tests for `services/pto/schemas.ts` (11) + `services/auth/schemas.ts` (4) |
 | #34 B7 Middleware unit coverage | Unit tests for `middleware/cookieSession.ts` (5) + `errorHandler.ts` (5) + `requireAuth.ts` (4) |
 | #27 B8 `PTOService` create + overlap unit coverage | Unit tests for `createPto` + `findOverlapping` in `PTOService.test.ts` (10 new tests) |
+| #361 Clicks during an exit | E2E `motion-exit-pointer.spec.ts`: real pointer clicks on the departing PTO form and toast while the animation timeline is held through CDP |
 
 ## 14. Flaky-Test Policy
 
