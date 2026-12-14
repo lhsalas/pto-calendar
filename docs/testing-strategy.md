@@ -694,7 +694,7 @@ pins a release on the Node.js LTS line, and the same value is used by:
 - the `engines.node` floor in the root `package.json` and root lockfile metadata.
 
 `npm run node:baseline:check` (`infra/tests/node-baseline.test.mjs`) asserts
-these stay in sync and that the pinned version is at least **26.14.0**. Its
+these stay in sync and that the pinned version is at least **26.15.0**. Its
 daemon-free runtime-checker regression tests reject older/newer
 patches, other majors, malformed versions and a floor override.
 

@@ -11,7 +11,7 @@ const pinned = readFileSync(resolve(root, '.nvmrc'), 'utf8').trim();
 const { major, minor, patch } = parseVersion(pinned);
 const newerPatch = `${major}.${minor}.${patch + 1}`;
 const priorLts = '24.23.0';
-const priorRelease = '26.13.1';
+const priorRelease = '26.14.0';
 const otherMajor = `${major + 1}.0.0`;
 const checker = resolve(root, 'infra/tests/node-runtime-check.mjs');
 const run = (...args) => spawnSync(process.execPath, [checker, ...args], { encoding: 'utf8' });

@@ -12,7 +12,7 @@
 // The December 2026 OpenSSL library fix is applied separately in the Alpine
 // base image; the Node version alone is not proof of that OS package fix.
 
-export const MINIMUM_SUPPORTED_VERSION = '26.14.0';
+export const MINIMUM_SUPPORTED_VERSION = '26.15.0';
 export const SUPPORTED_MAJOR = 26;
 export const VERSION_FILE = '.nvmrc';
 

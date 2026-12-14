@@ -8,7 +8,7 @@
 // mismatched image fails the build.
 //
 // Usage:
-//   node infra/tests/node-runtime-check.mjs --actual v26.14.0 --floor 26.14.0
+//   node infra/tests/node-runtime-check.mjs --actual v26.15.0 --floor 26.15.0
 //
 // Exit codes:
 //   0  the actual runtime exactly matches the supported pin
