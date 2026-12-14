@@ -123,127 +123,135 @@ export function PTOFormModal({
   return (
     <AnimatePresence>
       {open ? (
-        <motion.div
-          key="backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pto-form-title"
-          onClick={handleBackdropClick}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.15, ease: 'easeOut' }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 dark:bg-ink-dark/40"
-        >
-          <motion.form
-            ref={cardRef}
-            onSubmit={handleSubmit}
-            initial={{ y: 8, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 4, opacity: 0 }}
+        // Motion makes the exiting dialog `inert`, so it stops receiving the
+        // pointer while still visible. This plain wrapper stays mounted until the
+        // exit ends and keeps those clicks from reaching the page underneath.
+        <div key="backdrop" className="fixed inset-0 z-50">
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="pto-form-title"
+            onClick={handleBackdropClick}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             transition={{ duration: 0.15, ease: 'easeOut' }}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-border bg-surface-3 p-6 shadow-lg dark:border-border-dark dark:bg-surface-dark-3"
+            className="flex h-full items-center justify-center bg-ink/40 p-4 dark:bg-ink-dark/40"
           >
-            <h2
-              id="pto-form-title"
-              className="mb-4 font-display text-xl font-semibold tracking-tight text-ink dark:text-ink-dark"
+            <motion.form
+              ref={cardRef}
+              onSubmit={handleSubmit}
+              initial={{ y: 8, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 4, opacity: 0 }}
+              transition={{ duration: 0.15, ease: 'easeOut' }}
+              className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-lg border border-border bg-surface-3 p-6 shadow-lg dark:border-border-dark dark:bg-surface-dark-3"
             >
-              {initialPto ? 'Edit PTO' : 'Add PTO'}
-            </h2>
+              <h2
+                id="pto-form-title"
+                className="mb-4 font-display text-xl font-semibold tracking-tight text-ink dark:text-ink-dark"
+              >
+                {initialPto ? 'Edit PTO' : 'Add PTO'}
+              </h2>
 
-            <fieldset disabled={unknownNote}>
-              <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="block text-sm font-medium text-ink dark:text-ink-dark">
-                  Start date
-                  <input
-                    type="date"
-                    required
-                    value={startDate}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      handleStartDateChange(e.target.value)
-                    }
-                    data-testid="pto-form-start-date"
-                    className="mt-1 block w-full rounded border border-border bg-surface-2 px-3 py-2 font-mono text-sm tabular-nums text-ink [color-scheme:light] focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:ring-offset-0 dark:border-border-dark dark:bg-surface-dark-2 dark:text-ink-dark dark:[color-scheme:dark]"
-                  />
-                </label>
-                <label className="block text-sm font-medium text-ink dark:text-ink-dark">
-                  End date
-                  <input
-                    type="date"
-                    required
-                    value={endDate}
-                    min={startDate}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) => setEndDate(e.target.value)}
-                    data-testid="pto-form-end-date"
-                    className="mt-1 block w-full rounded border border-border bg-surface-2 px-3 py-2 font-mono text-sm tabular-nums text-ink [color-scheme:light] focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:ring-offset-0 dark:border-border-dark dark:bg-surface-dark-2 dark:text-ink-dark dark:[color-scheme:dark]"
-                  />
-                </label>
-              </div>
+              <fieldset disabled={unknownNote}>
+                <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="block text-sm font-medium text-ink dark:text-ink-dark">
+                    Start date
+                    <input
+                      type="date"
+                      required
+                      value={startDate}
+                      onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                        handleStartDateChange(e.target.value)
+                      }
+                      data-testid="pto-form-start-date"
+                      className="mt-1 block w-full rounded border border-border bg-surface-2 px-3 py-2 font-mono text-sm tabular-nums text-ink [color-scheme:light] focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:ring-offset-0 dark:border-border-dark dark:bg-surface-dark-2 dark:text-ink-dark dark:[color-scheme:dark]"
+                    />
+                  </label>
+                  <label className="block text-sm font-medium text-ink dark:text-ink-dark">
+                    End date
+                    <input
+                      type="date"
+                      required
+                      value={endDate}
+                      min={startDate}
+                      onChange={(e: ChangeEvent<HTMLInputElement>) => setEndDate(e.target.value)}
+                      data-testid="pto-form-end-date"
+                      className="mt-1 block w-full rounded border border-border bg-surface-2 px-3 py-2 font-mono text-sm tabular-nums text-ink [color-scheme:light] focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:ring-offset-0 dark:border-border-dark dark:bg-surface-dark-2 dark:text-ink-dark dark:[color-scheme:dark]"
+                    />
+                  </label>
+                </div>
 
-              {isSingleDay ? (
-                <label className="mb-3 block text-sm font-medium text-ink dark:text-ink-dark">
-                  Day part
-                  <select
-                    required
-                    value={dayPart}
-                    onChange={(e: ChangeEvent<HTMLSelectElement>) =>
-                      setDayPart(e.target.value as DayPart)
-                    }
+                {isSingleDay ? (
+                  <label className="mb-3 block text-sm font-medium text-ink dark:text-ink-dark">
+                    Day part
+                    <select
+                      required
+                      value={dayPart}
+                      onChange={(e: ChangeEvent<HTMLSelectElement>) =>
+                        setDayPart(e.target.value as DayPart)
+                      }
+                      className="mt-1 block w-full rounded border border-border bg-surface-2 px-3 py-2 text-sm text-ink focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:ring-offset-0 dark:border-border-dark dark:bg-surface-dark-2 dark:text-ink-dark"
+                    >
+                      {DAY_PARTS.map((dp) => (
+                        <option key={dp} value={dp}>
+                          {dp === 'all_day' ? 'All day' : dp === 'morning' ? 'Morning' : 'Evening'}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+
+                <label className="mb-4 block text-sm font-medium text-ink dark:text-ink-dark">
+                  Note (optional)
+                  <textarea
+                    value={note}
+                    onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setNote(e.target.value)}
+                    maxLength={NOTE_MAX}
+                    rows={3}
                     className="mt-1 block w-full rounded border border-border bg-surface-2 px-3 py-2 text-sm text-ink focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:ring-offset-0 dark:border-border-dark dark:bg-surface-dark-2 dark:text-ink-dark"
-                  >
-                    {DAY_PARTS.map((dp) => (
-                      <option key={dp} value={dp}>
-                        {dp === 'all_day' ? 'All day' : dp === 'morning' ? 'Morning' : 'Evening'}
-                      </option>
-                    ))}
-                  </select>
+                  />
+                  <span className="mt-1 block text-right font-mono text-xs tabular-nums text-ink-muted dark:text-ink-muted-dark">
+                    {note.length}/{NOTE_MAX}
+                  </span>
                 </label>
+              </fieldset>
+
+              {conflict ? (
+                <p
+                  role="alert"
+                  data-testid="pto-write-conflict"
+                  className="mb-3 text-sm text-danger"
+                >
+                  {conflict}
+                </p>
+              ) : error || unknownNote ? (
+                <p role="alert" className="mb-3 text-sm text-danger">
+                  {error ?? 'Load the PTO note before editing.'}
+                </p>
               ) : null}
 
-              <label className="mb-4 block text-sm font-medium text-ink dark:text-ink-dark">
-                Note (optional)
-                <textarea
-                  value={note}
-                  onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setNote(e.target.value)}
-                  maxLength={NOTE_MAX}
-                  rows={3}
-                  className="mt-1 block w-full rounded border border-border bg-surface-2 px-3 py-2 text-sm text-ink focus:border-accent-500 focus:outline-none focus:ring-2 focus:ring-accent-500 focus:ring-offset-0 dark:border-border-dark dark:bg-surface-dark-2 dark:text-ink-dark"
-                />
-                <span className="mt-1 block text-right font-mono text-xs tabular-nums text-ink-muted dark:text-ink-muted-dark">
-                  {note.length}/{NOTE_MAX}
-                </span>
-              </label>
-            </fieldset>
-
-            {conflict ? (
-              <p role="alert" data-testid="pto-write-conflict" className="mb-3 text-sm text-danger">
-                {conflict}
-              </p>
-            ) : error || unknownNote ? (
-              <p role="alert" className="mb-3 text-sm text-danger">
-                {error ?? 'Load the PTO note before editing.'}
-              </p>
-            ) : null}
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={submitting}
-                className="min-h-11 rounded border border-border px-3 py-2 text-sm text-ink transition-colors duration-150 hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-60 dark:border-border-dark dark:text-ink-dark dark:hover:bg-surface-dark-2 dark:focus-visible:ring-offset-surface-dark"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || unknownNote || conflict !== null}
-                className="min-h-11 rounded bg-accent px-3 py-2 text-sm font-medium text-ink-inverse transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-60 dark:focus-visible:ring-offset-surface-dark"
-              >
-                {submitting ? 'Saving…' : 'Save PTO'}
-              </button>
-            </div>
-          </motion.form>
-        </motion.div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={submitting}
+                  className="min-h-11 rounded border border-border px-3 py-2 text-sm text-ink transition-colors duration-150 hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-60 dark:border-border-dark dark:text-ink-dark dark:hover:bg-surface-dark-2 dark:focus-visible:ring-offset-surface-dark"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting || unknownNote || conflict !== null}
+                  className="min-h-11 rounded bg-accent px-3 py-2 text-sm font-medium text-ink-inverse transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-60 dark:focus-visible:ring-offset-surface-dark"
+                >
+                  {submitting ? 'Saving…' : 'Save PTO'}
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
+        </div>
       ) : null}
     </AnimatePresence>
   );
