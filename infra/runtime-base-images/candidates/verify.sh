@@ -73,14 +73,32 @@ tar -xzf go.tgz
 tar -xzf trivy.tgz trivy
 chmod 700 umoci
 mkdir node caddy home cache
+node_version=$(cat "$repo/.nvmrc")
+[[ $node_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+download "https://raw.githubusercontent.com/nodejs/node/v$node_version/LICENSE" node/LICENSE \
+  8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c
+download https://raw.githubusercontent.com/nodejs/llhttp/release/v9.3.1/LICENSE-MIT llhttp.LICENSE \
+  ebca854e0134cd256d673627c20499f42577eb74bacf08b9f25b626a73c91277
+download https://distfiles.alpinelinux.org/distfiles/v3.24/busybox-1.37.0.tar.bz2 busybox.tar.bz2 \
+  3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
+tar -xOf busybox.tar.bz2 busybox-1.37.0/LICENSE > busybox.LICENSE
+download https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.10/LICENSE.txt libssl.LICENSE \
+  7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a
+chmod 0644 node/LICENSE
 (
   mkdir source
   cp "$src"/caddy/{go.mod,go.sum,main.go} source/
   cd source
   export GOENV=off GOWORK=off GOTOOLCHAIN=local GOPATH="$work/gopath" GOCACHE="$work/gocache"
   export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org CGO_ENABLED=0
-  "$work/go/bin/go" build -mod=readonly -trimpath -ldflags="-s -w" -o ../caddy/caddy .
+  tags=nobadger,nomysql,nopgx
+  "$work/go/bin/go" build -mod=readonly -tags="$tags" -trimpath -ldflags="-s -w" -o ../caddy/caddy .
+  "$work/go/bin/go" version -m -json ../caddy/caddy > ../rebuilt.json
+  "$work/go/bin/go" list -mod=readonly -tags="$tags" -deps \
+    -f '{{if .Goroot}}stdlib{{"\t"}}{{context.GOROOT}}{{else}}{{.Module.Path}}{{"\t"}}{{.Module.Dir}}{{end}}{{"\t"}}{{.Dir}}' \
+    . > ../packages.tsv
   "$work/go/bin/go" mod verify
+  cmp main.go "$work/gopath/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/cmd/caddy/main.go"
   cmp go.sum "$src/caddy/go.sum"
 )
 bash "$src/prepare-npm.sh" "$work/input"
@@ -94,6 +112,26 @@ for kind in caddy node; do
   # Podman accepts a digest or a tag, but not both in an explicit pull.
   ref="${base%%:*}@${base#*@}"
   "$engine" pull "$ref" >/dev/null
+  # The underlying layers still contain the original executable or npm tree.
+  if [[ $kind == caddy ]]; then
+    "$engine" run --rm --network none --entrypoint /bin/cat "$ref" /usr/bin/caddy > base-caddy
+    "$work/go/bin/go" version -m -json base-caddy > base-caddy.json
+  else
+    # The pinned ARM64 base omits this file. If it exists, require a match
+    # before replacing it, including on future base refreshes.
+    "$engine" run --rm --network none --entrypoint /bin/sh "$ref" -ec '
+      file=/usr/local/LICENSE
+      if [ "$1" = arm64 ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then exit 0; fi
+      test -s "$file"
+      cat "$file"
+    ' sh "$arch" > base-node.LICENSE
+    if [[ $arch != arm64 || -s base-node.LICENSE ]]; then
+      cmp node/LICENSE base-node.LICENSE
+    fi
+    "$engine" run --rm --network none --entrypoint /bin/tar "$ref" \
+      -C /usr/local/lib/node_modules/npm -cf - . > base-npm.tar
+  fi
+  python3 -I -B "$src/notices.py" "$kind" "$arch"
   image="$prefix:$kind"
   if [[ "$engine" == podman ]]; then
     sed "1cFROM $ref" "$recipe" > "$kind.Dockerfile"
@@ -101,6 +139,8 @@ for kind in caddy node; do
   fi
   "$engine" build --pull=false --no-cache --file "$recipe" --tag "$image" "$kind"
   [[ $("$engine" image inspect "$image" --format '{{.Os}}/{{.Architecture}}') == "linux/$arch" ]]
+  read_as_user=("$engine" run --rm --network none --user 1000:1000 --entrypoint /bin/cat "$image")
+  "${read_as_user[@]}" /usr/share/doc/pto-calendar/NOTICE.txt | cmp "$kind/NOTICE.txt" -
   if [[ "$kind" == caddy ]]; then
     "$engine" run --rm --network none "$ref" caddy list-modules > original
     "$engine" run --rm --network none "$image" caddy list-modules > rebuilt
@@ -117,6 +157,7 @@ for kind in caddy node; do
       '
     echo 'Caddy bound privileged port 80 as a non-root user'
   else
+    "${read_as_user[@]}" /usr/local/LICENSE | cmp node/LICENSE -
     actual=$("$engine" run --rm --network none "$image" node -p process.version)
     node "$repo/infra/tests/node-runtime-check.mjs" --actual "$actual"
     "$engine" run --rm -i --network none --user 1000:1000 -e HOME=/tmp "$image" sh -es < "$src/test-npm.sh"
@@ -140,9 +181,11 @@ for kind in caddy node; do
   [[ $(cat "$kind-root/etc/hostname") == localhost ]]
   # Match actual payload bytes as well as versions. The reconstruction
   # helper deliberately omits links, so compare the regular files only.
+  cmp "$kind/NOTICE.txt" "$kind-root/usr/share/doc/pto-calendar/NOTICE.txt"
   if [[ $kind == caddy ]]; then
     cmp caddy/caddy caddy-root/usr/bin/caddy
   else
+    cmp node/LICENSE node-root/usr/local/LICENSE
     hash_files node/npm > expected.sha256
     hash_files node-root/usr/local/lib/node_modules/npm > archived.sha256
     cmp expected.sha256 archived.sha256

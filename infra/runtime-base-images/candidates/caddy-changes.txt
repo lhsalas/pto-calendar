@@ -1,0 +1,14 @@
+PTO Calendar verification build of Caddy 2.11.9
+https://github.com/lhsalas/pto-calendar
+
+Copyright 2015 Matthew Holt and The Caddy Authors
+Caddy is a registered trademark of Stack Holdings GmbH.
+PTO Calendar maintains this rebuild independently of the Caddy project.
+
+The upstream entry point and standard Caddy modules are unchanged. Both the
+original and rebuilt binaries use nobadger,nomysql,nopgx and disable cgo.
+The rebuild uses Go 1.27.5 in place of 1.27.3 and updates klauspost/compress
+and golang.org/x/{crypto,net,sync,sys,term,text}. Each Go notice below lists
+the linked version and the corresponding version in the original layer.
+The license texts for these updated components match the original versions.
+See the Caddy Apache 2.0 license under github.com/caddyserver/caddy/v2.

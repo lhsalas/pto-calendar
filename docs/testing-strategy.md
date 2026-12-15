@@ -1093,6 +1093,11 @@ and unreviewed digests. Required package and target checks remain active.
 [Candidate verification](../infra/runtime-base-images/candidates/README.md)
 runs on native Linux AMD64 and ARM64 for affected pull requests. It tests
 the replacement archives and an isolated application stack without publishing.
+Compare the official and rebuilt Caddy flags and linked Go dependencies in
+addition to the Caddy module list. Check both locked notice files and the
+Node license as UID 1000 and again in the reconstructed archives. The
+[redistribution review](../infra/runtime-base-images/candidates/README.md#license-files-and-remaining-review)
+remains open even when these checks pass.
 The Node candidate runs npm pack, clean installs, npx and diff without external
 networking. Loopback fixtures cover staged package downloads and node-gyp
 header extraction, including missing manifests and checksum mismatches.
@@ -1101,7 +1106,8 @@ Each runner verifies and reloads its own archive pair after the application
 smoke test. The PR dry run cannot upload the archives. The separate
 [manual workflow](../.github/workflows/candidate-publisher.yml) defaults to
 the same dry run. Its registry path requires explicit approval for the commit.
-Run `node --test infra/tests/candidate-images.test.mjs` and
+Run `node --test infra/tests/candidate-images.test.mjs`,
+`python3 -I -B infra/tests/test_candidate_notices.py` and
 `python3 -I -B infra/tests/test_candidate_publisher.py` for the daemon-free
 checks, including archive tampering, stale attempts and simulated registry responses.
 The production scan still evaluates the current pinned images independently.

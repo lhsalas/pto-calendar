@@ -1,0 +1,144 @@
+"""Offline regressions for the notices generated during native image verification."""
+
+from contextlib import chdir
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+import unittest
+
+SRC = Path(__file__).resolve().parents[1] / "runtime-base-images" / "candidates"
+sys.path.insert(0, str(SRC))
+import notices
+
+
+def binary():
+    settings = {"GOOS": "linux", "GOARCH": "arm64", "CGO_ENABLED": "0",
+                "-tags": "nobadger,nomysql,nopgx"}
+    return {
+        "GoVersion": "go1.27.5",
+        "Settings": [{"Key": key, "Value": value} for key, value in settings.items()],
+        "Deps": [{"Path": f"example/{i}", "Sum": "h1:fixture", "Version": "v1.0.0"}
+                 for i in range(147)],
+    }
+
+
+class NoticeTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
+
+    def test_go_build_metadata(self):
+        self.assertEqual(len(notices.go_dependencies(binary(), "arm64")), 148)
+        for key, value in [("-tags", "nobadger,nopgx"), ("GOARCH", "amd64"),
+                           ("CGO_ENABLED", "1"), ("GOOS", "darwin")]:
+            info = binary()
+            next(s for s in info["Settings"] if s["Key"] == key)["Value"] = value
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "build settings"):
+                notices.go_dependencies(info, "arm64")
+
+    def test_dependency_swap_even_at_the_same_count(self):
+        Path("base-caddy.json").write_text(json.dumps(binary()))
+        changed = binary()
+        changed["Deps"][0]["Path"] = "github.com/go-sql-driver/mysql"
+        Path("rebuilt.json").write_text(json.dumps(changed))
+        with self.assertRaisesRegex(ValueError, "linked Go modules"):
+            notices.caddy_notices("arm64")
+
+    def test_unexpected_dependency_metadata(self):
+        for change in [{"Replace": {}}, {"Path": "example/1"}, {"Sum": "invalid"}]:
+            info = binary()
+            info["Deps"][0].update(change)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "Go dependency"):
+                notices.go_dependencies(info, "arm64")
+
+    def test_missing_module_notices(self):
+        for name in ("base-caddy.json", "rebuilt.json"):
+            Path(name).write_text(json.dumps(binary()))
+        modules = notices.go_dependencies(binary(), "arm64")
+        Path("packages.tsv").write_text("".join(f"{m}\troot\troot/pkg\n" for m in modules))
+        Path("root/pkg").mkdir(parents=True)
+        Path("root/AUTHORS").write_text("Example authors")
+        Path("root/pkg/LICENSE").write_text("Nested terms only")
+        with self.assertRaisesRegex(ValueError, "missing Go module notices"):
+            notices.caddy_notices("arm64")
+        Path("root/LICENSE").write_text("Module terms")
+        Path("go/lib/time").mkdir(parents=True)
+        Path("go/lib/time/README").write_text("Time zone credits")
+        self.assertIn(b"Nested terms only", notices.caddy_notices("arm64").values())
+
+    def test_notice_filenames(self):
+        for name in ["LICENSE-2.0.txt", "LICENSE-APACHE-2.0", "LICENSE-ISC", "MIT-LICENSE",
+                     "LICENSE-BSD-3-Clause", "COPYING.LESSER", "UNLICENSE", "THIRD_PARTY_NOTICES.txt"]:
+            with self.subTest(name=name):
+                self.assertTrue(notices.is_notice(Path(name)))
+        self.assertFalse(notices.is_notice(Path("license.js")))
+
+    def test_linked_inputs(self):
+        Path("original").write_text("Terms")
+        Path("LICENSE").symlink_to("original")
+        Path("package.json").hardlink_to("original")
+        for name in ("LICENSE", "package.json"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "linked or special"):
+                notices.regular_input(Path(name))
+
+    def test_invalid_base_npm_members(self):
+        for name, kind in [("../LICENSE", tarfile.REGTYPE), ("/LICENSE", tarfile.REGTYPE),
+                           ("./LICENSE", tarfile.REGTYPE), ("NOTICE", tarfile.LNKTYPE),
+                           ("package.json", tarfile.SYMTYPE)]:
+            with tarfile.open("base-npm.tar", "w") as archive:
+                archive.addfile(tarfile.TarInfo("LICENSE"))
+                entry = tarfile.TarInfo(name)
+                entry.type = kind
+                archive.addfile(entry)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "invalid base npm"):
+                notices.base_npm()
+
+    def test_base_npm_inventory_and_nested_notice(self):
+        with tarfile.open("base-npm.tar", "w") as archive:
+            for name, data in [
+                ("./package.json", b'{"name":"npm","version":"11.21.3"}'),
+                ("./node_modules/dep/package.json", b'{"name":"dep","version":"1"}'),
+                ("./node_modules/dep/vendor/LICENSE-MIT.txt", b"Nested terms"),
+                ("./node_modules/dep/license.js", b"ignored"),
+            ]:
+                entry = tarfile.TarInfo(name)
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+        files = notices.base_npm()
+        # A nested license cannot stand in for the package's own license.
+        with self.assertRaisesRegex(ValueError, "unexpected Base npm packages without notices"):
+            notices.npm_notices(files, "Base npm", {"npm@11.21.3"})
+        records = notices.npm_notices(files, "Base npm", {"npm@11.21.3", "dep@1"})
+        self.assertEqual(len(records), 2)
+        self.assertIn(b"npm@11.21.3 / .", records["Base npm package list"])
+        self.assertEqual(records["Base npm dep@1 / node_modules/dep/vendor/LICENSE-MIT.txt"],
+                         b"Nested terms")
+        self.assertFalse(Path("node_modules").exists())
+
+    def test_notice_order_and_shared_text(self):
+        first = {"Caddy": b"Shared", "Go": b"Other", "npm": b"Shared"}
+        data = notices.render(first)
+        self.assertEqual(data, notices.render(dict(reversed(first.items()))))
+        self.assertIn(b"Caddy\nnpm\n\nShared", data)
+        self.assertEqual(data.count(b"Shared"), 1)
+        with self.assertRaisesRegex(ValueError, "empty notice"):
+            notices.render({"lib": b" "})
+
+    def test_review_digest_and_non_root_readability(self):
+        path = Path("NOTICE.txt")
+        data = notices.render({"lib": b"Original", "nested": b"Nested"})
+        digest = hashlib.sha256(data).hexdigest()
+        for entries in [{"lib": b"Original"}, {"lib": b"Edited", "nested": b"Nested"}]:
+            with self.assertRaisesRegex(ValueError, "unreviewed"):
+                notices.write_checked(path, notices.render(entries), digest)
+            self.assertFalse(path.exists())
+        notices.write_checked(path, data, digest)
+        self.assertEqual(path.read_bytes(), data)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
+
+if __name__ == "__main__":
+    unittest.main()

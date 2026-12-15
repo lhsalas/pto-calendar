@@ -4,17 +4,18 @@
 
 ## Reproduce
 
-Use native Linux AMD64 or ARM64, a local matching Docker daemon or rootless Podman, the repository Node version, Bash, curl, Git, jq, OpenSSL, GNU tar/coreutils and Python 3.11+. Allow several GB of scratch space. Run from the checkout with a clean application tree. The script reads the tracked app sources and Dockerfiles from HEAD and rejects uncommitted changes to these files. It uses the current proxy configuration.
+Use native Linux AMD64 or ARM64, a local matching Docker daemon or rootless Podman, the repository Node version, Bash, curl, Git, jq, OpenSSL, bzip2, GNU tar/coreutils and Python 3.11+. Allow several GB of scratch space. Run from the checkout with a clean application tree. The script reads the tracked app sources and Dockerfiles from HEAD and rejects uncommitted changes to these files. It uses the current proxy configuration.
 
 ```sh
 node --test infra/tests/candidate-images.test.mjs
+python3 -I -B infra/tests/test_candidate_notices.py
 python3 -I -B infra/tests/test_candidate_publisher.py
 bash infra/runtime-base-images/candidates/verify.sh amd64 --dry-run
 # On a native ARM64 Podman host
 CONTAINER_ENGINE=podman bash infra/runtime-base-images/candidates/verify.sh arm64
 ```
 
-The runner verifies downloads of Go 1.27.5, Trivy 0.76.2 and Umoci 0.6.0. Separate build contexts contain only the signed Alpine update script and the replacement binary or npm tree. Both Dockerfiles derive from immutable official Alpine 3.24 indexes. The signed OpenSSL and BusyBox updates are shared with the application builds.
+The runner verifies downloads of Go 1.27.5, Trivy 0.76.2 and Umoci 0.6.0. Separate build contexts contain the Alpine update script, the replacement binary or npm tree and the reviewed notice files. Both Dockerfiles derive from immutable official Alpine 3.24 indexes. The signed OpenSSL and BusyBox updates are shared with the application builds.
 
 ## Inputs to review
 
@@ -32,7 +33,17 @@ The runner verifies downloads of Go 1.27.5, Trivy 0.76.2 and Umoci 0.6.0. Separa
 
 The download tests serve fixtures on loopback inside a container with external networking disabled. They need no registry account. The pacote patch was authored against 22.0.2. Its released JavaScript matches 22.0.1, which is bundled here. This backport retains the bundled dependency ranges except for tar and minizlib. The 22.0.2 manifest raises five other minimums. Reassess those dependency trees when refreshing the patch.
 
-The tests require the npm, libnpmdiff, pacote, minizlib, tar, node-gyp and private undici license notices to remain in the image. Before any distribution, document the exact downstream changes, confirm the applicable path under [section 4 of npm's Artistic License 2.0](https://opensource.org/license/Artistic-2.0), and check the separate licenses of the dependencies. Test success alone does not approve redistribution.
+## License files and remaining review
+
+Both images carry `/usr/share/doc/pto-calendar/NOTICE.txt`. Each runner checks that UID 1000 can read the expected bytes and compares the saved image's merged files against the originals. The same checks cover the [Node.js license](https://github.com/nodejs/node/blob/v26.15.0/LICENSE) at `/usr/local/LICENSE`. The download follows `.nvmrc` and must match the original license wherever present. Only the pinned ARM64 base lacks that file.
+
+- **Caddy.** The builder checks the entry point against upstream and sets `nobadger,nomysql,nopgx`. Both Go binaries must report the expected settings and the same 147 dependency names. This excludes 13 extra linked modules, including the Go MySQL driver. The 136 Caddy modules alone cannot detect that difference. The notice identifies both versions of each dependency, including the seven updated modules. It collects the Go and module license files, credits, patents, nested notices and time zone provenance. Go's bundled x/sys contributes two additional files on AMD64.
+- **npm.** Preserve the original layer's 144-package inventory and the replacement's 149-package inventory. The notice groups identical texts under all their source paths. It includes the upstream npm terms, nested licenses, additional SPDX, Sigstore, llhttp and QRCode credits, input checksums and a description of downstream changes. Keep the installed licenses in the npm tree. The set of package versions missing top-level terms must exactly match the reviewed list for each layer.
+- **Alpine.** Both notices include BusyBox and OpenSSL license texts and identify the original and updated Alpine recipes. A recipe link alone does not supply corresponding source.
+
+The SHA-256 values in `notices.py` cover the complete generated files. When refreshing inputs, inspect the generated text locally, compare the linked versions and notices with the pinned bases, check embedded resources and reconcile all changes before updating any hash. Recheck the licenses for both versions of each updated Go module. The current texts match. Run both native proofs after every refresh.
+
+**Redistribution remains on hold.** Resolve missing notices for `@npmcli/agent` 4.0.2 and 5.0.2 and `proxy-agent-negotiate` 1.1.0. Confirm rights to the third-party npm changes and the source distribution path under [section 4 of npm's Artistic License 2.0](https://opensource.org/license/Artistic-2.0). Complete the embedded asset and Alpine reviews, including corresponding source for both BusyBox revisions. A successful build checks the reviewed inventory and file contents only.
 
 ## What a passing proof means
 

@@ -288,6 +288,7 @@ test('native proof is read-only and cannot publish or deploy', () => {
     'verify.sh',
     'accept.sh',
     'handoff.py',
+    'notices.py',
     'smoke.sh',
     'prepare-npm.sh',
     'test-npm.sh',

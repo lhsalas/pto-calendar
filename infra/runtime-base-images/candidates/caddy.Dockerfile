@@ -3,4 +3,5 @@ LABEL org.opencontainers.image.description="PTO verification candidate with stan
 LABEL org.opencontainers.image.source="https://github.com/lhsalas/pto-calendar" io.pto-calendar.family="caddy"
 RUN --mount=type=bind,source=install-node-alpine-fixes.sh,target=/tmp/fixes.sh sh /tmp/fixes.sh
 COPY caddy /usr/bin/caddy
+COPY NOTICE.txt /usr/share/doc/pto-calendar/NOTICE.txt
 RUN chmod 0755 /usr/bin/caddy && setcap cap_net_bind_service=+p /usr/bin/caddy && caddy version | grep '^v2.11.9 '
