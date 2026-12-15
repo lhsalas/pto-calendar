@@ -1093,6 +1093,9 @@ and unreviewed digests. Required package and target checks remain active.
 [Candidate verification](../infra/runtime-base-images/candidates/README.md)
 runs on native Linux AMD64 and ARM64 for affected pull requests. It tests
 the replacement archives and an isolated application stack without publishing.
+The Node candidate runs npm pack, clean installs, npx and diff without external
+networking. Loopback fixtures cover staged package downloads and node-gyp
+header extraction, including missing manifests and checksum mismatches.
 Run `node --test infra/tests/candidate-images.test.mjs` for the daemon-free checks.
 The production scan still evaluates the current pinned images independently.
 

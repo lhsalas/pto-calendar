@@ -23,7 +23,8 @@ const required = {
     stdlib: 'v1.27.5',
     'github.com/caddyserver/caddy/v2': 'v2.11.9',
     'github.com/klauspost/compress': 'v1.20.2',
-    'golang.org/x/net': 'v0.62.0',
+    'golang.org/x/net': 'v0.64.0',
+    'golang.org/x/crypto': 'v0.60.0',
   },
 };
 

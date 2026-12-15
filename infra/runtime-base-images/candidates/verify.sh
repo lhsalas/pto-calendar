@@ -103,6 +103,7 @@ for kind in caddy node; do
     actual=$("$engine" run --rm --network none "$image" node -p process.version)
     node "$repo/infra/tests/node-runtime-check.mjs" --actual "$actual"
     "$engine" run --rm -i --network none "$image" sh -es < "$src/test-npm.sh"
+    "$engine" run --rm -i --network none "$image" node --input-type=module < "$src/test-npm-downloads.mjs"
   fi
   config=$("$engine" image inspect "$image" --format '{{.Id}}')
   config=sha256:${config#sha256:}

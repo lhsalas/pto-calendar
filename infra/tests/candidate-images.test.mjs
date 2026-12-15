@@ -108,14 +108,18 @@ test('Caddy requires the rebuilt Go inventory and the fixed Brotli package', () 
     pkg('stdlib', 'v1.27.5'),
     pkg('github.com/caddyserver/caddy/v2', 'v2.11.9'),
     pkg('github.com/klauspost/compress', 'v1.20.2'),
-    pkg('golang.org/x/net', 'v0.62.0'),
+    pkg('golang.org/x/crypto', 'v0.60.0'),
+    pkg('golang.org/x/net', 'v0.64.0'),
   ];
   const verify = () => checkCandidate(inputs(report, 'caddy'), 'caddy', 'arm64', config);
   assert.deepEqual(verify(), []);
   os.Packages.at(-1).Version = '1.2.0-r0';
   assert.throws(verify, /brotli-libs/);
   os.Packages.at(-1).Version = '1.2.1-r0';
-  app.Packages.pop();
+  app.Packages.at(-2).Version = 'v0.58.0';
+  assert.throws(verify, /x\/crypto/);
+  app.Packages.at(-2).Version = 'v0.60.0';
+  app.Packages.at(-1).Version = 'v0.62.0';
   assert.throws(verify, /x\/net/);
 });
 
@@ -278,9 +282,27 @@ test('native proof is read-only and cannot publish or deploy', () => {
   assert.doesNotMatch(workflow, elevated);
   for (const line of workflow.matchAll(/uses: (\S+)/g))
     assert.match(line[1], /^actions\/(checkout|setup-node)@[a-f0-9]{40}$/);
-  for (const name of ['verify.sh', 'smoke.sh', 'prepare-npm.sh']) {
+  for (const name of [
+    'verify.sh',
+    'smoke.sh',
+    'prepare-npm.sh',
+    'test-npm.sh',
+    'test-npm-downloads.mjs',
+  ]) {
     const script = read('infra/runtime-base-images/candidates/' + name);
     assert.doesNotMatch(script, /\b(login|push|publish)\b|deploy\.sh/);
     assert.doesNotMatch(script, elevated);
+  }
+});
+
+test('both npm probes run without external networking', () => {
+  const verify = readFileSync(
+    new URL('../runtime-base-images/candidates/verify.sh', import.meta.url),
+    'utf8',
+  );
+  for (const script of ['test-npm.sh', 'test-npm-downloads.mjs']) {
+    const commands = verify.split('\n').filter((line) => line.includes('/' + script + '"'));
+    assert.equal(commands.length, 1);
+    assert.match(commands[0], /run --rm -i --network none "\$image"/);
   }
 });
