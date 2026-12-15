@@ -1,6 +1,7 @@
 """Offline regressions for native Alpine rebuilds and the isolated reader."""
 
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
+import gzip
 import hashlib
 import io
 import os
@@ -18,6 +19,7 @@ SRC = ROOT / "infra/runtime-base-images/candidates"
 sys.path.insert(0, str(SRC))
 import alpine_packages as packages
 import alpine_sources as sources
+import alpine_zstd as zstd
 
 
 ELF = b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x03\x00\x3e\x00" + bytes(44)
@@ -95,6 +97,112 @@ class PackageTests(unittest.TestCase):
         self.assertIn(hashlib.sha256(ELF).hexdigest(), output.getvalue())
         self.assertIn(hashlib.sha256(ELF + b"different").hexdigest(), output.getvalue())
 
+    def test_repro_requires_all_five_exact_binaries_in_each_relevant_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:
+            root = Path(tmp)
+
+            def save(name, files):
+                with archive(files) as tar:
+                    data = tar.fileobj.getvalue()
+                    (root / name).write_bytes(gzip.compress(data) if name.endswith(".apk") else data)
+
+            def snapshot(kind, stage, omit=None, changed=None):
+                names = ["apk-tools", "libapk"]
+                if kind == "caddy":
+                    names.extend(["curl", "libcurl"])
+                if stage == "base":
+                    names.append("busybox")
+                db, files = [], {}
+                for name in names:
+                    if name == omit:
+                        continue
+                    target = packages.REPRO[name]
+                    parent, file = target.rsplit("/", 1)
+                    db.append(f"P:{name}\nV:1.37.0-r32\no:{name}\nL:GPL-2.0-only\n"
+                              f"D:so:libc.musl-x86_64.so.1\nF:{parent}\nR:{file}")
+                    files[target] = ELF + (b"changed" if changed == name else b"")
+                    save(name + "-1.37.0-r32.apk", {
+                        ".PKGINFO": META.replace(b"busybox", name.encode()), target: ELF})
+                files["lib/apk/db/installed"] = "\n\n".join(db).encode()
+                save(f"{kind}-{stage}.tar", files)
+
+            for kind in ("node", "caddy"):
+                for stage in ("base", "update"):
+                    snapshot(kind, stage)
+            packages.check("repro", root, "x86_64", root)
+            self.assertEqual(output.getvalue().count("Exact match "), 14)
+            snapshot("caddy", "update", omit="libcurl")
+            with self.assertRaisesRegex(ValueError, "missing reproduction packages.*libcurl"):
+                packages.check("repro", root, "x86_64", root)
+            snapshot("caddy", "update", changed="libcurl")
+            with self.assertRaisesRegex(ValueError, "libcurl.*reproduction mismatch"):
+                packages.check("repro", root, "x86_64", root)
+
+    def test_zstd_requires_training_profiles_for_c_objects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            objects = root / "lib" / (zstd.LIB + ".p")
+            objects.mkdir(parents=True)
+            (root / "build.ninja").write_text("-fprofile-generate")
+            with self.assertRaisesRegex(ValueError, "missing profile use"):
+                zstd.profiles(root)
+            (root / "build.ninja").write_text("-fprofile-use")
+            (objects / ".._lib_compress.c.o").touch()
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                zstd.profiles(root)
+            profile = objects / ".._lib_compress.c.gcda"
+            profile.write_bytes(b"adcg")
+            with self.assertRaisesRegex(ValueError, "invalid compiler profile"):
+                zstd.profiles(root)
+            profile.write_bytes(b"adcg" + bytes(32))
+            self.assertEqual(zstd.profiles(root), {profile.name: profile})
+            (objects / "unexpected.gcda").touch()
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                zstd.profiles(root)
+
+    def test_zstd_requires_dynamic_interface(self):
+        tags = "(SONAME) [libzstd.so.1]\n(NEEDED) [libc.so]"
+        symbol = " 1: 1234 55 FUNC GLOBAL DEFAULT 11 ZSTD_decompress"
+        with patch.object(subprocess, "check_output", side_effect=[tags, symbol, tags, symbol]):
+            self.assertEqual(zstd.interface("image"), zstd.interface("rebuilt"))
+        with patch.object(subprocess, "check_output", return_value="(NEEDED) [libc.so]"), \
+                self.assertRaisesRegex(ValueError, "dynamic tags"):
+            zstd.interface("missing soname")
+        with patch.object(subprocess, "check_output", side_effect=[tags, symbol.replace("11", "UND")]), \
+                self.assertRaisesRegex(ValueError, "missing libzstd exports"):
+            zstd.interface("import only")
+
+    def test_zstd_replay_rejects_stale_and_different_outputs(self):
+        for failure, message in [("stale", "did not relink"), ("other", "first packaged library")]:
+            with self.subTest(failure), tempfile.TemporaryDirectory() as tmp, chdir(tmp), \
+                    redirect_stdout(io.StringIO()), patch.dict(os.environ, JOBS="1"):
+                first, second = Path("first"), Path("second")
+                for folder in (first, second):
+                    objects = folder / "lib" / (zstd.LIB + ".p")
+                    objects.mkdir(parents=True)
+                    (folder / "build.ninja").write_text("-fprofile-use")
+                    (objects / "test.c.o").touch()
+                    (objects / "test.c.gcda").write_bytes(b"adcg" + bytes(32) + folder.name.encode())
+                payload = Path("original.so")
+                payload.write_bytes(b"original")
+                lib = second / "lib" / zstd.LIB
+                lib.write_bytes(payload.read_bytes())
+
+                def build(command, **kwargs):
+                    if command[0] == "ninja":
+                        self.assertFalse(lib.exists())
+                        self.assertFalse((objects / "test.c.o").exists())
+                        self.assertTrue((objects / "test.c.gcda").read_bytes().endswith(b"first"))
+                        if failure != "stale":
+                            lib.write_bytes(b"changed")
+                    elif command[0] == "strip":
+                        command[-2].write_bytes(lib.read_bytes())
+                    return subprocess.CompletedProcess(command, 0, stdout="")
+
+                with patch.object(subprocess, "run", side_effect=build), \
+                        self.assertRaisesRegex(ValueError, message):
+                    zstd.replay(first, second, payload)
+
     def test_mtab_requires_packaged_link_even_when_docker_replaces_it(self):
         checksum = "Q1aFfANMgcqDT9yYrvPxy5ePVsaZg="
         record = ("P:alpine-baselayout-data\nV:3.7.2-r1\no:alpine-baselayout\nL:GPL-2.0-only\n"
@@ -141,7 +249,7 @@ class PackageTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/alpine-rebuild.yml").read_text()
         for marker in ("on:\n  pull_request:", "permissions:\n  contents: read",
                        "persist-credentials: false", "ubuntu-24.04-arm",
-                       "arch: [amd64, arm64]", "group: [updates, both, gcc]"):
+                       "arch: [amd64, arm64]", "group: [updates, both, gcc, repro]"):
             self.assertIn(marker, workflow)
         self.assertEqual(len(re.findall(r"uses: actions/checkout@[0-9a-f]{40}", workflow)), 1)
         self.assertEqual(workflow.count("uses:"), 1)
@@ -150,7 +258,8 @@ class PackageTests(unittest.TestCase):
         self.assertIn('cmp offer/alpine.tar proof/sources.tar', outer)
         self.assertIn('run --rm --network none --security-opt no-new-privileges', outer)
         for text in [workflow, outer, *((SRC / name).read_text() for name in (
-                "abuild.sh", "alpine-builder.Dockerfile", "alpine-probe.sh", "alpine_packages.py"))]:
+                "abuild.sh", "alpine-builder.Dockerfile", "alpine-probe.sh", "alpine_packages.py",
+                "alpine_zstd.py"))]:
             self.assertNotRegex(text, r"workflow_dispatch|pull_request_target|secrets\.|: write|"
                                       r"upload-artifact|--privileged|docker\.sock|--network[= ]host|"
                                       r"\b(sudo|login|push|publish)\b|deploy\.sh|registry\.sh")

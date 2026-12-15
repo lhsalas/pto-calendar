@@ -1100,7 +1100,10 @@ the original and reconstructed APK databases with the reviewed Alpine source
 index. Changes to Alpine inputs or the rebuild tooling also run
 [isolated download and package rebuilds](../infra/runtime-base-images/candidates/README.md#rebuild-alpine-packages)
 on both native architectures. Run `python3 -I -B infra/tests/test_alpine_packages.py`
-for the offline comparisons. Inspect reported hash differences and verify
+for the offline comparisons. On each platform require the [alternate builds](../infra/runtime-base-images/candidates/README.md#investigate-binary-differences)
+of BusyBox r31, apk, libapk, curl and libcurl to match their installed payloads.
+For libzstd, replay the compiler profile, compare dynamic interfaces and run
+cross-decoding and truncated-frame checks. Inspect reported hash differences and verify
 anonymous access at the actual distribution location before release. The
 [redistribution review](../infra/runtime-base-images/candidates/README.md#license-files-and-remaining-review)
 remains open even when these checks pass.

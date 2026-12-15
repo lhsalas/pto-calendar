@@ -58,7 +58,7 @@ cd infra/runtime-base-images/candidates
 arch=amd64
 dir=$(mktemp -d)
 python3 -I -B alpine_sources.py collect "$dir/alpine"
-for group in updates both gcc; do
+for group in updates both gcc repro; do
   bash rebuild-alpine.sh "$arch" "$group" "$dir/alpine" || exit 1
 done
 ```
@@ -68,12 +68,21 @@ Omit the last argument to collect fresh inputs for a single run. Hosted runners 
 The script checks the collection and the deterministic tar digest before serving it on isolated loopback. A second container without a source mount retrieves the checksums and tar anonymously. The downloaded bytes must match the independent digest and the original archive. Only the downloaded copy is used for compilation. The builder tools and pinned reference images require network access during preparation. Package builds run offline as an unprivileged user, with disposable signing keys. Only the matching build dependencies are installed locally for BusyBox.
 
 - `updates` rebuilds both BusyBox and OpenSSL revisions. Each BusyBox build first rebuilds its own skalibs and utmps, then runs the recipe's check phase with internet tests disabled. This step also relinks BusyBox. Compare all applet paths and exercise a verified loopback TLS 1.3 connection with each pair of rebuilt OpenSSL libraries.
-- `both` covers the other packages common to the original and updated inventories, excluding GCC.
+- `both` covers the other packages common to the original and updated inventories, excluding GCC. It also repeats the zstd training run and checks the resulting libraries as described below.
 - `gcc` rebuilds the Node runtime libraries libatomic, libgcc and libstdc++. A disposable recipe copy limits GCC to C and C++, disables bootstrap and sanitizer builds, and uses unoptimized host tools. It keeps the target optimization flags. The archived recipe remains unchanged.
+- `repro` runs a second comparison for five binaries with alternate build inputs. It requires exact package payload matches in every relevant snapshot.
 
-Across the three groups, compare 40 distinct installed APK revisions against the pinned bases and their signed updates. Check names, versions, origins, licenses, architectures, dependencies, payload paths, modes, symlinks and data. Review reported ELF hash differences and the five account or host configuration paths that may be changed during image setup. Current Alpine 3.24 tools include abuild 3.17.0-r0 even for older packages. This exercise does not reproduce every historical toolchain, run all upstream tests or require binary identity.
+The first three groups compare 40 distinct installed APK revisions against the pinned bases and their signed updates. Check names, versions, origins, licenses, architectures, dependencies, payload paths, modes, symlinks and data. Review reported ELF hash differences and the five account or host configuration paths that may be changed during image setup. Current Alpine 3.24 tools include abuild 3.17.0-r0 even for older packages. This exercise does not reproduce every historical toolchain or run every upstream test suite.
 
 The base layers and APKs use `../proc/mounts` for `/etc/mtab`. [Docker's initialization layer](https://github.com/moby/moby/blob/master/daemon/initlayer/setup_unix.go) creates the absolute link `/proc/mounts` before the snapshot runs. The comparison requires the original APK checksum record and relative link in the rebuilt package. Only the running snapshot may use the absolute spelling. Every other symlink must match exactly.
+
+### Investigate binary differences
+
+The `repro` group uses a disposable offline builder and the same source tar. It keeps the r31 BusyBox recipe and utmps 0.1.3.2 and changes its static skalibs input to 2.15.0.0. It installs locally rebuilt OpenSSL 3.5.9, zlib 1.3.2 and zstd 1.5.7 before building apk and libapk. For curl and libcurl it also installs the rebuilt nghttp2 tool, library and headers, selects BusyBox awk and removes optional development headers and BusyBox extras. The exact check covers both base images and their updated snapshots wherever those packages occur. Updated BusyBox r32 is checked separately in `updates`. These combinations test whether the archived sources can reproduce the installed files. They cannot establish which tools Alpine originally used.
+
+The zstd 1.5.7 recipe uses [profile-guided optimization](https://mesonbuild.com/howtox.html#use-profile-guided-optimization). Its tests include timed runs. The `both` job trains twice in separate source trees at the same build path, then replaces the second set of GCC profiles with the first set and forces recompilation. The replay must reproduce the complete stripped library from the first APK byte for byte. Compare the logged SHA-256 values for the profiles, complete libraries and executable sections. Fresh profiles may differ, and the original builder's profile is unavailable.
+
+The verifier compares the installed Caddy library with both freshly built APK payloads. It checks the library version, SONAME, required libraries and dynamic symbol names, types, binding, visibility and direction. It exercises each encoder against both other decoders at four compression levels, checks the decoded bytes and rejects truncated frames. These checks cannot establish complete behavioral equivalence or identity with the original binary.
 
 **Keep distribution on hold.** Isolated retrieval exercises the transfer process only. Before release, review differences and notices, bind the final immutable image digests to their exact source digest, and test the advertised access instructions from a clean, unauthenticated client at the actual release location. Verify both architectures, older layers and retention for each distributed version.
 

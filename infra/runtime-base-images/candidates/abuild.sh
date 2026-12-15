@@ -54,6 +54,34 @@ rebuild() {
 case "$1" in
   base) rebuild skalibs 2.14.5.0-r0; rebuild utmps 0.1.3.2-r0 ;;
   update) rebuild skalibs 2.15.0.0-r0; rebuild utmps 0.1.3.3-r0 ;;
+  repro)
+    # Separate, disposable builder. Keep the original recipe and timestamp,
+    # and change just the statically linked skalibs revision for BusyBox.
+    rebuild skalibs 2.15.0.0-r0
+    rebuild utmps 0.1.3.2-r0
+    rebuild busybox 1.37.0-r31
+
+    # Match the dependency versions used in the image. Only install locally
+    # signed packages. Never install over the images under comparison.
+    rebuild openssl 3.5.9-r0
+    rebuild zlib 1.3.2-r1
+    rebuild zstd 1.5.7-r2
+    rebuild nghttp2 1.70.0-r0
+    apk --no-network add --no-scripts \
+      "$packages"/libcrypto3-*.apk "$packages"/libssl3-*.apk \
+      "$packages"/openssl-[0-9]*.apk "$packages"/openssl-dev-*.apk "$packages"/openssl-libs-static-*.apk \
+      "$packages"/zlib-[0-9]*.apk "$packages"/zlib-dev-*.apk "$packages"/zlib-static-*.apk \
+      "$packages"/zstd-[0-9]*.apk "$packages"/zstd-dev-*.apk "$packages"/zstd-libs-*.apk
+    rebuild apk-tools 3.0.9-r0
+
+    # curl detects optional tools and development headers at configure time.
+    apk --no-network del --no-scripts linux-headers libcap-dev gawk busybox-extras
+    ln -s /bin/busybox /usr/bin/awk
+    apk --no-network add --no-scripts "$packages"/nghttp2-[0-9]*.apk \
+      "$packages"/nghttp2-libs-*.apk "$packages"/nghttp2-dev-*.apk
+    rebuild curl 8.23.0-r0
+    run python3 -I -B /proof/alpine_packages.py repro "$packages" "$(apk --print-arch)"
+    exit 0 ;;
   both|gcc) ;;
   *) exit 2 ;;
 esac
@@ -64,4 +92,14 @@ done < alpine/alpine-sources.tsv
 run python3 -I -B /proof/alpine_packages.py "$1" "$packages" "$(apk --print-arch)"
 case "$1" in
   base|update) run sh /proof/alpine-probe.sh "$packages" "$1" ;;
+  both)
+    # Preserve the first build and train again in a fresh tree at the same path.
+    # The second run must not pick up packages or profile data from the first.
+    run mkdir first second
+    run mv aports/main/zstd first/
+    run mv "$packages"/zstd-*.apk first/
+    rebuild zstd 1.5.7-r2
+    run apk --no-network extract --no-chown --destination first first/zstd-libs-*.apk
+    run apk --no-network extract --no-chown --destination second "$packages"/zstd-libs-*.apk
+    run python3 -I -B /proof/alpine_zstd.py ;;
 esac

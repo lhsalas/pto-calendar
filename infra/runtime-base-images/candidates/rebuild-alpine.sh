@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 src=$(cd "$(dirname "$0")" && pwd)
 arch=${1:?expected amd64 or arm64}
-group=${2:?expected updates, both or gcc}
+group=${2:?expected updates, both, gcc or repro}
 engine=${CONTAINER_ENGINE:-docker}
 case "$(uname -sm)/$arch" in
   "Linux x86_64/amd64"|"Linux aarch64/arm64") ;;
@@ -18,7 +18,7 @@ esac
 [[ $# == 2 || $# == 3 ]] || exit 2
 case "$group" in
   updates) stages=(base update) ;;
-  both|gcc) stages=("$group") ;;
+  both|gcc|repro) stages=("$group") ;;
   *) exit 2 ;;
 esac
 unset DOCKER_DEFAULT_PLATFORM
@@ -97,7 +97,7 @@ for kind in node caddy; do
   python3 -I -B "$src/alpine_sources.py" image "$kind" "$arch" "$kind-base.db" "$kind-update.db"
 done
 
-cp "$src/abuild.sh" "$src/alpine_packages.py" "$src/alpine-probe.sh" proof/
+cp "$src/abuild.sh" "$src/alpine_packages.py" "$src/alpine-probe.sh" "$src/alpine_zstd.py" proof/
 chmod 644 proof/*
 for stage in "${stages[@]}"; do
   "$engine" run --rm --network none --security-opt no-new-privileges \

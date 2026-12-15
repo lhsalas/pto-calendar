@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        group: [updates, both, gcc]
+        group: [updates, both, gcc, repro]
         include:
           - arch: amd64
             runner: ubuntu-24.04

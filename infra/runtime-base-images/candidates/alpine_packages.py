@@ -12,6 +12,8 @@ CONFIG = {"etc/hosts", "etc/hostname", "etc/group", "etc/passwd", "etc/shadow"}
 MACHINE = {"x86_64": 62, "aarch64": 183}
 # APK's installed Q1 record for the literal ../proc/mounts link in both base layers.
 MTAB_CHECKSUM = "Q1aFfANMgcqDT9yYrvPxy5ePVsaZg="
+REPRO = {"apk-tools": "sbin/apk", "libapk": "usr/lib/libapk.so.3.0.0",
+         "busybox": "bin/busybox", "curl": "usr/bin/curl", "libcurl": "usr/lib/libcurl.so.4.8.0"}
 
 
 def installed(record):
@@ -91,6 +93,15 @@ def compare(apk, image, fields, paths, arch):
     return len(differences)
 
 
+def repro_targets(kind, stage):
+    targets = REPRO.copy()
+    if kind == "node":
+        del targets["curl"], targets["libcurl"]
+    if stage == "update":
+        del targets["busybox"]
+    return targets
+
+
 def check(group, packages, arch, folder):
     if arch not in MACHINE:
         raise ValueError("expected native Alpine builder")
@@ -100,19 +111,34 @@ def check(group, packages, arch, folder):
         for stage in ("base", "update"):
             with tarfile.open(folder / f"{kind}-{stage}.tar") as image:
                 db = image.extractfile("lib/apk/db/installed").read().decode()
+                expected = repro_targets(kind, stage) if group == "repro" else {}
                 for record in db.strip().split("\n\n"):
                     fields, paths = installed(record)
                     origin = fields["o"]
                     scope = {"gcc": "gcc", "busybox": stage, "openssl": stage}.get(origin, "both")
-                    if scope != group:
+                    if group == "repro":
+                        if fields["P"] not in expected:
+                            continue
+                        target = expected.pop(fields["P"])
+                        if target not in paths or not image.getmember(target).isfile():
+                            raise ValueError(f"missing reproduction target {target}")
+                    elif scope != group:
                         continue
                     package = f'{fields["P"]}-{fields["V"]}.apk'
                     # APK v2 has separate gzip/tar members for signature, metadata and payload.
                     with tarfile.open(packages / package, "r:gz", ignore_zeros=True) as apk:
-                        changed += compare(apk, image, fields, paths, arch)
+                        differences = compare(apk, image, fields, paths, arch)
+                    if group == "repro":
+                        if differences:
+                            raise ValueError(f"{package}: reproduction mismatch")
+                        digest = hashlib.sha256(image.extractfile(target).read()).hexdigest()
+                        print(f"Exact match {kind} {stage} {package} {target} {digest}")
+                    changed += differences
                     matched.add(package)
                     total += len(paths)
-    sizes = {"base": 5, "update": 5, "gcc": 3, "both": 27}
+                if expected:
+                    raise ValueError(f"missing reproduction packages {sorted(expected)}")
+    sizes = {"base": 5, "update": 5, "gcc": 3, "both": 27, "repro": len(REPRO)}
     if len(matched) != sizes[group]:
         raise ValueError("incomplete rebuilt package set")
     print(f"{arch} {group}: {len(matched)} distinct APKs, {total} file comparisons, "
