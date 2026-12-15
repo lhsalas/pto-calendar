@@ -1095,7 +1095,10 @@ runs on native Linux AMD64 and ARM64 for affected pull requests. It tests
 the replacement archives and an isolated application stack without publishing.
 Compare the official and rebuilt Caddy flags and linked Go dependencies in
 addition to the Caddy module list. Check both locked notice files and the
-Node license as UID 1000 and again in the reconstructed archives. The
+Node license as UID 1000 and again in the reconstructed archives. Compare
+the original and reconstructed APK databases with the reviewed Alpine source
+index. [Verify the complete source collection](../infra/runtime-base-images/candidates/ALPINE.md)
+separately before considering release. The
 [redistribution review](../infra/runtime-base-images/candidates/README.md#license-files-and-remaining-review)
 remains open even when these checks pass.
 The Node candidate runs npm pack, clean installs, npx and diff without external

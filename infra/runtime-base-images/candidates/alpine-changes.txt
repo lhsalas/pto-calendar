@@ -9,5 +9,14 @@ https://gitlab.alpinelinux.org/alpine/aports/-/tree/b52cea3aa8201f39769a614bd1a3
 https://gitlab.alpinelinux.org/alpine/aports/-/tree/29b9ec24b1b5b39aeef51fa2a044210e2ec5258e/main/openssl
 https://gitlab.alpinelinux.org/alpine/aports/-/tree/cfb6d6707229d0229667025f983ba271d3c02bec/main/openssl
 
-Internal verification only. Alpine license and corresponding source review
-is incomplete. These links do not constitute a source offer.
+Internal verification only. The source collection is pending release review
+and recipient access checks. These links do not constitute a source offer.
+
+Alpine source index for both images
+
+Each row identifies the main/<origin> recipe at an Alpine aports commit.
+The SHA-256 covers the recipe directory archive. The last two columns list
+installed packages in each image. A dash indicates no installed package.
+Stage "base" covers original versions and "update" covers replacements.
+"both" marks unchanged packages. "build" identifies the additional utmps
+and skalibs inputs at the corresponding BusyBox commits.

@@ -43,5 +43,23 @@ appear below. The vendored QRCode for JavaScript in qrcode-terminal 0.12.0
 is covered by the MIT terms below. QR Code is a registered trademark of
 DENSO WAVE INCORPORATED.
 
-Review pending for @npmcli/agent 4.0.2 and 5.0.2, proxy-agent-negotiate
-1.1.0, the third-party changes and modified npm source distribution.
+Unresolved notices
+
+The following license identifiers are declarations in the package manifests.
+Registry signatures and provenance identify these sources. The applicable
+copyright and permission notices still need confirmation from the projects.
+
+Base npm, @npmcli/agent 4.0.2 (ISC)
+https://github.com/npm/agent/tree/db7852869c74ceb8985d7c36b291a2e7a866741c
+https://github.com/npm/agent/issues/178
+
+Modified npm, @npmcli/agent 5.0.2 (ISC)
+https://github.com/npm/agent/tree/3fadae4d3ea4cc6c73003db2b42456afab9e3cdd
+https://github.com/npm/agent/issues/123
+
+Modified npm, proxy-agent-negotiate 1.1.0 (MIT)
+https://github.com/TooTallNate/proxy-agents/tree/b7e5f7ccce1a3ac5b339cc4c587974e8989cbc16/packages/negotiate
+https://github.com/TooTallNate/proxy-agents/issues/479
+
+Distribution remains on hold for these notices, the third-party changes
+and the modified npm source distribution review.

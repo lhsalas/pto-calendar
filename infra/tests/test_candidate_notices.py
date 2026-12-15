@@ -12,6 +12,7 @@ import unittest
 
 SRC = Path(__file__).resolve().parents[1] / "runtime-base-images" / "candidates"
 sys.path.insert(0, str(SRC))
+import alpine_sources as alpine
 import notices
 
 
@@ -24,6 +25,85 @@ def binary():
         "Deps": [{"Path": f"example/{i}", "Sum": "h1:fixture", "Version": "v1.0.0"}
                  for i in range(147)],
     }
+
+
+class AlpineSourceTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
+
+    def test_original_and_updated_inventories(self):
+        rows = alpine.inventory()
+        for kind, size in [("node", 19), ("caddy", 32)]:
+            base = alpine.expected(rows, kind, "base")
+            final = alpine.expected(rows, kind, "update")
+            self.assertEqual(len(base), size)
+            self.assertEqual(base.keys(), final.keys())
+            self.assertEqual({name for name in base if base[name] != final[name]},
+                             {"busybox", "busybox-binsh", "ssl_client", "libcrypto3", "libssl3"})
+            self.assertEqual(base["busybox"][1], "1.37.0-r31")
+            self.assertEqual(final["busybox"][1], "1.37.0-r32")
+            with self.assertRaisesRegex(ValueError, "invalid indexed package"):
+                alpine.expected(rows + [rows[0]], kind, "base")
+
+    def test_apk_revision_and_origin_are_required(self):
+        record = "P:ssl_client\nV:1.37.0-r31\nA:aarch64\no:busybox\nc:original\n\n"
+        wanted = {"ssl_client": ("busybox", "1.37.0-r31", "original")}
+        path = Path("installed")
+        path.write_text(record)
+        alpine.check_image(path, "arm64", wanted)
+        path.write_text(record.replace("ssl_client", "busybox-binsh").replace("aarch64", "noarch"))
+        alpine.check_image(path, "arm64", {"busybox-binsh": wanted["ssl_client"]})
+        for changed, message in [(record.replace("original", "other"), "inventory"),
+                                 (record.replace("busybox", "other"), "inventory"),
+                                 (record.replace("r31", "r32"), "inventory"),
+                                 (record.replace("c:original\n", ""), "incomplete APK"),
+                                 (record.replace("aarch64", "noarch"), "architecture"),
+                                 (record.replace("aarch64", "x86_64"), "architecture"),
+                                 ("c:stale\n" + record, "duplicate APK field"),
+                                 (record * 2, "duplicate APK")]:
+            path.write_text(changed)
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, message):
+                alpine.check_image(path, "arm64", wanted)
+
+    def test_pinned_recipe_and_external_checksum_list(self):
+        row = {"origin": "test", "version": "2-r1", "aports": "a" * 40}
+        path = Path("recipe.tar.gz")
+        digest = hashlib.sha512(b"data").hexdigest()
+
+        def recipe(external, patch=b"data"):
+            build = ('pkgname=test\npkgver=2\npkgrel=1\ntouch executed\nsha512sums="\n'
+                     f'{digest}  fix.patch\n{digest}  {external}\n"\n').encode()
+            with tarfile.open(path, "w:gz") as archive:
+                for name, data in [("APKBUILD", build), ("fix.patch", patch)]:
+                    entry = tarfile.TarInfo(f'aports-{row["aports"]}-main-test/main/test/{name}')
+                    entry.size = len(data)
+                    archive.addfile(entry, io.BytesIO(data))
+
+        recipe("test.tar.gz")
+        self.assertEqual(alpine.recipe_inputs(path, row), {"test.tar.gz": digest})
+        self.assertFalse(Path("executed").exists())
+        with self.assertRaisesRegex(ValueError, "wrong Alpine recipe"):
+            alpine.recipe_inputs(path, dict(row, version="2-r2"))
+        recipe("../outside")
+        with self.assertRaisesRegex(ValueError, "invalid Alpine checksum"):
+            alpine.recipe_inputs(path, row)
+        recipe("test.tar.gz", b"changed")
+        with self.assertRaisesRegex(ValueError, "unexpected local input"):
+            alpine.recipe_inputs(path, row)
+
+    def test_offline_check_rejects_changed_and_linked_files(self):
+        path = Path("input")
+        path.write_bytes(b"original")
+        digest = hashlib.sha512(b"original").hexdigest()
+        alpine.obtain(path, "", "sha512", digest, False)
+        path.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "unexpected sha512"):
+            alpine.obtain(path, "", "sha512", digest, False)
+        Path("alias").symlink_to(path)
+        with self.assertRaisesRegex(ValueError, "regular source file"):
+            alpine.obtain(Path("alias"), "", "sha512", digest, False)
+        with self.assertRaises(FileExistsError):
+            alpine.bundle(Path("."), True)
 
 
 class NoticeTests(unittest.TestCase):

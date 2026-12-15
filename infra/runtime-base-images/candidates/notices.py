@@ -13,10 +13,10 @@ SRC = Path(__file__).resolve().parent
 # Reconcile the inventories and review the actual text before changing these.
 DIGESTS = {
     "caddy": {
-        "amd64": "27f39b35d36d17a31661859e6aad67a2db043fd8723a748e1947bb8c7a89745f",
-        "arm64": "7108fe0b95723f6df0b0244d2e7fcc9acefe1f6153b8ffeb510a4b8e4a5839c1",
+        "amd64": "ec6033fc1e57cf3675fbf1ab566f7ec3cc135b4ca4c8c5b26aa1829baf4456b4",
+        "arm64": "774db8ddde105d2854e4e1259c39c7bb82d6721626393470f8f32e8d70528f0d",
     },
-    "node": "39377287bbf22926a7d6e0d92bd397c20d558511a1547459bfb4c958d1f7b055",
+    "node": "986dd2344967133bd483d5f2edfd9143472344e609e85a370a86d42f73c62cd4",
 }
 TERMS = re.compile(
     r"(?:(?:[a-z0-9]+[-_])?(?:un)?licen[cs]e|copying|notice)"
@@ -187,7 +187,9 @@ def main(kind, arch):
         raise ValueError("unknown image")
     entries["BusyBox 1.37.0 / LICENSE"] = Path("busybox.LICENSE").read_bytes()
     entries["OpenSSL 3.5.9 and 3.5.10 / LICENSE.txt"] = Path("libssl.LICENSE").read_bytes()
-    header = (SRC / f"{kind}-changes.txt").read_bytes() + (SRC / "alpine-changes.txt").read_bytes()
+    header = ((SRC / f"{kind}-changes.txt").read_bytes()
+              + (SRC / "alpine-changes.txt").read_bytes()
+              + (SRC / "alpine-sources.tsv").read_bytes())
     write_checked(Path(kind) / "NOTICE.txt", header + render(entries), expected)
 
 

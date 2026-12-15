@@ -112,6 +112,7 @@ for kind in caddy node; do
   # Podman accepts a digest or a tag, but not both in an explicit pull.
   ref="${base%%:*}@${base#*@}"
   "$engine" pull "$ref" >/dev/null
+  "$engine" run --rm --network none --entrypoint /bin/cat "$ref" /lib/apk/db/installed > "$kind-base.db"
   # The underlying layers still contain the original executable or npm tree.
   if [[ $kind == caddy ]]; then
     "$engine" run --rm --network none --entrypoint /bin/cat "$ref" /usr/bin/caddy > base-caddy
@@ -179,6 +180,8 @@ for kind in caddy node; do
   # Trivy names a rootfs after its inherited /etc/hostname. Both verified
   # Alpine bases contain localhost. The inventories distinguish the images.
   [[ $(cat "$kind-root/etc/hostname") == localhost ]]
+  python3 -I -B "$src/alpine_sources.py" image "$kind" "$arch" \
+    "$kind-base.db" "$kind-root/lib/apk/db/installed"
   # Match actual payload bytes as well as versions. The reconstruction
   # helper deliberately omits links, so compare the regular files only.
   cmp "$kind/NOTICE.txt" "$kind-root/usr/share/doc/pto-calendar/NOTICE.txt"
