@@ -74,12 +74,19 @@ case "$1" in
       "$packages"/zstd-[0-9]*.apk "$packages"/zstd-dev-*.apk "$packages"/zstd-libs-*.apk
     rebuild apk-tools 3.0.9-r0
 
-    # curl detects optional tools and development headers at configure time.
-    apk --no-network del --no-scripts linux-headers libcap-dev gawk busybox-extras
+    # Alpine's curl 8.23.0-r0 configure logs disagree on linux/tcp.h.
+    set -- libcap-dev gawk busybox-extras
+    case "$(apk --print-arch)" in
+      x86_64) tcp_header=no; set -- "$@" linux-headers ;;
+      aarch64) tcp_header=yes ;;
+      *) exit 2 ;;
+    esac
+    apk --no-network del --no-scripts "$@"
     ln -s /bin/busybox /usr/bin/awk
     apk --no-network add --no-scripts "$packages"/nghttp2-[0-9]*.apk \
       "$packages"/nghttp2-libs-*.apk "$packages"/nghttp2-dev-*.apk
     rebuild curl 8.23.0-r0
+    grep -Fx "checking for linux/tcp.h... $tcp_header" build.log
     run python3 -I -B /proof/alpine_packages.py repro "$packages" "$(apk --print-arch)"
     exit 0 ;;
   both|gcc) ;;

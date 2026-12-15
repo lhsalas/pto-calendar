@@ -78,7 +78,11 @@ The base layers and APKs use `../proc/mounts` for `/etc/mtab`. [Docker's initial
 
 ### Investigate binary differences
 
-The `repro` group uses a disposable offline builder and the same source tar. It keeps the r31 BusyBox recipe and utmps 0.1.3.2 and changes its static skalibs input to 2.15.0.0. It installs locally rebuilt OpenSSL 3.5.9, zlib 1.3.2 and zstd 1.5.7 before building apk and libapk. For curl and libcurl it also installs the rebuilt nghttp2 tool, library and headers, selects BusyBox awk and removes optional development headers and BusyBox extras. The exact check covers both base images and their updated snapshots wherever those packages occur. Updated BusyBox r32 is checked separately in `updates`. These combinations test whether the archived sources can reproduce the installed files. They cannot establish which tools Alpine originally used.
+The `repro` group uses a disposable offline builder and the same source tar. It keeps the r31 BusyBox recipe and utmps 0.1.3.2 and changes its static skalibs input to 2.15.0.0. It installs locally rebuilt OpenSSL 3.5.9, zlib 1.3.2 and zstd 1.5.7 before building apk and libapk.
+
+For curl and libcurl it also installs the rebuilt nghttp2 tool, library and headers, selects BusyBox awk and removes libcap-dev and BusyBox extras. Alpine's curl 8.23.0-r0 configure step found `linux/tcp.h` on [ARM64](https://build.alpinelinux.org/buildlogs/build-3-24-aarch64/main/curl/curl-8.23.0-r0.log) and reported it absent on [AMD64](https://build.alpinelinux.org/buildlogs/build-3-24-x86_64/main/curl/curl-8.23.0-r0.log). Keep linux-headers only on ARM64 for this step and verify the configure result on both platforms.
+
+The exact check covers both base images and their updated snapshots wherever those packages occur. Updated BusyBox r32 is checked separately in `updates`. These combinations test whether the archived sources can reproduce the installed files. They cannot establish which tools Alpine originally used.
 
 The zstd 1.5.7 recipe uses [profile-guided optimization](https://mesonbuild.com/howtox.html#use-profile-guided-optimization). Its tests include timed runs. The `both` job trains twice in separate source trees at the same build path, then replaces the second set of GCC profiles with the first set and forces recompilation. The replay must reproduce the complete stripped library from the first APK byte for byte. Compare the logged SHA-256 values for the profiles, complete libraries and executable sections. Fresh profiles may differ, and the original builder's profile is unavailable.
 
