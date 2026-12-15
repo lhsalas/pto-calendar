@@ -73,6 +73,8 @@ The script checks the collection and the deterministic tar digest before serving
 
 Across the three groups, compare 40 distinct installed APK revisions against the pinned bases and their signed updates. Check names, versions, origins, licenses, architectures, dependencies, payload paths, modes, symlinks and data. Review reported ELF hash differences and the five account or host configuration paths that may be changed during image setup. Current Alpine 3.24 tools include abuild 3.17.0-r0 even for older packages. This exercise does not reproduce every historical toolchain, run all upstream tests or require binary identity.
 
+The base layers and APKs use `../proc/mounts` for `/etc/mtab`. [Docker's initialization layer](https://github.com/moby/moby/blob/master/daemon/initlayer/setup_unix.go) creates the absolute link `/proc/mounts` before the snapshot runs. The comparison requires the original APK checksum record and relative link in the rebuilt package. Only the running snapshot may use the absolute spelling. Every other symlink must match exactly.
+
 **Keep distribution on hold.** Isolated retrieval exercises the transfer process only. Before release, review differences and notices, bind the final immutable image digests to their exact source digest, and test the advertised access instructions from a clean, unauthenticated client at the actual release location. Verify both architectures, older layers and retention for each distributed version.
 
 ## What a passing proof means

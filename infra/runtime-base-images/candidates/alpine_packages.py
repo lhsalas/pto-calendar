@@ -10,20 +10,28 @@ NOARCH = {"alpine-baselayout", "alpine-baselayout-data", "alpine-release",
 # Image accounts and container engine mounts override these default config files.
 CONFIG = {"etc/hosts", "etc/hostname", "etc/group", "etc/passwd", "etc/shadow"}
 MACHINE = {"x86_64": 62, "aarch64": 183}
+# APK's installed Q1 record for the literal ../proc/mounts link in both base layers.
+MTAB_CHECKSUM = "Q1aFfANMgcqDT9yYrvPxy5ePVsaZg="
 
 
 def installed(record):
     fields = {}
-    paths = set()
+    paths = {}
+    name = None
     for line in record.splitlines():
         key, value = line[0], line[2:]
         if key == "F":
             directory = value
+            name = None
         elif key == "R":
             name = f"{directory}/{value}"
             if name in paths:
                 raise ValueError("duplicate installed path")
-            paths.add(name)
+            paths[name] = None
+        elif key == "Z" and name is not None:
+            if paths[name] is not None:
+                raise ValueError("duplicate installed checksum")
+            paths[name] = value
         elif key in ("P", "V", "o", "D", "L"):
             if key in fields:
                 raise ValueError("duplicate installed field")
@@ -50,6 +58,14 @@ def compare(apk, image, fields, paths, arch):
     for member in entries:
         path = member.name
         original = image.getmember(path)
+        if path == "etc/mtab":
+            # Docker's init layer rewrites this link before the snapshot command.
+            # Require Alpine's original target in the APK, even on Docker.
+            if (name != "alpine-baselayout-data" or paths[path] != MTAB_CHECKSUM
+                    or not member.issym() or member.linkname != "../proc/mounts"
+                    or not original.issym() or original.linkname not in ("../proc/mounts", "/proc/mounts")):
+                raise ValueError("unexpected Alpine mtab record or target")
+            continue
         if member.issym() and original.issym():
             if original.linkname != member.linkname:
                 raise ValueError(f"{path}: different symlink target")

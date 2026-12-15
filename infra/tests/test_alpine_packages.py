@@ -95,6 +95,32 @@ class PackageTests(unittest.TestCase):
         self.assertIn(hashlib.sha256(ELF).hexdigest(), output.getvalue())
         self.assertIn(hashlib.sha256(ELF + b"different").hexdigest(), output.getvalue())
 
+    def test_mtab_requires_packaged_link_even_when_docker_replaces_it(self):
+        checksum = "Q1aFfANMgcqDT9yYrvPxy5ePVsaZg="
+        record = ("P:alpine-baselayout-data\nV:3.7.2-r1\no:alpine-baselayout\nL:GPL-2.0-only\n"
+                  "F:etc\nR:mtab\na:0:0:777\n")
+        meta = (b"pkgname = alpine-baselayout-data\npkgver = 3.7.2-r1\norigin = alpine-baselayout\n"
+                b"license = GPL-2.0-only\narch = noarch\n")
+
+        def compare(target, runtime, suffix="Z:" + checksum):
+            fields, paths = packages.installed(record + suffix)
+            with archive({".PKGINFO": meta, "etc/mtab": target}) as apk, \
+                    archive({"etc/mtab": runtime}) as image:
+                return packages.compare(apk, image, fields, paths, "aarch64")
+
+        for runtime in ("../proc/mounts", "/proc/mounts"):
+            self.assertEqual(compare("../proc/mounts", runtime), 0)
+        for args in [("/proc/mounts", "/proc/mounts"), ("../proc/mounts", "/other"),
+                     (b"regular file", "/proc/mounts"), ("../proc/mounts", b"file"),
+                     ("../proc/mounts", "/proc/mounts", ""),
+                     ("../proc/mounts", "/proc/mounts", "Z:other")]:
+            with self.subTest(args), self.assertRaisesRegex(ValueError, "unexpected Alpine mtab"):
+                compare(*args)
+        _, paths = packages.installed(record + "Z:other\nR:next\nZ:" + checksum)
+        self.assertEqual(paths["etc/mtab"], "other")
+        with self.assertRaisesRegex(ValueError, "duplicate installed checksum"):
+            packages.installed(record + "Z:other\nZ:" + checksum)
+
     def test_reject_package_drift(self):
         for reason, changes in [
             ("runtime dependencies", {".PKGINFO": META + b"depend = so:libutmps.so.0.1\n"}),
