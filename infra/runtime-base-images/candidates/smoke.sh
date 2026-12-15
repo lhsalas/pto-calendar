@@ -12,8 +12,6 @@ cleanup() {
 # Copy tracked app files only. No VM .env or registry credentials enter this context.
 mkdir app
 git -C "$repo" archive HEAD -- package.json package-lock.json backend frontend .dockerignore | tar -C app -xf -
-cp "$repo/backend/Dockerfile" app/backend/Dockerfile
-cp "$repo/frontend/Dockerfile" app/frontend/Dockerfile
 cp "$repo/Caddyfile" Caddyfile
 inventory=$(node "$repo/infra/security/production-images.mjs")
 postgres=$(printf '%s\n' "$inventory" | grep '^ghcr.io/lhsalas/pto-calendar-postgres:')
@@ -28,6 +26,7 @@ for component in frontend backend; do
   sed -E "s|^FROM node:[^ ]+ AS |FROM $prefix:node AS |; /install-node-alpine-fixes/d; s|^FROM ghcr.io/lhsalas/pto-calendar-nginx:[^ ]+ AS |FROM $nginx AS |" \
     "app/$component/Dockerfile" > "$component.Dockerfile"
 done
+[[ $(grep -Fc "FROM $nginx AS " frontend.Dockerfile) == 1 ]]
 [[ $(grep -Fc "FROM $prefix:node AS " backend.Dockerfile) == 2 ]]
 [[ $(grep -Fc "FROM $prefix:node AS " frontend.Dockerfile) == 1 ]]
 "$engine" build --pull=false -t "$prefix:builder" -f backend.Dockerfile --target build app

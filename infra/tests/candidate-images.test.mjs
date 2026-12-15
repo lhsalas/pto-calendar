@@ -5,6 +5,10 @@ import { checkCandidate } from '../runtime-base-images/candidates/check.mjs';
 
 const config = 'sha256:' + '1'.repeat(64);
 const pkg = (Name, Version) => ({ Name, Version });
+const bundled = (name, version, path = 'node_modules/' + name) => ({
+  ...pkg(name, version),
+  FilePath: 'usr/local/lib/node_modules/npm/' + (path ? path + '/' : '') + 'package.json',
+});
 function fixture() {
   return {
     SchemaVersion: 2,
@@ -31,12 +35,14 @@ function fixture() {
         Type: 'node-pkg',
         Target: 'Node.js',
         Packages: [
-          pkg('npm', '12.2.3'),
-          pkg('node-gyp', '13.2.0'),
-          {
-            ...pkg('tar', '8.1.8'),
-            FilePath: 'usr/local/lib/node_modules/npm/node_modules/tar/package.json',
-          },
+          bundled('npm', '12.2.3', ''),
+          bundled('node-gyp', '13.2.0'),
+          bundled('tar', '8.1.8'),
+          bundled('pacote', '22.0.1'),
+          bundled('libnpmdiff', '9.0.5'),
+          bundled('minizlib', '3.1.0'),
+          bundled('undici', '6.29.1'),
+          bundled('undici', '8.14.1', 'node_modules/node-gyp/node_modules/undici'),
         ],
       },
     ],
@@ -49,6 +55,30 @@ const finding = {
   InstalledVersion: '8.1.8',
   Severity: 'HIGH',
 };
+
+test('Caddy requires the rebuilt Go inventory and the fixed Brotli package', () => {
+  const report = fixture();
+  const [os, app] = report.Results;
+  os.Packages.push(
+    ...Array.from({ length: 12 }, (_, i) => pkg('other' + (i + 14), '1.0')),
+    pkg('brotli-libs', '1.2.1-r0'),
+  );
+  app.Type = 'gobinary';
+  app.Target = 'usr/bin/caddy';
+  app.Packages = [
+    pkg('stdlib', 'v1.27.5'),
+    pkg('github.com/caddyserver/caddy/v2', 'v2.11.9'),
+    pkg('github.com/klauspost/compress', 'v1.20.2'),
+    pkg('golang.org/x/net', 'v0.62.0'),
+  ];
+  const verify = () => checkCandidate(report, 'caddy', 'arm64', config);
+  assert.deepEqual(verify(), []);
+  os.Packages.at(-1).Version = '1.2.0-r0';
+  assert.throws(verify, /brotli-libs/);
+  os.Packages.at(-1).Version = '1.2.1-r0';
+  app.Packages.pop();
+  assert.throws(verify, /x\/net/);
+});
 
 test('candidate scan reports unfixed warnings and rejects fixable findings', () => {
   const report = fixture();
@@ -65,9 +95,12 @@ for (const [label, mutate] of [
   ['wrong native platform', (r) => (r.Metadata.ImageConfig.architecture = 'amd64')],
   ['different archive', (r) => (r.Metadata.ImageID = 'sha256:' + '2'.repeat(64))],
   ['missing OS updates', (r) => r.Results[0].Packages.shift()],
+  ['missing OS target', (r) => delete r.Results[0].Target],
   ['missing language inventory', (r) => r.Results.pop()],
   ['old or duplicate tar', (r) => r.Results[1].Packages.push(pkg('tar', '7.5.22'))],
   ['unexpected npm location', (r) => (r.Results[1].Packages[2].FilePath = 'tmp/package.json')],
+  ['missing private undici', (r) => r.Results[1].Packages.pop()],
+  ['wrong private undici', (r) => (r.Results[1].Packages.at(-1).Version = '6.29.1')],
   [
     'malformed severity',
     (r) => (r.Results[0].Vulnerabilities = [{ ...finding, Severity: 'invalid' }]),
@@ -102,12 +135,13 @@ test('native proof is read-only and cannot publish or deploy', () => {
     workflow,
     /workflow_dispatch|pull_request_target|\bpush:|: write|secrets\.|environment:|upload-artifact/,
   );
+  const elevated = /--privileged|docker\.sock|--network[= ]host|\bsudo\b/;
+  assert.doesNotMatch(workflow, elevated);
   for (const line of workflow.matchAll(/uses: (\S+)/g))
     assert.match(line[1], /^actions\/(checkout|setup-node)@[a-f0-9]{40}$/);
   for (const name of ['verify.sh', 'smoke.sh', 'prepare-npm.sh']) {
-    assert.doesNotMatch(
-      read('infra/runtime-base-images/candidates/' + name),
-      /\b(login|push|publish)\b|deploy\.sh/,
-    );
+    const script = read('infra/runtime-base-images/candidates/' + name);
+    assert.doesNotMatch(script, /\b(login|push|publish)\b|deploy\.sh/);
+    assert.doesNotMatch(script, elevated);
   }
 });

@@ -9,12 +9,16 @@ on:
       - 'infra/runtime-base-images/install-node-alpine-fixes.sh'
       - 'infra/security/**'
       - 'infra/tests/candidate-images.test.mjs'
+      - 'infra/tests/node-runtime-check.mjs'
+      - 'infra/tests/node-version.mjs'
       - 'backend/Dockerfile'
       - 'frontend/Dockerfile'
       - 'frontend/nginx.conf'
       - 'Caddyfile'
       - 'docker-compose.prod.yml'
       - '.nvmrc'
+      - '.dockerignore'
+      - 'package.json'
       - 'package-lock.json'
 
 permissions:

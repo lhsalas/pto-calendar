@@ -11,7 +11,14 @@ const alpine = {
   ssl_client: '1.37.0-r32',
 };
 const required = {
-  node: { npm: '12.2.3', tar: '8.1.8', 'node-gyp': '13.2.0' },
+  node: {
+    npm: '12.2.3',
+    tar: '8.1.8',
+    'node-gyp': '13.2.0',
+    pacote: '22.0.1',
+    libnpmdiff: '9.0.5',
+    minizlib: '3.1.0',
+  },
   caddy: {
     stdlib: 'v1.27.5',
     'github.com/caddyserver/caddy/v2': 'v2.11.9',
@@ -44,6 +51,7 @@ export function checkCandidate(report, kind, arch, config) {
   assert.equal(metadata.OS.Name, '3.24.4');
   assert.equal(results.length, 2);
   const os = results.find((r) => r.Type === 'alpine');
+  assert.ok(os.Target?.endsWith('(alpine 3.24.4)'));
   assert.equal(os.Packages.length, kind === 'node' ? 19 : 32);
   inventory(os, alpine);
   const node = kind === 'node';
@@ -51,9 +59,20 @@ export function checkCandidate(report, kind, arch, config) {
   assert.equal(app.Target, node ? 'Node.js' : 'usr/bin/caddy');
   inventory(app, required[kind]);
   if (node) {
-    assert.equal(
-      app.Packages.find((pkg) => pkg.Name === 'tar').FilePath,
-      'usr/local/lib/node_modules/npm/node_modules/tar/package.json',
+    const root = 'usr/local/lib/node_modules/npm';
+    for (const name of Object.keys(required.node)) {
+      const path = name === 'npm' ? root : `${root}/node_modules/${name}`;
+      assert.equal(app.Packages.find((pkg) => pkg.Name === name).FilePath, `${path}/package.json`);
+    }
+    // npm keeps its own undici. Only node-gyp should resolve the newer major.
+    assert.deepEqual(
+      app.Packages.filter((pkg) => pkg.Name === 'undici')
+        .map((pkg) => [pkg.FilePath, pkg.Version])
+        .sort(),
+      [
+        [`${root}/node_modules/node-gyp/node_modules/undici/package.json`, '8.14.1'],
+        [`${root}/node_modules/undici/package.json`, '6.29.1'],
+      ],
     );
   } else {
     inventory(os, { 'brotli-libs': '1.2.1-r0' });

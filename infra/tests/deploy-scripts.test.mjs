@@ -49,17 +49,14 @@ for (const file of scripts) {
   const label = file.replace(`${root}/`, '');
   check(`${label} exists`, existsSync(file));
   if (!existsSync(file)) continue;
-  check(
-    `${label} parses`,
-    (() => {
-      try {
-        execFileSync('bash', ['-n', file], { stdio: 'pipe' });
-        return true;
-      } catch {
-        return false;
-      }
-    })(),
-  );
+  check(`${label} parses`, (() => {
+    try {
+      execFileSync('bash', ['-n', file], { stdio: 'pipe' });
+      return true;
+    } catch {
+      return false;
+    }
+  })());
   const body = readFileSync(file, 'utf8');
   check(`${label} uses strict mode`, /^set -Eeuo pipefail$/m.test(body));
   check(`${label} is executable`, (statSync(file).mode & 0o111) !== 0);
@@ -73,124 +70,63 @@ const compose = readFileSync(files.compose, 'utf8');
 const caddy = readFileSync(files.caddy, 'utf8');
 
 console.log('\nOCI runtime contract:');
-check(
-  'Compose uses the reviewed PostgreSQL 16 package by immutable digest',
-  /^\s+image: ghcr\.io\/lhsalas\/pto-calendar-postgres:16\.\d+-alpine3\.24-openssl-3\.5\.10-r0-[0-9a-f]{12}-[0-9]+-[0-9]+@sha256:[0-9a-f]{64}$/m.test(
-    compose,
-  ),
-);
+check('Compose uses the reviewed PostgreSQL 16 package by immutable digest',
+  /^\s+image: ghcr\.io\/lhsalas\/pto-calendar-postgres:16\.\d+-alpine3\.24-openssl-3\.5\.10-r0-[0-9a-f]{12}-[0-9]+-[0-9]+@sha256:[0-9a-f]{64}$/m.test(compose));
 check('Compose uses Caddy digest', /caddy:2-alpine@sha256:[0-9a-f]{64}/.test(compose));
 check('Compose trusts exactly two proxy hops', /TRUST_PROXY_HOPS:\s+['"]2['"]/.test(compose));
-check(
-  'Compose requires Upstash Redis URL',
-  /RATE_LIMIT_REDIS_URL:\s+\$\{RATE_LIMIT_REDIS_URL:\?/.test(compose),
-);
-check(
-  'Compose uses secure lax cookies',
-  /COOKIE_SECURE:\s+['"]true['"][\s\S]*?COOKIE_SAME_SITE:\s+lax/.test(compose),
-);
-check(
-  'Compose does not publish database ports',
-  !/['"](?:127\.0\.0\.1:)?5432:5432['"]/.test(compose),
-);
+check('Compose requires Upstash Redis URL', /RATE_LIMIT_REDIS_URL:\s+\$\{RATE_LIMIT_REDIS_URL:\?/.test(compose));
+check('Compose uses secure lax cookies', /COOKIE_SECURE:\s+['"]true['"][\s\S]*?COOKIE_SAME_SITE:\s+lax/.test(compose));
+check('Compose does not publish database ports', !/['"](?:127\.0\.0\.1:)?5432:5432['"]/.test(compose));
 check('Compose does not publish Redis ports', !/['"](?:127\.0\.0\.1:)?6379:6379['"]/.test(compose));
 check('Compose has a separate bootstrap profile', /profiles:\s*\n\s+- bootstrap/.test(compose));
 check('bootstrap targets the full build image', /bootstrap:[\s\S]*?target: build/.test(compose));
 check('Caddy owns HSTS', /Strict-Transport-Security/.test(caddy));
-check(
-  'Caddy forwards the original proxy metadata',
-  /header_up X-Forwarded-For[\s\S]*?header_up X-Forwarded-Proto[\s\S]*?header_up X-Forwarded-Host/.test(
-    caddy,
-  ),
-);
+check('Caddy forwards the original proxy metadata',
+  /header_up X-Forwarded-For[\s\S]*?header_up X-Forwarded-Proto[\s\S]*?header_up X-Forwarded-Host/.test(caddy));
 
 console.log('\nRestore and secret-safety contract:');
-check(
-  'OCI restore requires explicit production confirmation',
-  /--confirm-production-target/.test(restore),
-);
-check(
-  'OCI restore rejects disposable-target bypass terminology',
-  !/allow-disposable-target/.test(restore),
-);
-check(
-  'OCI restore validates archive basename',
-  /basename.*ARCHIVE|ARCHIVE.*basename/.test(restore),
-);
+check('OCI restore requires explicit production confirmation',
+  /--confirm-production-target/.test(restore));
+check('OCI restore rejects disposable-target bypass terminology',
+  !/allow-disposable-target/.test(restore));
+check('OCI restore validates archive basename', /basename.*ARCHIVE|ARCHIVE.*basename/.test(restore));
 check('OCI restore verifies a strict checksum', /sha256sum --check --strict/.test(restore));
-check(
-  'OCI restore limits archive members',
-  /archive must contain exactly schema\.sql and data\.sql/.test(restore),
-);
-check(
-  'OCI restore strips source-role ownership and ACL metadata',
-  /TARGET_SCHEMA/.test(restore) && /sql-sanitize-schema\.sed/.test(restore),
-);
-check(
-  'OCI restore strips unsupported source session metadata',
-  /TARGET_DATA/.test(restore) && /sql-sanitize-data\.sed/.test(restore),
-);
+check('OCI restore limits archive members', /archive must contain exactly schema\.sql and data\.sql/.test(restore));
+check('OCI restore strips source-role ownership and ACL metadata',
+  /TARGET_SCHEMA/.test(restore) && /sql-sanitize-schema\.sed/.test(restore));
+check('OCI restore strips unsupported source session metadata',
+  /TARGET_DATA/.test(restore) && /sql-sanitize-data\.sed/.test(restore));
 
 console.log('\nShared SQL sanitizer contract:');
-for (const [name, file] of [
-  ['schema', files.schemaSanitizer],
-  ['data', files.dataSanitizer],
-]) {
+for (const [name, file] of [['schema', files.schemaSanitizer], ['data', files.dataSanitizer]]) {
   check(`${name} sanitizer file exists`, existsSync(file));
   if (!existsSync(file)) continue;
   const rules = readFileSync(file, 'utf8');
-  check(
-    `${name} sanitizer removes transaction_timeout`,
-    /SET transaction_timeout\[\[:space:\]\]\*=/.test(rules),
-  );
+  check(`${name} sanitizer removes transaction_timeout`, /SET transaction_timeout\[\[:space:\]\]\*=/.test(rules));
 }
 if (existsSync(files.schemaSanitizer)) {
   const rules = readFileSync(files.schemaSanitizer, 'utf8');
   check('schema sanitizer removes SET ROLE', /SET ROLE /.test(rules));
   check('schema sanitizer removes ALTER ... OWNER TO', /ALTER \.\* OWNER TO/.test(rules));
-  check(
-    'schema sanitizer removes ALTER DEFAULT PRIVILEGES',
-    /ALTER DEFAULT PRIVILEGES/.test(rules),
-  );
+  check('schema sanitizer removes ALTER DEFAULT PRIVILEGES', /ALTER DEFAULT PRIVILEGES/.test(rules));
   check('schema sanitizer removes GRANT/REVOKE', /\(GRANT\|REVOKE\)/.test(rules));
 }
 const genericRestore = readFileSync(files.genericRestore, 'utf8');
-check(
-  'generic disposable restore uses the shared sanitizers',
-  /sql-sanitize-schema\.sed/.test(genericRestore) && /sql-sanitize-data\.sed/.test(genericRestore),
-);
-check(
-  'OCI restore recovers a missing target public schema before backup',
-  /CREATE SCHEMA IF NOT EXISTS public/.test(restore),
-);
-check(
-  'OCI restore cleans a temporary working directory',
-  /trap cleanup EXIT INT TERM/.test(restore),
-);
+check('generic disposable restore uses the shared sanitizers',
+  /sql-sanitize-schema\.sed/.test(genericRestore) && /sql-sanitize-data\.sed/.test(genericRestore));
+check('OCI restore recovers a missing target public schema before backup',
+  /CREATE SCHEMA IF NOT EXISTS public/.test(restore));
+check('OCI restore cleans a temporary working directory', /trap cleanup EXIT INT TERM/.test(restore));
 check('OCI backup encrypts with AES-256', /--cipher-algo AES256/.test(backup));
-check(
-  'OCI backup uses instance-principal Object Storage auth',
-  /--auth instance_principal/.test(backup),
-);
-check(
-  'OCI backup cleans its temporary working directory',
-  /trap cleanup EXIT INT TERM/.test(backup),
-);
+check('OCI backup uses instance-principal Object Storage auth', /--auth instance_principal/.test(backup));
+check('OCI backup cleans its temporary working directory', /trap cleanup EXIT INT TERM/.test(backup));
 check('deployment requires an exact ref', /usage: \$0 <release-ref>/.test(deploy));
 check('deployment can verify an expected commit SHA', /EXPECTED_SHA/.test(deploy));
 check('setup requires a release ref', /require_env RELEASE_REF/.test(setup));
-check(
-  'setup exposes a home-installed OCI CLI to deploy',
-  /setfacl/.test(setup) && /usr\/local\/bin\/oci/.test(setup),
-);
-check(
-  'setup never enables insecure production cookies',
-  /COOKIE_SECURE=true/.test(setup) && !/INSECURE_COOKIES_ALLOWED=true/.test(setup),
-);
-check(
-  'runtime scripts do not sudo back into deploy',
-  !/sudo -u deploy/.test(`${deploy}\n${backup}`),
-);
+check('setup exposes a home-installed OCI CLI to deploy',
+  /setfacl/.test(setup) && /usr\/local\/bin\/oci/.test(setup));
+check('setup never enables insecure production cookies', /COOKIE_SECURE=true/.test(setup) && !/INSECURE_COOKIES_ALLOWED=true/.test(setup));
+check('runtime scripts do not sudo back into deploy', !/sudo -u deploy/.test(`${deploy}\n${backup}`));
 
 console.log('\nVulnerability scan contract:');
 check('npm audit script exists', existsSync(files.auditScript));
@@ -198,64 +134,41 @@ check('production image script exists', existsSync(files.productionImagesScript)
 check('production image scan runner exists', existsSync(files.imageScanScript));
 if (existsSync(files.imageScanScript)) {
   const scan = readFileSync(files.imageScanScript, 'utf8');
-  check(
-    'runner enumerates production images',
-    /infra\/security\/production-images\.mjs/.test(scan),
-  );
+  check('runner enumerates production images', /infra\/security\/production-images\.mjs/.test(scan));
   check('runner targets the production platform', /'--platform',\s*'linux\/arm64'/.test(scan));
 }
 if (existsSync(files.ciWorkflow)) {
   const ci = readFileSync(files.ciWorkflow, 'utf8');
   check('CI runs a security job', /^ {2}security:$/m.test(ci));
   check('CI security job audits the npm graphs', /infra\/security\/audit\.mjs/.test(ci));
-  check(
-    'CI security job scans the production images',
-    /infra\/security\/scan-production-images\.mjs/.test(ci),
-  );
-  check(
-    'CI retains unfiltered reports even after failure',
-    /name: Retain unfiltered image scans[\s\S]*?if: always\(\)[\s\S]*?path: security-reports\//.test(
-      ci,
-    ),
-  );
+  check('CI security job scans the production images', /infra\/security\/scan-production-images\.mjs/.test(ci));
+  check('CI retains unfiltered reports even after failure',
+    /name: Retain unfiltered image scans[\s\S]*?if: always\(\)[\s\S]*?path: security-reports\//.test(ci));
   check('CI is scheduled so advisories are noticed without a commit', /^ {2}schedule:$/m.test(ci));
 }
-check(
-  'daemon-free image risk regressions pass',
-  (() => {
-    try {
-      execFileSync(process.execPath, ['--test', '--test-reporter=spec', files.imageRiskTests], {
-        stdio: 'inherit',
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  })(),
-);
-check(
-  'daemon-free OCI production release gate regressions pass',
-  (() => {
-    try {
-      execFileSync(
-        process.execPath,
-        ['--test', '--test-reporter=spec', files.ociReleaseGateTests],
-        { stdio: 'inherit' },
-      );
-      return true;
-    } catch {
-      return false;
-    }
-  })(),
-);
+check('daemon-free image risk regressions pass', (() => {
+  try {
+    execFileSync(process.execPath, ['--test', '--test-reporter=spec', files.imageRiskTests], { stdio: 'inherit' });
+    return true;
+  } catch {
+    return false;
+  }
+})());
+check('daemon-free OCI production release gate regressions pass', (() => {
+  try {
+    execFileSync(process.execPath, ['--test', '--test-reporter=spec', files.ociReleaseGateTests], { stdio: 'inherit' });
+    return true;
+  } catch {
+    return false;
+  }
+})());
 if (existsSync(files.deployWorkflow)) {
   const deployWorkflow = readFileSync(files.deployWorkflow, 'utf8');
   check('the OCI deployment waits for the security job', /'Security scan'/.test(deployWorkflow));
   // A non-push upstream event must be ignored before the CI conclusion is
   // inspected, so a failed pull-request run cannot report a failed deployment.
   // The same must hold for a push that is not an eligible release tag.
-  const gateStep =
-    deployWorkflow.split('\n      - name: Verify CI succeeded for this commit\n')[1] ?? '';
+  const gateStep = deployWorkflow.split('\n      - name: Verify CI succeeded for this commit\n')[1] ?? '';
   const gateScript = gateStep.split('\n          script: |\n')[1] ?? '';
   const mainFlow = gateScript.slice(gateScript.indexOf('const eventName = context.eventName;'));
   const eventSkip = mainFlow.indexOf("if (upstream.event !== 'push')");
@@ -277,9 +190,7 @@ if (existsSync(files.deployWorkflow)) {
   );
   check(
     'the OCI deployment binds the accepted outputs to the current deploy attempt',
-    /needs\.verify\.outputs\.gate_attempt == format\('\{0\}', github\.run_attempt\)/.test(
-      deployWorkflow,
-    ) &&
+    /needs\.verify\.outputs\.gate_attempt == format\('\{0\}', github\.run_attempt\)/.test(deployWorkflow) &&
       /DEPLOY_RUN_ATTEMPT: \$\{\{ github\.run_attempt \}\}/.test(deployWorkflow) &&
       /DEPLOY_WORKFLOW_SHA: \$\{\{ github\.workflow_sha \}\}/.test(deployWorkflow),
   );
@@ -325,10 +236,7 @@ if (existsSync(files.dependabotConfig) && existsSync(files.nodeVersionFile)) {
 }
 
 console.log('\nSystemd units:');
-for (const [name, file] of [
-  ['service', files.service],
-  ['timer', files.timer],
-]) {
+for (const [name, file] of [['service', files.service], ['timer', files.timer]]) {
   check(`${name} unit exists`, existsSync(file));
   if (!existsSync(file)) continue;
   const body = readFileSync(file, 'utf8');
@@ -336,10 +244,7 @@ for (const [name, file] of [
   check(`${name} has [Install]`, /^\[Install\]$/m.test(body));
   if (name === 'service') {
     check('service runs as deploy', /^User=deploy$/m.test(body));
-    check(
-      'service runs backup.sh',
-      /ExecStart=\/opt\/pto-calendar\/infra\/deploy\/backup\.sh/.test(body),
-    );
+    check('service runs backup.sh', /ExecStart=\/opt\/pto-calendar\/infra\/deploy\/backup\.sh/.test(body));
   } else {
     check('timer runs daily in UTC', /OnCalendar=\*-\*-\* 03:00:00 UTC/.test(body));
     check('timer catches up after downtime', /^Persistent=true$/m.test(body));

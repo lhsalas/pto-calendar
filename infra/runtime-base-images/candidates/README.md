@@ -4,7 +4,7 @@
 
 ## Reproduce
 
-Use native Linux AMD64 or ARM64, a local matching Docker daemon or rootless Podman, the repository Node version, Bash, curl, Git, jq, OpenSSL, GNU tar/coreutils and Python 3.11+. Allow several GB of scratch space. Run from the checkout with a clean application tree. The script reads tracked app sources from HEAD and uses the current Dockerfiles and proxy configuration.
+Use native Linux AMD64 or ARM64, a local matching Docker daemon or rootless Podman, the repository Node version, Bash, curl, Git, jq, OpenSSL, GNU tar/coreutils and Python 3.11+. Allow several GB of scratch space. Run from the checkout with a clean application tree. The script reads the tracked app sources and Dockerfiles from HEAD and rejects uncommitted changes to these files. It uses the current proxy configuration.
 
 ```sh
 node --test infra/tests/candidate-images.test.mjs
@@ -23,7 +23,7 @@ The runner verifies downloads of Go 1.27.5, Trivy 0.76.2 and Umoci 0.6.0. Separa
 
 ## What a passing proof means
 
-The job hashes each Docker archive, checks its config identity, architecture, Alpine and language inventories, and refuses fixable HIGH or CRITICAL findings, suppressed results or secrets. Trivy scans both the archive with image config and the regular files of its merged filesystem for secrets. The latter uses the existing Umoci reconstruction helper. Logs include the archive and config hashes, advisory DB timestamp and unfixed warning IDs. No raw report or candidate image leaves the runner.
+The job hashes each Docker archive, checks its config identity, architecture, Alpine and language inventories, and refuses fixable HIGH or CRITICAL findings, suppressed results or secrets. It compares the archived Caddy binary and the SHA-256 hashes of every regular file in the archived npm tree against the build inputs. It also verifies the locations and versions of the patched packages and both copies of undici. Trivy scans both the archive with image config and the regular files of its merged filesystem for secrets. The latter uses the existing Umoci reconstruction helper. Logs include the archive and config hashes, advisory DB timestamp and unfixed warning IDs. No raw report or candidate image leaves the runner.
 
 The isolated smoke stack uses the pinned Nginx and PostgreSQL inputs. It substitutes the Node candidate in all three stages and omits the redundant signed update step. It uses a disposable PostgreSQL database, no host ports, a synthetic bootstrap identity, a local CA and the unchanged proxy configs. It checks a restored lead, a proxied health response, HTTP redirect, HTTPS with HTTP/2 and headers. It does not exercise public ACME, external Redis, live data or OCI backup storage.
 

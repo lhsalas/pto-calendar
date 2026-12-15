@@ -25,6 +25,11 @@ else
   [[ $(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') == "linux/$arch" ]]
 fi
 unset DOCKER_DEFAULT_PLATFORM
+# The smoke context comes from Git. Do not silently test stale local sources.
+if ! git -C "$repo" diff --quiet HEAD -- package.json package-lock.json .dockerignore backend frontend; then
+  echo 'Commit tracked app and Dockerfile changes before verifying HEAD' >&2
+  exit 1
+fi
 work=$(mktemp -d)
 cd "$work"
 prefix=localhost/pto-proof-$(basename "$work" | tr '[:upper:]' '[:lower:]')
@@ -41,6 +46,10 @@ download() {
   curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 180 "$1" -o "$2"
   printf '%s  %s\n' "$3" "$2" | sha256sum --strict -c -
 }
+hash_files() (
+  cd "$1"
+  find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+)
 download "https://dl.google.com/go/go1.27.5.linux-$arch.tar.gz" go.tgz "$go_hash"
 download "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-$trivy_arch.tar.gz" trivy.tgz "$trivy_hash"
 download "https://github.com/opencontainers/umoci/releases/download/v0.6.0/umoci.linux.$arch" umoci "$umoci_hash"
@@ -64,7 +73,7 @@ for kind in caddy node; do
   recipe="$src/$kind.Dockerfile"
   cp "$src/../install-node-alpine-fixes.sh" "$kind/"
   base=$(awk '/^FROM / {print $2}' "$recipe")
-  [[ $base =~ ^docker.io/library/[^@]+@sha256:[0-9a-f]{64}$ ]]
+  [[ $base =~ ^docker\.io/library/$kind:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
   # Podman accepts a digest or a tag, but not both in an explicit pull.
   ref="${base%%:*}@${base#*@}"
   "$engine" pull "$ref" >/dev/null
@@ -97,6 +106,16 @@ for kind in caddy node; do
     --platform "linux/$arch" --umoci "$work/umoci" --umoci-sha256 "$umoci_hash" \
     --workdir "$work/$kind-work" --scan-root "$work/$kind-root" \
     --metadata "$work/$kind-meta.json" --log "$work/$kind-merge.log"
+  # Match actual payload bytes as well as versions. The reconstruction
+  # helper deliberately omits links, so compare the regular files only.
+  if [[ $kind == caddy ]]; then
+    cmp caddy/caddy caddy-root/usr/bin/caddy
+  else
+    hash_files node/npm > expected.sha256
+    hash_files node-root/usr/local/lib/node_modules/npm > archived.sha256
+    cmp expected.sha256 archived.sha256
+  fi
+  echo "$kind archive payload verified"
   trivy=(env -i PATH=/usr/bin:/bin HOME="$work/home" TRIVY_CACHE_DIR="$work/cache" "$work/trivy")
   options=(--config '' --ignorefile '' --ignore-policy '' --secret-config '' --no-progress --format json)
   "${trivy[@]}" image "${options[@]}" --scanners vuln,secret --image-config-scanners secret \
