@@ -13,11 +13,13 @@ SRC = Path(__file__).resolve().parent
 # Reconcile the inventories and review the actual text before changing these.
 DIGESTS = {
     "caddy": {
-        "amd64": "ec6033fc1e57cf3675fbf1ab566f7ec3cc135b4ca4c8c5b26aa1829baf4456b4",
-        "arm64": "774db8ddde105d2854e4e1259c39c7bb82d6721626393470f8f32e8d70528f0d",
+        "amd64": "0411c8015e0450d87f2dc9039beb11ccd848204ae23f8846c105e87a467784d2",
+        "arm64": "8276dc2e2be373a56d46037c6fc045dc045119184693417fbad8d210eaf34f3a",
     },
     "node": "986dd2344967133bd483d5f2edfd9143472344e609e85a370a86d42f73c62cd4",
+    "runtime": "2afc3a1fda769a3c58d5285ad9cc5870dc88fe583f185b437e0b3b184cc44331",
 }
+EMBEDDED = "5d68ae63d4a11275842a158c8b32644592d7c0334d27d3db1ea81ce62a417a8f"
 TERMS = re.compile(
     r"(?:(?:[a-z0-9]+[-_])?(?:un)?licen[cs]e|copying|notice)"
     r"(?:[-_.][\w.-]+)?", re.I
@@ -74,7 +76,7 @@ def caddy_notices(arch):
     # root. A full module cache also includes unrelated drivers and tests.
     directories = set()
     for line in Path("packages.tsv").read_text().splitlines():
-        module, root, directory = line.split("\t")
+        module, root, directory, *_ = line.split("\t")
         if module == "pto.local/verify":
             continue  # unchanged entry point from the Caddy module
         root, directory = Path(root), Path(directory)
@@ -97,6 +99,22 @@ def caddy_notices(arch):
         raise ValueError("missing Go module notices")
     result["Go embedded time zone data"] = Path("go/lib/time/README").read_bytes()
     return result
+
+
+def check_embedded():
+    rows = []
+    for line in Path("packages.tsv").read_text().splitlines():
+        module, root, directory, *names = line.split("\t")
+        for name in names:
+            path = Path(directory) / name
+            relative = path.relative_to(root)
+            if ".." in relative.parts or not regular_input(path):
+                raise ValueError("invalid embedded file")
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            rows.append(f"{module}\t{relative}\t{digest}\n")
+    if hashlib.sha256("".join(sorted(rows)).encode()).hexdigest() != EMBEDDED:
+        raise ValueError("unreviewed embedded inventory")
+    print(f"Verified {len(rows)} embedded Caddy dependency files")
 
 
 def npm_input(path):
@@ -176,21 +194,98 @@ def write_checked(path, data, expected):
     print(f"Verified {path} SHA-256 {digest}")
 
 
+# Read the license and attribution files directly from the checked Alpine
+# source collection. Never extract archive paths or execute package recipes.
+COMMON = {
+    "apk-tools-v3.0.9.tar.gz": "AUTHORS LICENSE",
+    "busybox-1.37.0.tar.bz2": "AUTHORS",
+    "ca-certificates-20261020.tar.bz2": "certdata.txt",
+    "musl-1.2.6.tar.gz": "COPYRIGHT",
+    "openssl-3.5.9.tar.gz": "AUTHORS.md",
+    "openssl-3.5.10.tar.gz": "AUTHORS.md",
+    "pax-utils-1.3.9.tar.xz": "COPYING",
+    "skalibs-2.14.5.0.tar.gz": "AUTHORS COPYING",
+    "skalibs-2.15.0.0.tar.gz": "AUTHORS COPYING",
+    "utmps-0.1.3.2.tar.gz": "AUTHORS COPYING",
+    "utmps-0.1.3.3.tar.gz": "AUTHORS COPYING",
+    "zlib-1.3.2.tar.gz": "LICENSE",
+}
+EXTRA = {
+    "runtime": {"gcc-15.2.0.tar.xz": "COPYING COPYING3 COPYING.LIB COPYING3.LIB COPYING.RUNTIME "
+                "libatomic/gload.c libgcc/libgcc2.c libstdc++-v3/include/bits/stl_vector.h"},
+    "caddy": {
+        "brotli-1.2.1.tar.gz": "LICENSE",
+        "c-ares-1.34.9.tar.gz": "AUTHORS LICENSE.md",
+        "ca-certificates-20261020.tar.bz2": "certdata.txt c_rehash.c",
+        "curl-8.23.0.tar.xz": "COPYING",
+        "libcap-2.78.tar.xz": "License",
+        "libidn2-2.3.8.tar.gz": "AUTHORS COPYING COPYING.LESSERv3 COPYING.unicode",
+        "libpsl-0.21.5.tar.gz": "AUTHORS COPYING LICENSE list/public_suffix_list.dat",
+        "libunistring-1.4.2.tar.xz": "AUTHORS COPYING COPYING.LIB",
+        "mailcap-2.1.54.tar.xz": "COPYING",
+        "nghttp2-1.70.0.tar.xz": "AUTHORS COPYING",
+        "zstd-1.5.7.tar.gz": "COPYING LICENSE",
+    },
+}
+HEADERS = {"certdata.txt": 4, "list/public_suffix_list.dat": 3, "c_rehash.c": 9,
+           "libatomic/gload.c": 23, "libgcc/libgcc2.c": 24, "libstdc++-v3/include/bits/stl_vector.h": 23}
+
+
+def source_texts(archive, names):
+    prefix = archive.split(".tar.")[0]
+    wanted = {f"{prefix}/{name}": name for name in names.split()}
+    result = {}
+    with tarfile.open(Path("alpine") / archive, "r|*") as files:
+        for entry in files:
+            if entry.name not in wanted:
+                continue
+            name = wanted[entry.name]
+            if name in result or not entry.isreg():
+                raise ValueError("linked or duplicate Alpine notice")
+            data = files.extractfile(entry).read()
+            if name in HEADERS:
+                data = b"".join(data.splitlines(keepends=True)[:HEADERS[name]])
+            result[name] = data
+    if set(result) != set(wanted.values()):
+        raise ValueError("missing Alpine notice")
+    return result
+
+
+def supplemental(kind):
+    entries = {"Mozilla Public License 2.0": Path("MPL-2.0.txt").read_bytes()}
+    for archive, names in (COMMON | EXTRA[kind]).items():
+        for name, data in source_texts(archive, names).items():
+            label = f"Alpine / {archive} / {name}"
+            entries[label + (" (header)" if name in HEADERS else "")] = data
+    if kind == "caddy":
+        entries["Caddy file browser / Tabler Icons / LICENSE"] = Path("tabler.LICENSE").read_bytes()
+        for name in ("LICENSE", "AUTHORS"):
+            entries[f"Chroma / Pygments / {name}"] = Path(f"pygments.{name}").read_bytes()
+        mit = Path("llhttp.LICENSE").read_bytes()
+        entries["Alpine ca-certificates / c_rehash.c / MIT terms"] = mit[mit.index(b"Permission is hereby granted"):]
+    return render(entries)
+
+
 def main(kind, arch):
     if kind == "caddy":
+        check_embedded()
         entries = caddy_notices(arch)
         expected = DIGESTS[kind][arch]
-    elif kind == "node":
-        entries = node_notices()
+    elif kind in ("node", "runtime"):
+        entries = node_notices() if kind == "node" else {}
         expected = DIGESTS[kind]
     else:
         raise ValueError("unknown image")
-    entries["BusyBox 1.37.0 / LICENSE"] = Path("busybox.LICENSE").read_bytes()
-    entries["OpenSSL 3.5.9 and 3.5.10 / LICENSE.txt"] = Path("libssl.LICENSE").read_bytes()
+    entries["BusyBox 1.37.0 / LICENSE"] = source_texts("busybox-1.37.0.tar.bz2", "LICENSE")["LICENSE"]
+    old = source_texts("openssl-3.5.9.tar.gz", "LICENSE.txt")["LICENSE.txt"]
+    if old != source_texts("openssl-3.5.10.tar.gz", "LICENSE.txt")["LICENSE.txt"]:
+        raise ValueError("OpenSSL terms changed")
+    entries["OpenSSL 3.5.9 and 3.5.10 / LICENSE.txt"] = old
     header = ((SRC / f"{kind}-changes.txt").read_bytes()
               + (SRC / "alpine-changes.txt").read_bytes()
               + (SRC / "alpine-sources.tsv").read_bytes())
-    write_checked(Path(kind) / "NOTICE.txt", header + render(entries), expected)
+    extra = b"" if kind == "node" else supplemental(kind)
+    write_checked(Path(kind) / "NOTICE.txt", header + render(entries) + extra, expected)
 
 
 if __name__ == "__main__":

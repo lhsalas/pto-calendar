@@ -190,10 +190,15 @@ def bundle(folder, download, from_git=False):
 
 if __name__ == "__main__":
     match sys.argv[1:]:
-        case ["image", kind, arch, base, updated] if kind in ("node", "caddy"):
+        case ["image", kind, arch, base, updated] if kind in ("node", "caddy", "runtime"):
             rows = inventory()
-            check_image(Path(base), arch, expected(rows, kind, "base"))
-            check_image(Path(updated), arch, expected(rows, kind, "update"))
+            column = "node" if kind == "runtime" else kind
+            original = expected(rows, column, "base")
+            if kind == "runtime":
+                for name in ("libgcc", "libatomic", "libstdc++"):
+                    del original[name]
+            check_image(Path(base), arch, original)
+            check_image(Path(updated), arch, expected(rows, column, "update"))
             print(f"Verified {kind} {arch} base and updated Alpine source revisions")
         case ["collect" | "collect-git" | "verify" as mode, path]:
             bundle(Path(path), mode != "verify", from_git=mode == "collect-git")

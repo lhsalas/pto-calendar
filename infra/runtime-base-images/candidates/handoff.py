@@ -10,10 +10,19 @@ from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from archive_scan_rootfs import collect_members, read_config, read_manifest_entry, sha256_file
+from archive_scan_rootfs import collect_members, read_config, read_manifest_entry, safe_name, sha256_file
 
 KINDS = ("caddy", "node")
 RECEIPT = "verification.json"
+ALPINE_LAYER = {
+    "amd64": "75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064",
+    "arm64": "3d971ddbca237031066ab6609a11ae2e9e5b109da24d5c5d94d2e584dd94bd54",
+}
+RUNTIME_FILES = {"usr/local/bin/node", "usr/local/LICENSE", "usr/share/doc/pto-calendar/NOTICE.txt"}
+BUILD_ONLY = {
+    "node_modules", "package.json", "package-lock.json", "npm", "npx", "npm-cli.js", "npx-cli.js",
+    ".npm", ".npmrc", "@npmcli", "proxy-agent-negotiate", "corepack", "yarn",
+}
 
 
 def require(condition):
@@ -23,17 +32,21 @@ def require(condition):
 
 def identity(arch, revision):
     require(arch in ("amd64", "arm64") and re.fullmatch("[a-f0-9]{40}", revision))
+    source = (HERE / "alpine.tar.sha256").read_text().strip()
+    require(re.fullmatch("[a-f0-9]{64}", source))
     run = os.environ.get("GITHUB_RUN_ID", "local")
     attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "local")
     if os.environ.get("GITHUB_ACTIONS") or (run, attempt) != ("local", "local"):
         require(all(re.fullmatch("[1-9][0-9]*", value) for value in (run, attempt)))
     return {
-        "schema": 1,
+        "schema": 2,
+        "alpineSourceSha256": source,
         "revision": revision,
         "run": run,
         "attempt": attempt,
         "platform": f"linux/{arch}",
-        "checks": ["trivy-0.76.2-image", "merged-filesystem", "payload", "runtime", "stack"],
+        "checks": ["trivy-0.76.2-image", "merged-filesystem", "payload", "runtime", "stack",
+                   "npm-free-layers"],
     }
 
 
@@ -43,7 +56,32 @@ def image(kind, archive_sha, config, db):
     require(db.endswith("Z") and datetime.fromisoformat(db[:-1]).tzinfo is None)
     base = (HERE / f"{kind}.Dockerfile").read_text().splitlines()[0].removeprefix("FROM ")
     require(re.fullmatch(rf"docker\.io/library/{kind}:[\w.-]+@sha256:[a-f0-9]{{64}}", base))
-    return {"base": base, "archiveSha256": archive_sha, "config": config, "database": db}
+    result = {"base": base, "archiveSha256": archive_sha, "config": config, "database": db}
+    if kind == "node":
+        # The official Node index supplies the binary and version, never the root filesystem.
+        root = (HERE / "runtime.Dockerfile").read_text().splitlines()[0].removeprefix("FROM ")
+        require(re.fullmatch(r"docker\.io/library/alpine:3\.24\.4@sha256:[a-f0-9]{64}", root))
+        result["runtimeBase"] = root
+    return result
+
+
+def runtime_layers(archive, layers, members):
+    # Inspect the original layers, including entries removed by later whiteouts.
+    remaining = RUNTIME_FILES.copy()
+    for layer in layers:
+        with archive.extractfile(members[safe_name(layer)]) as data, \
+                tarfile.open(fileobj=data, mode="r|*", ignore_zeros=True) as files:
+            for entry in files:
+                path = safe_name(entry.name)
+                parts = path.parts + PurePosixPath(entry.linkname).parts
+                if any(part.removeprefix(".wh.") in BUILD_ONLY for part in parts):
+                    raise ValueError("build-only path in runtime layer")
+                if str(path) in RUNTIME_FILES:
+                    require(str(path) in remaining and entry.isreg() and entry.size > 0)
+                    remaining.remove(str(path))
+                elif path.is_relative_to("usr/local"):
+                    require(entry.isdir())
+    require(not remaining)
 
 
 def seal(folder, arch, revision, values):
@@ -76,11 +114,17 @@ def check(folder, arch, revision, digest):
         # lets this offline reader check its config without executing it.
         with tarfile.open(path, "r:") as archive:
             name, layers = read_manifest_entry(archive)
-            member = collect_members(archive, [name])[PurePosixPath(name)]
-            raw, _ = read_config(archive, member, config[7:], "linux", arch, len(layers))
-            labels = json.loads(raw)["config"]["Labels"]
-            require(labels["io.pto-calendar.family"] == kind)
+            members = collect_members(archive, [name, *layers])
+            raw, diff_ids = read_config(archive, members[safe_name(name)], config[7:], "linux", arch, len(layers))
+            settings = json.loads(raw)["config"]
+            labels = settings["Labels"]
+            require(labels["io.pto-calendar.family"] == ("node-runtime" if kind == "node" else kind))
             require(labels["org.opencontainers.image.source"] == "https://github.com/lhsalas/pto-calendar")
+            if kind == "node":
+                require(settings.get("User") == "1000:1000")
+                require(diff_ids[0] == ALPINE_LAYER[arch])
+                runtime_layers(archive, layers, members)
+                print(f"Verified npm-free Node runtime across {len(layers)} layers on linux/{arch}")
     return images
 
 

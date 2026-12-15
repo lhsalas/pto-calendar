@@ -11,6 +11,7 @@ const alpine = {
   ssl_client: '1.37.0-r32',
 };
 const required = {
+  runtime: { libatomic: '15.2.0-r5', libgcc: '15.2.0-r5', 'libstdc++': '15.2.0-r5' },
   node: {
     npm: '12.2.3',
     tar: '8.1.8',
@@ -45,14 +46,15 @@ function checkInventory(report, kind, target) {
   assert.equal(metadata.OS.Name, '3.24.4');
   // The helper writes regular files without execute bits. Trivy therefore
   // identifies the Go executable only in the archive, whose bytes we compare.
-  const osOnly = kind === 'caddy' && report.ArtifactType === 'filesystem';
+  const osOnly = kind === 'runtime' || (kind === 'caddy' && report.ArtifactType === 'filesystem');
   assert.equal(results.length, osOnly ? 1 : 2, 'incomplete or unexpected candidate inventory');
   const os = results.find((r) => r.Type === 'alpine');
   assert.equal(os?.Target, `${target} (alpine 3.24.4)`, 'unexpected OS target');
-  assert.equal(os.Packages?.length, kind === 'node' ? 19 : 32, 'unexpected OS package count');
+  assert.equal(os.Packages?.length, kind === 'caddy' ? 32 : 19, 'unexpected OS package count');
   inventory(os, alpine);
   const node = kind === 'node';
-  if (!node) inventory(os, { 'brotli-libs': '1.2.1-r0' });
+  if (kind === 'caddy') inventory(os, { 'brotli-libs': '1.2.1-r0' });
+  if (kind === 'runtime') inventory(os, required.runtime);
   if (osOnly) return;
   const app = results.find((r) => r.Type === (node ? 'node-pkg' : 'gobinary'));
   assert.equal(app.Target, node ? 'Node.js' : 'usr/bin/caddy');

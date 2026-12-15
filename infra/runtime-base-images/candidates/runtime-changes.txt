@@ -1,0 +1,10 @@
+PTO Calendar verification build of Node.js 26.15.0
+https://github.com/lhsalas/pto-calendar
+
+This runtime starts from Alpine 3.24.4. It includes the unmodified node
+executable from the official Node.js 26.15.0 Alpine 3.24 image. See
+/usr/local/LICENSE for Node.js and its bundled third-party notices.
+https://github.com/nodejs/node/tree/v26.15.0
+
+Only the private build environment includes the npm CLI and npx.
+The three GCC runtime libraries match the Node column of the source index.

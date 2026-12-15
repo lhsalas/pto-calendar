@@ -71,6 +71,31 @@ function inputs(image = fixture(), kind = 'node') {
   return { image, filesystem, merge };
 }
 const check = (reports) => checkCandidate(reports, 'node', 'arm64', config);
+
+test('npm-free runtime requires the GCC libraries and only Alpine in both scans', () => {
+  const report = fixture();
+  const npm = report.Results.pop();
+  const os = report.Results[0];
+  os.Target = 'runtime.tar (alpine 3.24.4)';
+  os.Packages.splice(
+    -3,
+    3,
+    ...['libatomic', 'libgcc', 'libstdc++'].map((n) => pkg(n, '15.2.0-r5')),
+  );
+  const reports = inputs(report, 'runtime');
+  const verify = () => checkCandidate(reports, 'runtime', 'arm64', config);
+  assert.deepEqual(verify(), []);
+  for (const scan of [reports.image, reports.filesystem]) {
+    scan.Results.push(npm);
+    assert.throws(verify, /unexpected candidate inventory/);
+    scan.Results.pop();
+    const lib = scan.Results[0].Packages.at(-1);
+    lib.Version = '15.2.0-r4';
+    assert.throws(verify, /unexpected libstdc/);
+    lib.Version = '15.2.0-r5';
+  }
+});
+
 const secret = {
   Class: 'secret',
   Target: 'example',
@@ -288,6 +313,8 @@ test('native proof is read-only and cannot publish or deploy', () => {
     'verify.sh',
     'accept.sh',
     'handoff.py',
+    'runtime.Dockerfile',
+    'runtime-backend.Dockerfile',
     'notices.py',
     'alpine_sources.py',
     'smoke.sh',
@@ -299,6 +326,27 @@ test('native proof is read-only and cannot publish or deploy', () => {
     assert.doesNotMatch(script, /\b(login|push|publish)\b|deploy\.sh/);
     assert.doesNotMatch(script, elevated);
   }
+});
+
+test('only the npm-free archive can reach handoff after both stack probes', () => {
+  const read = (name) =>
+    readFileSync(new URL('../runtime-base-images/candidates/' + name, import.meta.url), 'utf8');
+  const verify = read('verify.sh');
+  assert.match(verify, /for kind in caddy node runtime; do/);
+  assert.match(verify, /if \[\[ \$kind == node \]\]; then\s+rm node\.tar\s+else\s+receipts\+=/);
+  assert.match(verify, /smoke\.sh".*\nremove_images[\s\S]*mv runtime\.tar bundle\/node\.tar/);
+  assert.match(
+    read('runtime.Dockerfile'),
+    /^FROM docker\.io\/library\/alpine:3\.24\.4@sha256:[a-f0-9]{64}\n/,
+  );
+  assert.match(
+    read('runtime-backend.Dockerfile'),
+    /FROM \$\{RUNTIME\}\n[^]*COPY --from=prepared \/app\/ \/app\//,
+  );
+  assert.match(
+    read('smoke.sh'),
+    /exercise backend npx --offline prisma\nexercise runtime-backend node node_modules\/prisma\/build\/index\.js/,
+  );
 });
 
 test('both npm probes run as non-root without external networking', () => {

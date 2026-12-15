@@ -1094,7 +1094,8 @@ and unreviewed digests. Required package and target checks remain active.
 runs on native Linux AMD64 and ARM64 for affected pull requests. It tests
 the replacement archives and an isolated application stack without publishing.
 Compare the official and rebuilt Caddy flags and linked Go dependencies in
-addition to the Caddy module list. Check both locked notice files and the
+addition to the Caddy module list. Verify the 358 embedded dependency files
+and the Alpine source archive digest. Check all three locked notices and the
 Node license as UID 1000 and again in the reconstructed archives. Compare
 the original and reconstructed APK databases with the reviewed Alpine source
 index. Changes to Alpine inputs or the rebuild tooling also run
@@ -1107,12 +1108,16 @@ cross-decoding and truncated-frame checks. Inspect reported hash differences and
 anonymous access at the actual distribution location before release. The
 [redistribution review](../infra/runtime-base-images/candidates/README.md#license-files-and-remaining-review)
 remains open even when these checks pass.
-The Node candidate runs npm pack, clean installs, npx and diff without external
+The private Node builder runs npm pack, clean installs, npx and diff without external
 networking. Loopback fixtures cover staged package downloads and node-gyp
 header extraction, including missing manifests and checksum mismatches.
 Both probes run as UID 1000 under the native job's restrictive build umask.
-Each runner verifies and reloads its own archive pair after the application
-smoke test. The PR dry run cannot upload the archives. The separate
+Test the private builder and npm-free backend with separate fresh databases.
+Run the latter's Prisma migration with Node directly as UID 1000. Compare
+its base executable and libraries with the original and private images,
+check every layer for npm paths including whiteouts, and reject unexpected
+language packages in either runtime scan. Only Caddy and the npm-free runtime
+enter the clean reload and receipt checks. The PR dry run cannot upload the archives. The separate
 [manual workflow](../.github/workflows/candidate-publisher.yml) defaults to
 the same dry run. Its registry path requires explicit approval for the commit.
 Run `node --test infra/tests/candidate-images.test.mjs`,

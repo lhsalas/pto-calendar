@@ -35,54 +35,66 @@ done
 for component in frontend backend; do
   "$engine" build --pull=false -t "$prefix:$component" -f "$component.Dockerfile" app
 done
-"$engine" network create --internal "$net" >/dev/null
-trap cleanup EXIT
-start() {
-  local id
-  id=$("$engine" run -d --network "$net" "$@")
-  containers+=("$id")
-}
-start --network-alias db -e POSTGRES_USER=pto -e POSTGRES_PASSWORD=pto -e POSTGRES_DB=pto_test "$postgres"
-db=${containers[0]}
-for _ in {1..45}; do
-  if "$engine" exec "$db" pg_isready -h 127.0.0.1 -U pto -d pto_test >/dev/null; then break; fi
-  sleep 1
-done
-envs=(-e NODE_ENV=test -e PORT=3000 -e "SESSION_SECRET=$(openssl rand -hex 32)"
-      -e 'DATABASE_URL=postgresql://pto:pto@db:5432/pto_test?schema=public')
-"$engine" run --rm --network "$net" "${envs[@]}" "$prefix:backend" npx --offline prisma migrate deploy --config=backend/prisma.config.ts
-# The bootstrap prints a setup link. Discard it and verify the row via SQL.
-"$engine" run --rm --network "$net" "${envs[@]}" -e LEAD_EMAIL=probe@example.com \
-  "$prefix:builder" npx --offline tsx backend/prisma/bootstrap.ts >/dev/null 2>&1
-"$engine" exec "$db" createdb -U pto pto_restore_test
-"$engine" exec "$db" pg_dump -U pto pto_test | \
-  "$engine" exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U pto pto_restore_test >/dev/null
-[[ $("$engine" exec "$db" psql -At -U pto pto_restore_test -c \
-  "select count(*) from users where email='probe@example.com' and setup_token_hash is not null") == 1 ]]
+mkdir empty
+"$engine" build --pull=false --network none -t "$prefix:runtime-backend" \
+  --build-arg "PRIVATE=$prefix:backend" --build-arg "RUNTIME=$prefix:runtime" \
+  -f "$repo/infra/runtime-base-images/candidates/runtime-backend.Dockerfile" empty
 
-start --network-alias backend "${envs[@]}" "$prefix:backend"
-start --network-alias nginx "$prefix:frontend"
-"$engine" exec "${containers[2]}" nginx -t
-start -e HOST=localhost -e ACME_EMAIL=ops@example.com \
-  -v "$work/Caddyfile:/etc/caddy/Caddyfile:ro,Z" "$prefix:caddy"
-edge=${containers[3]}
-curl_tls=("$engine" exec "$edge" curl -fsS --http2 --cacert /data/caddy/pki/authorities/local/root.crt)
-for _ in {1..45}; do
-  if "${curl_tls[@]}" https://localhost/health > health.json 2>/dev/null; then break; fi
-  sleep 1
-done
-jq -e '.status == "ok"' health.json >/dev/null
-"${curl_tls[@]}" https://localhost/ready | jq -e '.status == "ready" and .db == "ok"' >/dev/null
-echo "Database readiness verified through Caddy, Nginx and Prisma"
-[[ $("$engine" exec "$edge" curl -sS -o /dev/null -w '%{http_code}' http://localhost/) == 308 ]]
-"${curl_tls[@]}" https://localhost/ > index.html
-grep -q '<div id="root"' index.html
-"${curl_tls[@]}" https://localhost/favicon.svg > favicon.svg
-cmp app/frontend/public/favicon.svg favicon.svg
-echo 'Public asset verified through Caddy and Nginx'
-"${curl_tls[@]}" -I https://localhost/ > response
-grep -q '^HTTP/2 200' response
-[[ $(grep -ic '^strict-transport-security:' response) == 1 ]]
-grep -iq '^strict-transport-security: max-age=31536000; includeSubDomains; preload' response
-grep -iq '^content-security-policy:' response
-echo "Candidate builds, migration, bootstrap, database restore and HTTPS smoke passed"
+# Start each path with a separate empty database, volumes and network.
+exercise() (
+  local backend=$1
+  shift
+  "$engine" network create --internal "$net" >/dev/null
+  trap cleanup EXIT
+  start() {
+    local id
+    id=$("$engine" run -d --network "$net" "$@")
+    containers+=("$id")
+  }
+  start --network-alias db -e POSTGRES_USER=pto -e POSTGRES_PASSWORD=pto -e POSTGRES_DB=pto_test "$postgres"
+  db=${containers[0]}
+  for _ in {1..45}; do
+    if "$engine" exec "$db" pg_isready -h 127.0.0.1 -U pto -d pto_test >/dev/null; then break; fi
+    sleep 1
+  done
+  envs=(-e NODE_ENV=test -e PORT=3000 -e "SESSION_SECRET=$(openssl rand -hex 32)"
+        -e 'DATABASE_URL=postgresql://pto:pto@db:5432/pto_test?schema=public')
+  "$engine" run --rm --network "$net" "${envs[@]}" "$prefix:$backend" "$@" migrate deploy --config=backend/prisma.config.ts
+  # The bootstrap prints a setup link. Discard it and verify the row via SQL.
+  "$engine" run --rm --network "$net" "${envs[@]}" -e LEAD_EMAIL=probe@example.com \
+    "$prefix:builder" npx --offline tsx backend/prisma/bootstrap.ts >/dev/null 2>&1
+  "$engine" exec "$db" createdb -U pto pto_restore_test
+  "$engine" exec "$db" pg_dump -U pto pto_test | \
+    "$engine" exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U pto pto_restore_test >/dev/null
+  [[ $("$engine" exec "$db" psql -At -U pto pto_restore_test -c \
+    "select count(*) from users where email='probe@example.com' and setup_token_hash is not null") == 1 ]]
+
+  start --network-alias backend "${envs[@]}" "$prefix:$backend"
+  start --network-alias nginx "$prefix:frontend"
+  "$engine" exec "${containers[2]}" nginx -t
+  start -e HOST=localhost -e ACME_EMAIL=ops@example.com \
+    -v "$work/Caddyfile:/etc/caddy/Caddyfile:ro,Z" "$prefix:caddy"
+  edge=${containers[3]}
+  curl_tls=("$engine" exec "$edge" curl -fsS --http2 --cacert /data/caddy/pki/authorities/local/root.crt)
+  for _ in {1..45}; do
+    if "${curl_tls[@]}" https://localhost/health > health.json 2>/dev/null; then break; fi
+    sleep 1
+  done
+  jq -e '.status == "ok"' health.json >/dev/null
+  "${curl_tls[@]}" https://localhost/ready | jq -e '.status == "ready" and .db == "ok"' >/dev/null
+  echo "Database readiness verified through Caddy, Nginx and Prisma"
+  [[ $("$engine" exec "$edge" curl -sS -o /dev/null -w '%{http_code}' http://localhost/) == 308 ]]
+  "${curl_tls[@]}" https://localhost/ > index.html
+  grep -q '<div id="root"' index.html
+  "${curl_tls[@]}" https://localhost/favicon.svg > favicon.svg
+  cmp app/frontend/public/favicon.svg favicon.svg
+  echo 'Public asset verified through Caddy and Nginx'
+  "${curl_tls[@]}" -I https://localhost/ > response
+  grep -q '^HTTP/2 200' response
+  [[ $(grep -ic '^strict-transport-security:' response) == 1 ]]
+  grep -iq '^strict-transport-security: max-age=31536000; includeSubDomains; preload' response
+  grep -iq '^content-security-policy:' response
+  echo "$backend migration, bootstrap, database restore and HTTPS smoke passed"
+)
+exercise backend npx --offline prisma
+exercise runtime-backend node node_modules/prisma/build/index.js

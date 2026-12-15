@@ -47,7 +47,7 @@ cd "$work"
 prefix=localhost/pto-proof-$(basename "$work" | tr '[:upper:]' '[:lower:]')
 remove_images() {
   local tag
-  for tag in frontend backend builder node caddy; do
+  for tag in runtime-backend frontend backend builder runtime node caddy; do
     "$engine" image rm "$prefix:$tag" >/dev/null 2>&1 || true
   done
 }
@@ -72,19 +72,29 @@ download "https://github.com/opencontainers/umoci/releases/download/v0.6.0/umoci
 tar -xzf go.tgz
 tar -xzf trivy.tgz trivy
 chmod 700 umoci
-mkdir node caddy home cache
+mkdir node runtime caddy home cache
 node_version=$(cat "$repo/.nvmrc")
 [[ $node_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 download "https://raw.githubusercontent.com/nodejs/node/v$node_version/LICENSE" node/LICENSE \
   8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c
 download https://raw.githubusercontent.com/nodejs/llhttp/release/v9.3.1/LICENSE-MIT llhttp.LICENSE \
   ebca854e0134cd256d673627c20499f42577eb74bacf08b9f25b626a73c91277
-download https://distfiles.alpinelinux.org/distfiles/v3.24/busybox-1.37.0.tar.bz2 busybox.tar.bz2 \
-  3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
-tar -xOf busybox.tar.bz2 busybox-1.37.0/LICENSE > busybox.LICENSE
-download https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.10/LICENSE.txt libssl.LICENSE \
-  7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a
+download https://raw.githubusercontent.com/tabler/tabler-icons/v3.34.1/LICENSE tabler.LICENSE \
+  d5a3f948ae5cb95bfc4d2f767ef2bf6a778815b0ddb2d1c48037744cf636518e
+download https://raw.githubusercontent.com/pygments/pygments/2.19.2/LICENSE pygments.LICENSE \
+  a9d66f1d526df02e29dce73436d34e56e8632f46c275bbdffc70569e882f9f17
+download https://raw.githubusercontent.com/pygments/pygments/2.19.2/AUTHORS pygments.AUTHORS \
+  0660e318a6f215802adc8731ab85d0c65ff27cfcca3f5d28597f306476195bd9
+download https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt MPL-2.0.txt \
+  fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85
 chmod 0644 node/LICENSE
+cp -p node/LICENSE runtime/LICENSE
+python3 -I -B "$src/alpine_sources.py" collect-git alpine
+source_sha=$(cat "$src/alpine.tar.sha256")
+[[ $source_sha =~ ^[0-9a-f]{64}$ ]]
+tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
+  --mode='u+rwX,go+rX' -cf - alpine | sha256sum | grep -Fx "$source_sha  -"
+echo "Alpine source archive verified $source_sha"
 (
   mkdir source
   cp "$src"/caddy/{go.mod,go.sum,main.go} source/
@@ -95,20 +105,32 @@ chmod 0644 node/LICENSE
   "$work/go/bin/go" build -mod=readonly -tags="$tags" -trimpath -ldflags="-s -w" -o ../caddy/caddy .
   "$work/go/bin/go" version -m -json ../caddy/caddy > ../rebuilt.json
   "$work/go/bin/go" list -mod=readonly -tags="$tags" -deps \
-    -f '{{if .Goroot}}stdlib{{"\t"}}{{context.GOROOT}}{{else}}{{.Module.Path}}{{"\t"}}{{.Module.Dir}}{{end}}{{"\t"}}{{.Dir}}' \
+    -f '{{if .Goroot}}stdlib{{"\t"}}{{context.GOROOT}}{{else}}{{.Module.Path}}{{"\t"}}{{.Module.Dir}}{{end}}{{"\t"}}{{.Dir}}{{range .EmbedFiles}}{{"\t"}}{{.}}{{end}}' \
     . > ../packages.tsv
   "$work/go/bin/go" mod verify
+  # Check both the DER bytes and generated trust constraints against the
+  # exact Mozilla data in the independently reviewed Alpine sources.
+  tar -xOf "$work/alpine/ca-certificates-20261020.tar.bz2" \
+    ca-certificates-20261020/certdata.txt > ../certdata.txt
+  fallback="$GOPATH/pkg/mod/golang.org/x/crypto/x509roots/fallback@v0.0.0-20261030153154-30a33513ff6d/bundle"
+  "$work/go/bin/go" run -mod=readonly "$GOPATH/pkg/mod/golang.org/x/crypto@v0.60.0/x509roots/gen_fallback_bundle.go" \
+    -certdata-path ../certdata.txt -output ../bundle.go -deroutput ../bundle.der
+  cmp ../bundle.der "$fallback/bundle.der"
+  cmp ../bundle.go "$fallback/bundle.go"
+  echo 'Caddy fallback certificates and constraints reproduced from Alpine sources'
   cmp main.go "$work/gopath/pkg/mod/github.com/caddyserver/caddy/v2@v2.11.9/cmd/caddy/main.go"
   cmp go.sum "$src/caddy/go.sum"
 )
 bash "$src/prepare-npm.sh" "$work/input"
 mv input/npm node/
 receipts=()
-for kind in caddy node; do
+for kind in caddy node runtime; do
   recipe="$src/$kind.Dockerfile"
   cp "$src/../install-node-alpine-fixes.sh" "$kind/"
   base=$(awk '/^FROM / {print $2}' "$recipe")
-  [[ $base =~ ^docker\.io/library/$kind:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
+  family=$kind
+  if [[ $kind == runtime ]]; then family=alpine; fi
+  [[ $base =~ ^docker\.io/library/$family:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]]
   # Podman accepts a digest or a tag, but not both in an explicit pull.
   ref="${base%%:*}@${base#*@}"
   "$engine" pull "$ref" >/dev/null
@@ -117,7 +139,11 @@ for kind in caddy node; do
   if [[ $kind == caddy ]]; then
     "$engine" run --rm --network none --entrypoint /bin/cat "$ref" /usr/bin/caddy > base-caddy
     "$work/go/bin/go" version -m -json base-caddy > base-caddy.json
-  else
+  elif [[ $kind == node ]]; then
+    # Export just the executable from the immutable original. No npm layer
+    # or npm-modified build stage enters the runtime context.
+    "$engine" run --rm --network none --entrypoint /bin/cat "$ref" /usr/local/bin/node > runtime/node
+    chmod 0755 runtime/node
     # The pinned ARM64 base omits this file. If it exists, require a match
     # before replacing it, including on future base refreshes.
     "$engine" run --rm --network none --entrypoint /bin/sh "$ref" -ec '
@@ -161,8 +187,15 @@ for kind in caddy node; do
     "${read_as_user[@]}" /usr/local/LICENSE | cmp node/LICENSE -
     actual=$("$engine" run --rm --network none "$image" node -p process.version)
     node "$repo/infra/tests/node-runtime-check.mjs" --actual "$actual"
-    "$engine" run --rm -i --network none --user 1000:1000 -e HOME=/tmp "$image" sh -es < "$src/test-npm.sh"
-    "$engine" run --rm -i --network none --user 1000:1000 -e HOME=/tmp "$image" node --input-type=module < "$src/test-npm-downloads.mjs"
+    if [[ $kind == node ]]; then
+      "$engine" run --rm -i --network none --user 1000:1000 -e HOME=/tmp "$image" sh -es < "$src/test-npm.sh"
+      "$engine" run --rm -i --network none --user 1000:1000 -e HOME=/tmp "$image" node --input-type=module < "$src/test-npm-downloads.mjs"
+    else
+      "$engine" run --rm --network none "$image" sh -ec '
+        test "$(id -u)" = 1000
+        for cmd in npm npx corepack yarn; do if command -v "$cmd"; then exit 1; fi; done
+      '
+    fi
   fi
   config=$("$engine" image inspect "$image" --format '{{.Id}}')
   config=sha256:${config#sha256:}
@@ -180,6 +213,8 @@ for kind in caddy node; do
   # Trivy names a rootfs after its inherited /etc/hostname. Both verified
   # Alpine bases contain localhost. The inventories distinguish the images.
   [[ $(cat "$kind-root/etc/hostname") == localhost ]]
+  # Require the clean runtime to reach the same exact 19-package inventory
+  # as the patched Node image, including all three GCC runtime libraries.
   python3 -I -B "$src/alpine_sources.py" image "$kind" "$arch" \
     "$kind-base.db" "$kind-root/lib/apk/db/installed"
   # Match actual payload bytes as well as versions. The reconstruction
@@ -187,11 +222,20 @@ for kind in caddy node; do
   cmp "$kind/NOTICE.txt" "$kind-root/usr/share/doc/pto-calendar/NOTICE.txt"
   if [[ $kind == caddy ]]; then
     cmp caddy/caddy caddy-root/usr/bin/caddy
-  else
+  elif [[ $kind == node ]]; then
     cmp node/LICENSE node-root/usr/local/LICENSE
+    cmp runtime/node node-root/usr/local/bin/node
     hash_files node/npm > expected.sha256
     hash_files node-root/usr/local/lib/node_modules/npm > archived.sha256
     cmp expected.sha256 archived.sha256
+  else
+    cmp node/LICENSE runtime-root/usr/local/LICENSE
+    cmp runtime/node runtime-root/usr/local/bin/node
+    for lib in node-root/usr/lib/lib{atomic,gcc_s,stdc++}.so.*; do
+      cmp "$lib" "runtime-root/usr/lib/${lib##*/}"
+    done
+    sha256sum runtime/node
+    echo 'Runtime matches official Node.js binary and private build libraries'
   fi
   echo "$kind archive payload verified"
   trivy=(env -i PATH=/usr/bin:/bin HOME="$work/home" TRIVY_CACHE_DIR="$work/cache" "$work/trivy")
@@ -204,14 +248,19 @@ for kind in caddy node; do
   db=$(jq -er '.UpdatedAt | select(type=="string" and length>0)' cache/db/metadata.json)
   echo "$db"
   node "$src/check.mjs" "$kind.json" "$kind-secrets.json" "$kind-meta.json" "$kind" "$arch" "$config"
-  receipts+=("$archive_sha" "$config" "$db")
+  if [[ $kind == node ]]; then
+    rm node.tar
+  else
+    receipts+=("$archive_sha" "$config" "$db")
+  fi
 done
 bash "$src/smoke.sh" "$engine" "$prefix" "$repo" "$work"
 remove_images
 
 # Recheck the pre-scan hashes after both images have passed the complete stack.
 mkdir bundle
-mv caddy.tar node.tar bundle/
+mv caddy.tar bundle/
+mv runtime.tar bundle/node.tar
 digest=$(python3 -I -B "$src/handoff.py" seal bundle "$arch" "$revision" "${receipts[@]}")
 bash "$src/accept.sh" "$engine" "$work/bundle" "$arch" "$revision" "$digest"
 if "$stage"; then

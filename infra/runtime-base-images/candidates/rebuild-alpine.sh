@@ -46,7 +46,8 @@ python3 -I -B "$src/alpine_sources.py" verify alpine
 mkdir -m755 offer proof
 tar --format=gnu --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
   --mode='u+rwX,go+rX' -cf offer/alpine.tar alpine
-sha=5a2f60ed18aac0eca1e1c6cfe11e33685e99ff28ca7072951faac3150816deeb
+sha=$(cat "$src/alpine.tar.sha256")
+[[ $sha =~ ^[0-9a-f]{64}$ ]]
 printf '%s  alpine.tar\n' "$sha" > offer/SHA256SUMS
 (cd offer && sha256sum --strict -c SHA256SUMS)
 chmod 644 offer/*

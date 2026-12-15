@@ -22,15 +22,29 @@ DB = "2026-12-15T13:08:55.247745082Z"
 ARCHES = ("amd64", "arm64")
 
 
-def archive(folder, kind, arch):
-    layer = b"fixture"
+def archive(folder, kind, arch, *, family=None, extra=(), base=None, user="1000:1000"):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as files:
+        for name, link in extra:
+            item = tarfile.TarInfo(name)
+            if link:
+                item.type = tarfile.SYMTYPE
+                item.linkname = link
+            files.addfile(item)
+        if kind == "node":
+            for name in handoff.RUNTIME_FILES:
+                item = tarfile.TarInfo(name)
+                item.size = 1
+                files.addfile(item, io.BytesIO(b"x"))
+    layer = buf.getvalue()
     config = json.dumps({
         "os": "linux", "architecture": arch,
-        "config": {"Labels": {
+        "config": {"User": user if kind == "node" else "", "Labels": {
             "org.opencontainers.image.source": "https://github.com/lhsalas/pto-calendar",
-            "io.pto-calendar.family": kind,
+            "io.pto-calendar.family": family or ("node-runtime" if kind == "node" else kind),
         }},
-        "rootfs": {"type": "layers", "diff_ids": ["sha256:" + hashlib.sha256(layer).hexdigest()]},
+        # The native archive verifier checks DiffIDs before creating a receipt.
+        "rootfs": {"type": "layers", "diff_ids": ["sha256:" + (base or handoff.ALPINE_LAYER[arch])]},
     }).encode()
     manifest = json.dumps([{"Config": "config.json", "Layers": ["layer.tar"]}]).encode()
     path = folder / (kind + ".tar")
@@ -141,7 +155,7 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(trace.count("push ghcr.io/"), 4)
         self.assertEqual(trace.count("imagetools create"), 2)
         summary = (self.root / "summary").read_text()
-        for kind, tag in [("caddy", "2.11.9-alpine"), ("node", "26.15.0-alpine3.24")]:
+        for kind, tag in [("caddy", "2.11.9-alpine"), ("node", "26.15.0-alpine3.24-runtime")]:
             pin = f"ghcr.io/lhsalas/pto-calendar-{kind}:{tag}-{REV[:12]}-787-2"
             self.assertIn(f"Verified {pin}@sha256:", summary)
             for arch in ARCHES:
@@ -195,6 +209,38 @@ class PublisherTest(unittest.TestCase):
         path.write_text(json.dumps(receipt))
         self.phase("push", False)
         self.assertNotIn("login", self.trace.read_text())
+
+    def test_inconsistent_runtime_root_stops_before_login(self):
+        self.phase("prepare", True)
+        path = self.root / "checked-candidates" / "arm64.json"
+        receipt = json.loads(path.read_text())
+        receipt["images"]["node"]["runtimeBase"] = receipt["images"]["node"]["base"]
+        path.write_text(json.dumps(receipt))
+        self.phase("push", False)
+        self.assertNotIn("login", self.trace.read_text())
+
+    def test_reject_private_builder_even_with_matching_checksums(self):
+        for i, options in enumerate([{"family": "node"}, {"base": "b" * 64},
+                                     {"user": "0:0"}, {"user": ""}, {"user": "1000:0"},
+                                     {"extra": [("usr/local/bin/other", "")]},
+                                     {"extra": [("usr/local/bin/node", "/bin/other")]}]):
+            folder = self.root / f"private{i}"
+            folder.mkdir()
+            values = archive(folder, "caddy", "amd64") + archive(folder, "node", "amd64", **options)
+            digest = handoff.seal(folder, "amd64", REV, values)
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "invalid verification"):
+                handoff.check(folder, "amd64", REV, digest)
+
+    def test_reject_hidden_build_paths_and_links(self):
+        for i, entry in enumerate([("opt/node_modules/npm/cli.js", ""), ("opt/.wh.npm", ""),
+                                   ("opt/cache/proxy-agent-negotiate", ""), ("usr/bin/alias", "../bin/npx"),
+                                   ("tmp/@npmcli/agent/lib/index.js", ""), ("app/package.json", "")]):
+            folder = self.root / f"hidden{i}"
+            folder.mkdir()
+            values = archive(folder, "caddy", "amd64") + archive(folder, "node", "amd64", extra=[entry])
+            digest = handoff.seal(folder, "amd64", REV, values)
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "build-only path"):
+                handoff.check(folder, "amd64", REV, digest)
 
     def test_reject_unexpected_bundled_files_or_links(self):
         folder = self.folders["amd64"]

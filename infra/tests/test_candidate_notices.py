@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SRC = Path(__file__).resolve().parents[1] / "runtime-base-images" / "candidates"
 sys.path.insert(0, str(SRC))
@@ -109,6 +110,47 @@ class AlpineSourceTests(unittest.TestCase):
 class NoticeTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
+
+    def test_embedded_sources_are_bound_to_paths_and_bytes(self):
+        Path("root/pkg").mkdir(parents=True)
+        asset = Path("root/pkg/browse.html")
+        asset.write_bytes(b"icons")
+        digest = hashlib.sha256(b"icons").hexdigest()
+        expected = hashlib.sha256(f"example\tpkg/browse.html\t{digest}\n".encode()).hexdigest()
+        row = "example\troot\troot/pkg\tbrowse.html\n"
+        Path("packages.tsv").write_text(row)
+        with patch.object(notices, "EMBEDDED", expected):
+            notices.check_embedded()
+            for data, line in [(b"changed", row), (b"icons", ""), (b"icons", row * 2),
+                               (b"icons", row.replace("example", "other"))]:
+                asset.write_bytes(data)
+                Path("packages.tsv").write_text(line)
+                with self.assertRaisesRegex(ValueError, "embedded inventory"):
+                    notices.check_embedded()
+
+    def test_alpine_notice_files_are_read_without_extraction(self):
+        Path("alpine").mkdir()
+        archive = "example-1.tar.gz"
+        for extra in [None, tarfile.SYMTYPE, tarfile.REGTYPE]:
+            with tarfile.open(Path("alpine") / archive, "w:gz") as output:
+                entry = tarfile.TarInfo("example-1/certdata.txt")
+                data = b"1\n2\n3\n4\ncertificate data\n"
+                entry.size = len(data)
+                output.addfile(entry, io.BytesIO(data))
+                if extra:
+                    item = tarfile.TarInfo("example-1/certdata.txt" if extra == tarfile.REGTYPE
+                                           else "example-1/LICENSE")
+                    item.type = extra
+                    output.addfile(item)
+            if extra:
+                with self.assertRaisesRegex(ValueError, "linked or duplicate"):
+                    notices.source_texts(archive, "certdata.txt LICENSE")
+            else:
+                self.assertEqual(notices.source_texts(archive, "certdata.txt"),
+                                 {"certdata.txt": b"1\n2\n3\n4\n"})
+                with self.assertRaisesRegex(ValueError, "missing Alpine notice"):
+                    notices.source_texts(archive, "LICENSE")
+        self.assertFalse(Path("example-1").exists())
 
     def test_go_build_metadata(self):
         self.assertEqual(len(notices.go_dependencies(binary(), "arm64")), 148)

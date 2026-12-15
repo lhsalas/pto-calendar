@@ -32,11 +32,16 @@ unset GHCR_TOKEN
 declare -A ids tags
 for kind in caddy node; do
   for arch in amd64 arm64; do
-    # The native receipts were checked against the two pinned Dockerfiles.
+    # The Node version comes from the binary donor. Check its clean base too.
     # Use the actual base tag and reject mixed indexes across architectures.
     base=$(jq -er --arg kind "$kind" '.images[$kind].base' "$state/$arch.json")
     [[ $base =~ ^docker\.io/library/$kind:([0-9]+\.[0-9]+\.[0-9]+-alpine([0-9]+\.[0-9]+)?)@sha256:[a-f0-9]{64}$ ]]
     base_tag=${BASH_REMATCH[1]}
+    if [[ $kind == node ]]; then
+      root=$(jq -er '.images.node.runtimeBase' "$state/$arch.json")
+      [[ "FROM $root" == "$(sed -n 1p "$src/runtime.Dockerfile")" ]]
+      base_tag="$base_tag-runtime"
+    fi
     if [[ $arch == amd64 ]]; then
       first=$base
       tags[$kind]="$base_tag-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
