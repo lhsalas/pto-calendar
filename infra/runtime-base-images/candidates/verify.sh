@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
-# Native-only, verification-only. Nothing is exported to the publisher.
+# Native verification. Only an explicitly approved manual run can retain archives.
 set -euo pipefail
+umask 077
 src=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$src/../../.." && pwd)
+revision=$(git -C "$repo" rev-parse HEAD)
+[[ $revision == "${GITHUB_SHA:-$revision}" && $# -le 2 ]] || exit 2
+case "${2:---dry-run}" in
+  --dry-run) stage=false ;;
+  --stage)
+    [[ ${GITHUB_ACTIONS:-} == true && ${PUBLISH:-} == true &&
+       ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/master &&
+       ${GITHUB_REPOSITORY:-} == lhsalas/pto-calendar && ${APPROVED_SHA:-} == "$revision" ]] || exit 2
+    stage=true ;;
+  *) exit 2 ;;
+esac
 engine=${CONTAINER_ENGINE:-docker}
 case "$engine" in docker|podman) ;; *) exit 2 ;; esac
 arch=${1:?expected amd64 or arm64}
@@ -69,6 +81,7 @@ mkdir node caddy home cache
 )
 bash "$src/prepare-npm.sh" "$work/input"
 mv input/npm node/
+receipts=()
 for kind in caddy node; do
   recipe="$src/$kind.Dockerfile"
   cp "$src/../install-node-alpine-fixes.sh" "$kind/"
@@ -102,8 +115,8 @@ for kind in caddy node; do
   else
     actual=$("$engine" run --rm --network none "$image" node -p process.version)
     node "$repo/infra/tests/node-runtime-check.mjs" --actual "$actual"
-    "$engine" run --rm -i --network none "$image" sh -es < "$src/test-npm.sh"
-    "$engine" run --rm -i --network none "$image" node --input-type=module < "$src/test-npm-downloads.mjs"
+    "$engine" run --rm -i --network none --user 1000:1000 -e HOME=/tmp "$image" sh -es < "$src/test-npm.sh"
+    "$engine" run --rm -i --network none --user 1000:1000 -e HOME=/tmp "$image" node --input-type=module < "$src/test-npm-downloads.mjs"
   fi
   config=$("$engine" image inspect "$image" --format '{{.Id}}')
   config=sha256:${config#sha256:}
@@ -138,7 +151,22 @@ for kind in caddy node; do
     --ignore-unfixed=false --list-all-pkgs --output "$kind.json" --input "$kind.tar"
   "${trivy[@]}" rootfs "${options[@]}" --scanners secret --exit-code 1 \
     --output "$kind-secrets.json" "$kind-root"
-  jq -er '.UpdatedAt | select(type=="string" and length>0)' cache/db/metadata.json
+  db=$(jq -er '.UpdatedAt | select(type=="string" and length>0)' cache/db/metadata.json)
+  echo "$db"
   node "$src/check.mjs" "$kind.json" "$kind-secrets.json" "$kind-meta.json" "$kind" "$arch" "$config"
+  receipts+=("$archive_sha" "$config" "$db")
 done
 bash "$src/smoke.sh" "$engine" "$prefix" "$repo" "$work"
+
+# Recheck the pre-scan hashes after both images have passed the complete stack.
+mkdir bundle
+mv caddy.tar node.tar bundle/
+digest=$(python3 -I -B "$src/handoff.py" seal bundle "$arch" "$revision" "${receipts[@]}")
+bash "$src/accept.sh" "$engine" "$work/bundle" "$arch" "$revision" "$digest"
+if "$stage"; then
+  output=$(mktemp -d "${RUNNER_TEMP:?}/candidates.XXXXXXXX")
+  mv bundle "$output/"
+  printf 'path=%s/bundle\ndigest=%s\n' "$output" "$digest" >> "${GITHUB_OUTPUT:?}"
+else
+  echo "Dry run passed for linux/$arch, verified bundle SHA-256 $digest"
+fi

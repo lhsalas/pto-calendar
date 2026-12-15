@@ -1,0 +1,100 @@
+name: Prepare Caddy and Node 26 images
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish both verified image indexes for the explicitly approved master commit
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Verify native archives (${{ matrix.arch }})
+    if: >-
+      github.repository == 'lhsalas/pto-calendar' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master'
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.nvmrc'
+          package-manager-cache: false
+      - name: Verify both archives and the application
+        id: proof
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+          PUBLISH: ${{ inputs.publish }}
+          APPROVED_SHA: ${{ vars.CANDIDATE_PUBLICATION_SHA }}
+        run: |
+          set -euo pipefail
+          case "$PUBLISH" in
+            false) mode=--dry-run ;;
+            true) [[ "$APPROVED_SHA" == "$GITHUB_SHA" ]]; mode=--stage ;;
+            *) exit 2 ;;
+          esac
+          bash infra/runtime-base-images/candidates/verify.sh "$ARCH" "$mode"
+      - name: Transfer only the two tested archives and verification record
+        if: inputs.publish == true && vars.CANDIDATE_PUBLICATION_SHA == github.sha
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: verified-${{ github.run_attempt }}-${{ matrix.arch }}-${{ steps.proof.outputs.digest }}
+          path: |
+            ${{ steps.proof.outputs.path }}/caddy.tar
+            ${{ steps.proof.outputs.path }}/node.tar
+            ${{ steps.proof.outputs.path }}/verification.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publish verified Caddy and Node 26 indexes
+    needs: verify
+    if: >-
+      needs.verify.result == 'success' &&
+      github.repository == 'lhsalas/pto-calendar' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' &&
+      inputs.publish == true &&
+      vars.CANDIDATE_PUBLICATION_SHA == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH: ${{ inputs.publish }}
+      APPROVED_SHA: ${{ vars.CANDIDATE_PUBLICATION_SHA }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: verified-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/candidates
+          merge-multiple: false
+      - name: Recheck and load all four archives before login
+        run: bash infra/runtime-base-images/candidates/registry.sh prepare
+      - name: Push verified configurations and check immutable indexes
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: bash infra/runtime-base-images/candidates/registry.sh push

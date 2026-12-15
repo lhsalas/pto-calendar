@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - '.github/workflows/candidate-images.yml'
+      - '.github/workflows/candidate-publisher.yml'
       - 'infra/runtime-base-images/candidates/**'
       - 'infra/runtime-base-images/archive_scan_rootfs.py'
       - 'infra/runtime-base-images/install-node-alpine-fixes.sh'
       - 'infra/security/**'
       - 'infra/tests/candidate-images.test.mjs'
+      - 'infra/tests/test_candidate_publisher.py'
       - 'infra/tests/node-runtime-check.mjs'
       - 'infra/tests/node-version.mjs'
       - 'backend/Dockerfile'
@@ -46,8 +48,10 @@ jobs:
           node-version-file: '.nvmrc'
           package-manager-cache: false
       - name: Verify candidate policy and deployment boundaries
-        run: node --test infra/tests/candidate-images.test.mjs
+        run: |
+          node --test infra/tests/candidate-images.test.mjs
+          python3 -I -B infra/tests/test_candidate_publisher.py
       - name: Build, scan and exercise both images on native Linux
         env:
           ARCH: ${{ matrix.arch }}
-        run: bash infra/runtime-base-images/candidates/verify.sh "$ARCH"
+        run: bash infra/runtime-base-images/candidates/verify.sh "$ARCH" --dry-run

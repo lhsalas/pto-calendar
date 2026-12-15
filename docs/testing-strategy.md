@@ -1096,7 +1096,14 @@ the replacement archives and an isolated application stack without publishing.
 The Node candidate runs npm pack, clean installs, npx and diff without external
 networking. Loopback fixtures cover staged package downloads and node-gyp
 header extraction, including missing manifests and checksum mismatches.
-Run `node --test infra/tests/candidate-images.test.mjs` for the daemon-free checks.
+Both probes run as UID 1000 under the native job's restrictive build umask.
+Each runner verifies and reloads its own archive pair after the application
+smoke test. The PR dry run cannot upload the archives. The separate
+[manual workflow](../.github/workflows/candidate-publisher.yml) defaults to
+the same dry run. Its registry path requires explicit approval for the commit.
+Run `node --test infra/tests/candidate-images.test.mjs` and
+`python3 -I -B infra/tests/test_candidate_publisher.py` for the daemon-free
+checks, including archive tampering, stale attempts and simulated registry responses.
 The production scan still evaluates the current pinned images independently.
 
 The dated [#248 Node review](node-security-review-2026-11-15.md) documents the

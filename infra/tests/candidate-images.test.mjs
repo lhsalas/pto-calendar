@@ -274,6 +274,8 @@ test('native proof is read-only and cannot publish or deploy', () => {
   assert.match(workflow, /arch: amd64\s+runner: ubuntu-24.04\s/);
   assert.match(workflow, /arch: arm64\s+runner: ubuntu-24.04-arm/);
   assert.match(workflow, /persist-credentials: false/);
+  assert.match(workflow, /verify\.sh "\$ARCH" --dry-run/);
+  assert.doesNotMatch(workflow, /registry\.sh|--stage|CANDIDATE_PUBLICATION_SHA/);
   assert.doesNotMatch(
     workflow,
     /workflow_dispatch|pull_request_target|\bpush:|: write|secrets\.|environment:|upload-artifact/,
@@ -284,6 +286,8 @@ test('native proof is read-only and cannot publish or deploy', () => {
     assert.match(line[1], /^actions\/(checkout|setup-node)@[a-f0-9]{40}$/);
   for (const name of [
     'verify.sh',
+    'accept.sh',
+    'handoff.py',
     'smoke.sh',
     'prepare-npm.sh',
     'test-npm.sh',
@@ -295,7 +299,7 @@ test('native proof is read-only and cannot publish or deploy', () => {
   }
 });
 
-test('both npm probes run without external networking', () => {
+test('both npm probes run as non-root without external networking', () => {
   const verify = readFileSync(
     new URL('../runtime-base-images/candidates/verify.sh', import.meta.url),
     'utf8',
@@ -303,6 +307,47 @@ test('both npm probes run without external networking', () => {
   for (const script of ['test-npm.sh', 'test-npm-downloads.mjs']) {
     const commands = verify.split('\n').filter((line) => line.includes('/' + script + '"'));
     assert.equal(commands.length, 1);
-    assert.match(commands[0], /run --rm -i --network none "\$image"/);
+    assert.match(
+      commands[0],
+      /run --rm -i --network none --user 1000:1000 -e HOME=\/tmp "\$image"/,
+    );
   }
+});
+
+test('the publisher requires a manual master run and explicit approval for its commit', () => {
+  const workflow = readFileSync(
+    new URL('../../.github/workflows/candidate-publisher.yml', import.meta.url),
+    'utf8',
+  );
+  assert.match(workflow, /on:\n  workflow_dispatch:\n    inputs:\n      publish:/);
+  assert.match(workflow, /type: boolean\s+default: false/);
+  assert.match(workflow, /permissions: \{\}/);
+  assert.doesNotMatch(
+    workflow,
+    /pull_request|\bpush:|schedule:|workflow_run:|secrets\.|deploy-oci/,
+  );
+  for (const match of workflow.matchAll(/uses: (\S+)/g))
+    assert.match(match[1], /^actions\/[\w-]+@[a-f0-9]{40}$/);
+  const [verify, publish] = workflow.split('\n  publish:\n');
+  for (const job of [verify, publish]) {
+    assert.match(job, /github\.repository == 'lhsalas\/pto-calendar'/);
+    assert.match(job, /github\.event_name == 'workflow_dispatch'/);
+    assert.match(job, /github\.ref == 'refs\/heads\/master'/);
+    assert.match(
+      job,
+      /inputs\.publish == true &&\s+vars\.CANDIDATE_PUBLICATION_SHA == github\.sha/,
+    );
+    assert.match(job, /persist-credentials: false/);
+  }
+  assert.doesNotMatch(verify, /: write|github\.token|registry\.sh/);
+  assert.match(verify, /false\) mode=--dry-run/);
+  assert.match(verify, /true\) \[\[ "\$APPROVED_SHA" == "\$GITHUB_SHA" \]\]; mode=--stage/);
+  assert.match(verify, /steps\.proof\.outputs\.digest/);
+  assert.deepEqual(
+    Array.from(verify.matchAll(/steps\.proof\.outputs\.path \}\}\/(\S+)/g), (m) => m[1]),
+    ['caddy.tar', 'node.tar', 'verification.json'],
+  );
+  assert.match(publish, /needs: verify\s+if: >-\s+needs\.verify\.result == 'success'/);
+  assert.match(publish, /registry\.sh prepare[\s\S]+GHCR_TOKEN:[\s\S]+registry\.sh push/);
+  assert.equal(publish.match(/github\.token/g)?.length, 1);
 });

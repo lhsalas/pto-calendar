@@ -1,4 +1,4 @@
-# Native Caddy and Node verification
+# Native Caddy and Node verification and publication controls
 
 [#362](https://github.com/lhsalas/pto-calendar/issues/362) tests project-maintained candidates for [#247](https://github.com/lhsalas/pto-calendar/issues/247). The pull request workflow has read-only access. It has no registry credentials, publisher hand-off, upload, production secrets or deployment step. The existing production inventory and the release hold remain in effect.
 
@@ -8,7 +8,8 @@ Use native Linux AMD64 or ARM64, a local matching Docker daemon or rootless Podm
 
 ```sh
 node --test infra/tests/candidate-images.test.mjs
-bash infra/runtime-base-images/candidates/verify.sh amd64
+python3 -I -B infra/tests/test_candidate_publisher.py
+bash infra/runtime-base-images/candidates/verify.sh amd64 --dry-run
 # On a native ARM64 Podman host
 CONTAINER_ENGINE=podman bash infra/runtime-base-images/candidates/verify.sh arm64
 ```
@@ -42,3 +43,13 @@ Both Trivy reports and the reconstruction metadata must validate. The verifier c
 The isolated smoke stack uses the pinned Nginx and PostgreSQL inputs. It substitutes the Node candidate in all three stages and omits the redundant signed update step. It uses a disposable PostgreSQL database, no host ports, a synthetic bootstrap identity, a local CA and the unchanged proxy configs. It checks a restored lead, proxied `/health`, a successful Prisma database query through `/ready`, HTTP redirect, HTTPS with HTTP/2 and headers. It does not exercise public ACME, external Redis, live data or OCI backup storage.
 
 A separate review is required for publishing the exact tested artifacts, verifying anonymously readable multi-architecture indexes, updating production pins and inventory together, and running full release CI. Keep the prior application SHA and image digests together for rollback, preserve the database and Caddy volumes, and follow [the recovery procedure](../../../docs/deploy.md#6-disaster-recovery-and-rollback).
+
+## Publisher dry run and release hold
+
+[#364](https://github.com/lhsalas/pto-calendar/issues/364) adds a [separate manual workflow](../../../.github/workflows/candidate-publisher.yml). Publication, production adoption and deployment are on hold. Pull requests only run the read-only workflow. Its dry run and the manual default both keep the archives on each native runner and delete them after verification. The registry tests substitute a local program for Docker, with no registry access or real credentials.
+
+The verifier builds with a restrictive umask, sets Caddy's mode before its bind capability and makes the npm tree readable without making data files executable. Both npm probes run as UID 1000. After the application smoke test, each runner records the commit, run, attempt, architecture, base references, Trivy database timestamps, original archive hashes and config IDs. The offline consumer checks the exact three-file bundle, image family labels, configuration bytes and platform, then reloads both archives. A bundle checksum identifies this test only.
+
+The manual path is restricted to this repository's master branch. A write requires both the explicit boolean input and a matching full commit in the repository variable `CANDIDATE_PUBLICATION_SHA`. Keep that variable unset during the hold. Approve distribution separately, including the npm licensing review above, before authorizing either image. An approved run rebuilds and tests both architectures. Only then can each verified pair and its record transfer within that run. The artifact name carries the record digest. Rerun the full workflow after a failure because evidence from different attempts cannot be combined.
+
+The registry job checks both pairs before login and tags images by verified config ID. It verifies each remote child config and both platform entries of each index. A failed run can leave partial registry tags. Never adopt these directly. After any authorized publication, confirm anonymous access by digest for both platforms, scan the actual registry inputs and update the production pins, inventory and baseline checks in a separate review. This workflow never changes production.

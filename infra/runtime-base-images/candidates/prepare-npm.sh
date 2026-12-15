@@ -40,3 +40,6 @@ for pkg in npm "$modules/libnpmdiff" "$modules/pacote"; do
 done
 jq '.dependencies.minizlib = "3.1.0"' "$modules/pacote/package.json" > manifest
 mv manifest "$modules/pacote/package.json"
+# Only the tree copied into the image needs to be readable by other users.
+# Preserve executable bits on scripts even when the runner uses umask 077.
+chmod -R u=rwX,go=rX npm
