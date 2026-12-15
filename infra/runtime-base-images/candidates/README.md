@@ -41,13 +41,37 @@ Both images carry `/usr/share/doc/pto-calendar/NOTICE.txt`. Each runner checks t
 - **npm.** Preserve the original layer's 144-package inventory and the replacement's 149-package inventory. The notice groups identical texts under all their source paths. It includes the upstream npm terms, nested licenses, additional SPDX, Sigstore, llhttp and QRCode credits, input checksums and a description of downstream changes. Keep the installed licenses in the npm tree. The set of package versions missing top-level terms must exactly match the reviewed list for each layer.
 - **Alpine.** Both notices include the BusyBox and OpenSSL license texts and the [Alpine source index](alpine-sources.tsv). The native verifier compares package names, versions, architectures, origins and recipe commits in both the original and the saved image's updated APK databases. Only the `busybox-binsh` symlink package may also report `noarch`.
 
-[Prepare a private Alpine source collection](ALPINE.md) to check the recipe archives, patches and upstream sources offline. It includes both BusyBox and OpenSSL revisions, the original package recipes, and the additional utmps and skalibs inputs from the BusyBox build logs. The native jobs check the image databases against the index without uploading or downloading this collection.
+[Prepare a private Alpine source collection](ALPINE.md) to check the recipe archives, patches and upstream sources offline. It includes both BusyBox and OpenSSL revisions, the original package recipes, and the additional utmps and skalibs inputs from the BusyBox build logs. The image proof checks the databases against the index. A [separate rehearsal](#rebuild-alpine-packages) collects the public inputs on each runner and never uploads the collection.
 
 The registry signatures and provenance were verified separately for [@npmcli/agent 4.0.2](https://github.com/npm/agent/issues/178), [@npmcli/agent 5.0.2](https://github.com/npm/agent/issues/123) and [proxy-agent-negotiate 1.1.0](https://github.com/TooTallNate/proxy-agents/issues/479). The files present in the respective npm trees matched the registry tarballs. The agent repository's socks fixture and the neighboring proxy packages have their own licenses. Their credits cannot establish the missing notices. Keep the source revisions and unresolved status in `node-changes.txt` until there is authoritative evidence.
 
 The SHA-256 values in `notices.py` cover the complete generated files. When refreshing inputs, inspect the generated text locally, compare the linked versions and notices with the pinned bases, check embedded resources and reconcile all changes before updating any hash. Recheck the licenses for both versions of each updated Go module. The current texts match. Run both native proofs after every refresh.
 
 **Redistribution remains on hold.** Resolve missing notices for `@npmcli/agent` 4.0.2 and 5.0.2 and `proxy-agent-negotiate` 1.1.0. Confirm rights to the third-party npm changes and the source distribution path under [section 4 of npm's Artistic License 2.0](https://opensource.org/license/Artistic-2.0). Complete the embedded asset and Alpine reviews. Recheck the exact release layers and verify recipient access to the matching sources before distribution. A successful build checks the reviewed inventory and file contents only.
+
+## Rebuild Alpine packages
+
+Run the [read-only PR workflow](../../../.github/workflows/alpine-rebuild.yml) locally on each native Linux architecture with Python 3.11+, GNU tar, curl and Docker. Use `CONTAINER_ENGINE=podman` for rootless Podman. Allow several GiB of scratch space and set `arch=arm64` on ARM64.
+
+```sh
+cd infra/runtime-base-images/candidates
+arch=amd64
+dir=$(mktemp -d)
+python3 -I -B alpine_sources.py collect "$dir/alpine"
+for group in updates both gcc; do
+  bash rebuild-alpine.sh "$arch" "$group" "$dir/alpine" || exit 1
+done
+```
+
+Omit the last argument to collect fresh inputs for a single run. The script checks the collection and the deterministic tar digest before serving it on isolated loopback. A second container without a source mount retrieves the checksums and tar anonymously. The downloaded bytes must match the independent digest and the original archive. Only the downloaded copy is used for compilation. The builder tools and pinned reference images require network access during preparation. Package builds run offline as an unprivileged user, with disposable signing keys. Only the matching build dependencies are installed locally for BusyBox.
+
+- `updates` rebuilds both BusyBox and OpenSSL revisions. Each BusyBox build first rebuilds its own skalibs and utmps, then runs the recipe's check phase with internet tests disabled. This step also relinks BusyBox. Compare all applet paths and exercise a verified loopback TLS 1.3 connection with each pair of rebuilt OpenSSL libraries.
+- `both` covers the other packages common to the original and updated inventories, excluding GCC.
+- `gcc` rebuilds the Node runtime libraries libatomic, libgcc and libstdc++. A disposable recipe copy limits GCC to C and C++, disables bootstrap and sanitizer builds, and uses unoptimized host tools. It keeps the target optimization flags. The archived recipe remains unchanged.
+
+Across the three groups, compare 40 distinct installed APK revisions against the pinned bases and their signed updates. Check names, versions, origins, licenses, architectures, dependencies, payload paths, modes, symlinks and data. Review reported ELF hash differences and the five account or host configuration paths that may be changed during image setup. Current Alpine 3.24 tools include abuild 3.17.0-r0 even for older packages. This exercise does not reproduce every historical toolchain, run all upstream tests or require binary identity.
+
+**Keep distribution on hold.** Isolated retrieval exercises the transfer process only. Before release, review differences and notices, bind the final immutable image digests to their exact source digest, and test the advertised access instructions from a clean, unauthenticated client at the actual release location. Verify both architectures, older layers and retention for each distributed version.
 
 ## What a passing proof means
 

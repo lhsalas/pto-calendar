@@ -1,0 +1,44 @@
+name: Rebuild Alpine source packages
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/alpine-rebuild.yml'
+      - 'infra/runtime-base-images/candidates/alpine*'
+      - 'infra/runtime-base-images/candidates/ALPINE.md'
+      - 'infra/runtime-base-images/candidates/abuild.sh'
+      - 'infra/runtime-base-images/candidates/rebuild-alpine.sh'
+      - 'infra/runtime-base-images/candidates/caddy.Dockerfile'
+      - 'infra/runtime-base-images/candidates/node.Dockerfile'
+      - 'infra/runtime-base-images/install-node-alpine-fixes.sh'
+      - 'infra/tests/test_alpine_packages.py'
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    name: Alpine ${{ matrix.group }} (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        group: [updates, both, gcc]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise package comparisons
+        run: python3 -I -B infra/tests/test_alpine_packages.py
+      - name: Rehearse isolated source retrieval and rebuild offline
+        env:
+          ARCH: ${{ matrix.arch }}
+          GROUP: ${{ matrix.group }}
+        run: bash infra/runtime-base-images/candidates/rebuild-alpine.sh "$ARCH" "$GROUP"

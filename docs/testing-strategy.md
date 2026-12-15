@@ -1097,8 +1097,11 @@ Compare the official and rebuilt Caddy flags and linked Go dependencies in
 addition to the Caddy module list. Check both locked notice files and the
 Node license as UID 1000 and again in the reconstructed archives. Compare
 the original and reconstructed APK databases with the reviewed Alpine source
-index. [Verify the complete source collection](../infra/runtime-base-images/candidates/ALPINE.md)
-separately before considering release. The
+index. Changes to Alpine inputs or the rebuild tooling also run
+[isolated download and package rebuilds](../infra/runtime-base-images/candidates/README.md#rebuild-alpine-packages)
+on both native architectures. Run `python3 -I -B infra/tests/test_alpine_packages.py`
+for the offline comparisons. Inspect reported hash differences and verify
+anonymous access at the actual distribution location before release. The
 [redistribution review](../infra/runtime-base-images/candidates/README.md#license-files-and-remaining-review)
 remains open even when these checks pass.
 The Node candidate runs npm pack, clean installs, npx and diff without external
