@@ -39,7 +39,7 @@ cp "$src/alpine-builder.Dockerfile" "$work/tool/Dockerfile"
 if [[ $# == 3 ]]; then
   cp -R -- "$3" "$work/alpine"
 else
-  python3 -I -B "$src/alpine_sources.py" collect "$work/alpine"
+  python3 -I -B "$src/alpine_sources.py" collect-git "$work/alpine"
 fi
 cd "$work"
 python3 -I -B "$src/alpine_sources.py" verify alpine

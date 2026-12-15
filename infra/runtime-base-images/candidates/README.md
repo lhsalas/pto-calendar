@@ -63,7 +63,9 @@ for group in updates both gcc; do
 done
 ```
 
-Omit the last argument to collect fresh inputs for a single run. The script checks the collection and the deterministic tar digest before serving it on isolated loopback. A second container without a source mount retrieves the checksums and tar anonymously. The downloaded bytes must match the independent digest and the original archive. Only the downloaded copy is used for compilation. The builder tools and pinned reference images require network access during preparation. Package builds run offline as an unprivileged user, with disposable signing keys. Only the matching build dependencies are installed locally for BusyBox.
+Omit the last argument to collect fresh inputs for a single run. Hosted runners use `python3 -I -B alpine_sources.py collect-git DIR` because the GitLab archive endpoint returned HTTP 418. This path requires Git and GNU gzip. It recreates the recipe archives from pinned commits in [Alpine's aports mirror](https://github.com/alpinelinux/aports) without checking out the tree. Both collection methods require exactly the same recipe, input and final archive hashes.
+
+The script checks the collection and the deterministic tar digest before serving it on isolated loopback. A second container without a source mount retrieves the checksums and tar anonymously. The downloaded bytes must match the independent digest and the original archive. Only the downloaded copy is used for compilation. The builder tools and pinned reference images require network access during preparation. Package builds run offline as an unprivileged user, with disposable signing keys. Only the matching build dependencies are installed locally for BusyBox.
 
 - `updates` rebuilds both BusyBox and OpenSSL revisions. Each BusyBox build first rebuilds its own skalibs and utmps, then runs the recipe's check phase with internet tests disabled. This step also relinks BusyBox. Compare all applet paths and exercise a verified loopback TLS 1.3 connection with each pair of rebuilt OpenSSL libraries.
 - `both` covers the other packages common to the original and updated inventories, excluding GCC.

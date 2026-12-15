@@ -2,15 +2,18 @@
 
 import csv
 import hashlib
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 SRC = Path(__file__).resolve().parent
 INDEX = SRC / "alpine-sources.tsv"
 APORTS = "https://gitlab.alpinelinux.org/alpine/aports/-/archive"
+GIT_MIRROR = "https://github.com/alpinelinux/aports.git"
 MIRROR = "https://distfiles.alpinelinux.org/distfiles/v3.24"
 COPIES = (INDEX, SRC / "caddy.Dockerfile", SRC / "node.Dockerfile",
           SRC.parent / "install-node-alpine-fixes.sh", SRC / "ALPINE.md")
@@ -117,7 +120,31 @@ def recipe_inputs(path, row):
     return remote
 
 
-def bundle(folder, download):
+def git_recipes(folder, rows):
+    # Alpine's GitLab archive service rejects requests from hosted runners.
+    # Recreate the very same tar.gz files from the mirrored commits without
+    # checking out the tree or using credentials from the caller's repository.
+    env = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": os.devnull,
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+    with tempfile.TemporaryDirectory() as repo:
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=repo, env=env, check=True,
+                                  stdout=subprocess.PIPE).stdout
+
+        git("init", "--quiet", "--bare")
+        commits = sorted({row["aports"] for row in rows})
+        git("fetch", "--quiet", "--no-tags", "--depth=1", GIT_MIRROR, *commits)
+        for row in rows:
+            origin, commit = row["origin"], row["aports"]
+            prefix = f"aports-{commit}-main-{origin}/"
+            data = git("-c", "tar.umask=0002", "archive", "--format=tar",
+                       f"--prefix={prefix}", commit, "--", f"main/{origin}")
+            with (folder / f'aports-{origin}-{row["version"]}.tar.gz').open("xb") as out:
+                subprocess.run(["gzip", "-n", "-6", "-c"], env=env,
+                               input=data, stdout=out, check=True)
+
+
+def bundle(folder, download, from_git=False):
     if download:
         folder.mkdir(mode=0o700)  # never overlay a previous collection
     if folder.is_symlink() or not folder.is_dir():
@@ -131,13 +158,16 @@ def bundle(folder, download):
         if sha(copy, "sha256") != sha(source, "sha256"):
             raise ValueError(f"changed source instructions or inputs in {copy.name}")
 
+    rows = inventory()
+    if download and from_git:
+        git_recipes(folder, rows)
     remote = {}
-    for row in inventory():
+    for row in rows:
         origin, commit = row["origin"], row["aports"]
         recipe = folder / f'aports-{origin}-{row["version"]}.tar.gz'
         names.add(recipe.name)
         url = f"{APORTS}/{commit}/aports-{commit}.tar.gz?path=main/{origin}"
-        obtain(recipe, url, "sha256", row["recipe_sha256"], download)
+        obtain(recipe, url, "sha256", row["recipe_sha256"], download and not from_git)
         for name, digest in recipe_inputs(recipe, row).items():
             if remote.setdefault(name, digest) != digest:
                 raise ValueError("conflicting Alpine distfile hashes")
@@ -165,7 +195,7 @@ if __name__ == "__main__":
             check_image(Path(base), arch, expected(rows, kind, "base"))
             check_image(Path(updated), arch, expected(rows, kind, "update"))
             print(f"Verified {kind} {arch} base and updated Alpine source revisions")
-        case ["collect" | "verify" as mode, path]:
-            bundle(Path(path), mode == "collect")
+        case ["collect" | "collect-git" | "verify" as mode, path]:
+            bundle(Path(path), mode != "verify", from_git=mode == "collect-git")
         case _:
-            sys.exit("Expected collect DIR, verify DIR or image KIND ARCH BASE_DB UPDATED_DB")
+            sys.exit("Expected collect DIR, collect-git DIR, verify DIR or image KIND ARCH BASE_DB UPDATED_DB")

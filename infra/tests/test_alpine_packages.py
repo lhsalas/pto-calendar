@@ -3,16 +3,21 @@
 from contextlib import redirect_stdout
 import hashlib
 import io
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tarfile
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "infra/runtime-base-images/candidates"
 sys.path.insert(0, str(SRC))
 import alpine_packages as packages
+import alpine_sources as sources
 
 
 ELF = b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x03\x00\x3e\x00" + bytes(44)
@@ -41,6 +46,36 @@ def archive(files):
 
 
 class PackageTests(unittest.TestCase):
+    def test_git_collection_uses_pinned_commit_and_requires_original_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "fixture"
+            recipe = repo / "main/example/APKBUILD"
+            recipe.parent.mkdir(parents=True)
+            env = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": os.devnull,
+                   "GIT_CONFIG_NOSYSTEM": "1"}
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, env=env)
+
+            git("init", "--quiet")
+            recipe.write_bytes(b"original")
+            git("add", ".")
+            git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "--quiet", "-m", "fixture")
+            commit = git("rev-parse", "HEAD").decode().strip()
+            recipe.write_bytes(b"unreviewed")
+            row = {"origin": "example", "aports": commit,
+                   "version": "1-r0", "recipe_sha256": "0" * 64}
+            target = Path(tmp) / "alpine"
+            with patch.object(sources, "inventory", return_value=[row]), \
+                    patch.object(sources, "GIT_MIRROR", repo.as_uri()), \
+                    self.assertRaisesRegex(ValueError, "unexpected sha256 for aports-example"):
+                sources.bundle(target, True, from_git=True)
+            with tarfile.open(target / "aports-example-1-r0.tar.gz") as archive:
+                path = f"aports-{commit}-main-example/main/example/APKBUILD"
+                self.assertEqual(archive.extractfile(path).read(), b"original")
+                self.assertEqual(archive.pax_headers["comment"], commit)
+
     def setUp(self):
         self.fields, self.paths = packages.installed(
             "P:busybox\nV:1.37.0-r32\no:busybox\nL:GPL-2.0-only\nD:so:libc.musl-x86_64.so.1\n"
