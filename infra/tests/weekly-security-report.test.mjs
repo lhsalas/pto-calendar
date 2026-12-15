@@ -242,6 +242,33 @@ test('fails closed on missing targets, packages, reports, and inconsistent exits
   assert.equal(render().scansPassed, true);
 });
 
+test('strict inventory reports blockers after expiry and rejects any accepted finding', () => {
+  const inventory = structuredClone(policy);
+  inventory.mode = 'strict';
+  inventory.legacyIgnoreSha256 = '0944c6a1e87ece8c4cd87aa66493cd2991597e526caa656be1de2e38dae52513';
+  inventory.images[0].packages[0].advisories = [];
+  const result = summary(false);
+  delete result.expiresOn;
+  result.status = 'strict';
+  result.exceptionsRetiredOn = expiresOn;
+  const row = result.images[0];
+  row.accepted = [];
+  row.legacyAccepted = [];
+  const options = {
+    today: '2027-02-01',
+    policy: inventory,
+    summary: result,
+    imageStatus: '1',
+    readImage: () => raw({ vulnerabilities: [vuln('CRITICAL')] }),
+  };
+  assert.match(render(options).issue, /Failed \(blocking findings\)/);
+  for (const key of ['accepted', 'legacyAccepted']) {
+    row[key].push({});
+    assert.throws(() => render(options));
+    row[key].pop();
+  }
+});
+
 test('distinguishes expiry, blocking findings, and incomplete scan or evaluation evidence', () => {
   const expired = {
     ...summary(false),

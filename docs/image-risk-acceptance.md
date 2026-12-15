@@ -1,18 +1,19 @@
-# Production image review and temporary risk acceptance (#273)
+# Production image review and retired exceptions (#273)
 
-**Caddy accepted risk, NOT remediated.** Repository maintainers own this
-decision, authorized on **2026-11-15**, expiring **2026-12-15 at 00:00 UTC**.
-Permanent remediation [#247](https://github.com/lhsalas/pto-calendar/issues/247)
+**Zero exceptions.** The temporary approval expired on 2026-12-15 at 00:00 UTC.
+The four legacy Caddy CVEs and five temporary matches have been removed.
+[Candidate verification](../infra/runtime-base-images/candidates/README.md)
+runs separately from the production scan. Permanent remediation [#247](https://github.com/lhsalas/pto-calendar/issues/247)
 stays **OPEN**, labelled **priority:high**. Passing the image scan alone is not
 proof that a component is clean, patched, or runtime-validated.
 
 ## Boundary and recorded evidence
 
 [`image-risk-acceptances.json`](../infra/security/image-risk-acceptances.json)
-is the reviewed inventory. It accepts only the listed image reference
-including its SHA-256 digest, advisory, package, installed version, severity,
-target and literal path. No wildcard, tag-only, future-digest or future-CVE
-acceptance is implied. Replacements must have their own exact inventory entry,
+is the reviewed inventory. In strict mode the exact targets and package
+tuples still require matching coverage. Every advisory list must be empty.
+The original dates describe the retired policy. An older policy document
+continues to fail at its original expiry. Replacements must have their own exact inventory entry,
 even when they receive no exceptions.
 
 The #326/#328 replacements use digest-pinned upstream bases and signed Alpine
@@ -23,14 +24,12 @@ anonymous access by immutable digest and the unchanged ARM64 CI scan.
 
 | Production reference (full digest in the inventory) | Temporary matches | Legacy matches |
 | -------------------------------------------------- | ----------------: | -------------: |
-| Caddy `2-alpine`, `eb4d35b7452d…`                   |                 5 |              5 |
+| Caddy `2-alpine`, `eb4d35b7452d…`                   |                 0 |              0 |
 | `ghcr.io/lhsalas/pto-calendar-nginx`                 |                 0 |              0 |
 | Docker Official `node:26.15.0-alpine3.24`           |                 0 |              0 |
 | `ghcr.io/lhsalas/pto-calendar-postgres`              |                 0 |              0 |
 
-These are package/advisory matches, not unique advisory counts. Caddy's exact
-temporary and legacy scopes and expiry are unchanged. The PostgreSQL, Nginx,
-and Node entries have empty acceptance lists. The Node scan evaluates the
+The Node scan evaluates the
 Docker Official base. The app build applies signed OpenSSL and BusyBox fixes
 to Alpine. Node's bundled OpenSSL and npm dependencies have separate upstream
 upgrades. [Bundled OpenSSL issue](https://github.com/lhsalas/pto-calendar/issues/329)
@@ -40,9 +39,8 @@ The historical November 15 review used the vulnerability DB updated
 `e22c0a587282c1e3f3cd7f8aaded14f60d3c8bbd22ee9edb17538560a11cfc88`.
 Subsequent scheduled scans use current advisory data and can find new blockers.
 
-The remaining Caddy acceptance is an owner decision pending compatible
-upstream fixes, **not a finding of unreachability**. Caddy is the public TLS
-endpoint. Its accepted x/net advisory concerns HTML-parser complexity, not
+Caddy is the public TLS
+endpoint. The x/net HTML advisory concerns HTML-parser complexity, not
 HTTP/2. Package presence or lack of a direct import does not establish
 whether an advisory is reachable.
 
@@ -68,11 +66,10 @@ not cleared or reused.
   review parser support before using them.
 - Raw `*-raw.json` and scan logs are preserved. A separate `trivy convert`
   applies `.trivyignore.yaml`, retaining suppressed rows in `*-legacy.json`.
-  The legacy file is SHA-256-bound in the policy; the retained Caddy entries
-  have no changes to scope or expiry.
+  The policy binds the SHA-256 of the empty legacy file. Suppression fails the scan.
 - The evaluator reconciles raw and converted findings and checks platform,
   image identity and package/target coverage. It applies the existing
-  HIGH/CRITICAL-with-a-fix threshold, then exact temporary matching. HIGH/CRITICAL
+  HIGH/CRITICAL-with-a-fix threshold with zero exceptions. HIGH/CRITICAL
   secrets remain blocking. Lower/unfixed findings remain visible, not newly
   accepted.
 - `Metadata.RepoDigests` and `Reference` must identify the exact requested pin.
@@ -105,12 +102,12 @@ not cleared or reused.
   no unqualified "none" result. These findings do not block because the scanner
   reports no fix; `accepted-risk.md`, CI logs and the job summary list their
   image, target, package, installed version and advisory as **not remediated**,
-  tracked in #247, and still say **accepted risk, NOT remediated**. The step
+  tracked in #247. The step
   summary renders a bounded number of rows and per-field values, reports any
   overflow count explicitly, and points to `summary.json` and the unfiltered
   `production-image-security` artifact for full details. CI always attempts to
   upload that artifact, including failed-run evidence, for 30 days under
-  existing read permissions. All eleven CI jobs, npm audits and coverage gates
+  existing read permissions. All current CI jobs, npm audits and coverage gates
   remain required.
 
 For an offline repeat of already reviewed local evidence, share one existing
@@ -166,12 +163,12 @@ automatically.
 
 The JSON schema is:
 
-- Global: `approvedOn`, `expiresOn`, `owner`, `issue`, `remediationIssue`,
+- Global: `mode` (strict), `approvedOn`, `expiresOn`, `owner`, `issue`, `remediationIssue`,
   `legacyIgnoreSha256`, `images`.
 - Each image: `image` (full tagged digest), `targets` (exact report targets that
-  must have package coverage), `packages` (reviewed new acceptances).
+  must have package coverage), `packages` (required inventory tuples).
 - Each package group: `name`, `target`, `path`, `installedVersion`, `severity`,
-  `advisories` (explicit CVE IDs). `path` is `PkgPath` if present, otherwise the
+  `advisories` (empty in strict mode). `path` is `PkgPath` if present, otherwise the
   exact result `Target`; it is never a glob. Package coverage must also match.
 
 A reviewed clean replacement still needs an image/target entry, but can use

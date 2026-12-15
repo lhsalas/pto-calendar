@@ -30,10 +30,13 @@ Alpine OpenSSL and BusyBox fixes using
 scans the pinned upstream base, and Docker smoke builds and checks the actual
 application images on native ARM64.
 
-The [temporary image-risk policy (#273)](image-risk-acceptance.md) expires
-2026-12-15; it is accepted risk, **not remediation**, and #247 remains
-open/high priority. Any replacement digest requires its own scan and explicit
-policy review rather than inheriting acceptance. The dated [#248 review](node-security-review-2026-11-15.md)
+The [temporary exceptions](image-risk-acceptance.md) expired on December 15 UTC.
+The inventory now permits zero exceptions. [Candidate CI](../infra/runtime-base-images/candidates/README.md)
+builds and verifies Caddy and Node without publishing or changing the production pins.
+The backend runtime copies the native Prisma schema engine from its matching
+build stage so migrations work without downloading it at startup.
+Keep #247 open until verified replacements pass the full release gates.
+The dated [#248 review](node-security-review-2026-11-15.md)
 records the retired 24.22.3 pin and does not authorize its successor.
 
 Update these pins together for a new Node.js LTS release.

@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Native-only, verification-only. Nothing is exported to the publisher.
+set -euo pipefail
+src=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$src/../../.." && pwd)
+engine=${CONTAINER_ENGINE:-docker}
+case "$engine" in docker|podman) ;; *) exit 2 ;; esac
+arch=${1:?expected amd64 or arm64}
+case "$(uname -sm)/$arch" in
+  "Linux x86_64/amd64")
+    go_hash=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+    trivy_arch=64bit
+    trivy_hash=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+    umoci_hash=b51c267ec394499e42c6fde47f240b7b7dba57ea49df0b5acd304378b82a3b71 ;;
+  "Linux aarch64/arm64")
+    go_hash=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+    trivy_arch=ARM64
+    trivy_hash=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+    umoci_hash=5cfd17f2e7a4bcf9ed67ea1b955ca893d200349b9ce6a3d3707dba415f458a1f ;;
+  *) echo 'Native Linux host required' >&2; exit 2 ;;
+esac
+if [[ "$engine" == podman ]]; then
+  [[ $(podman version --format '{{.Server.OsArch}}') == "linux/$arch" ]]
+else
+  [[ $(docker version --format '{{.Server.Os}}/{{.Server.Arch}}') == "linux/$arch" ]]
+fi
+unset DOCKER_DEFAULT_PLATFORM
+work=$(mktemp -d)
+cd "$work"
+prefix=localhost/pto-proof-$(basename "$work" | tr '[:upper:]' '[:lower:]')
+cleanup() {
+  for tag in frontend backend builder node caddy; do
+    "$engine" image rm "$prefix:$tag" >/dev/null 2>&1 || true
+  done
+  chmod -R u+w "$work/gopath" 2>/dev/null || true
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+
+download() {
+  curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 180 "$1" -o "$2"
+  printf '%s  %s\n' "$3" "$2" | sha256sum --strict -c -
+}
+download "https://dl.google.com/go/go1.27.5.linux-$arch.tar.gz" go.tgz "$go_hash"
+download "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-$trivy_arch.tar.gz" trivy.tgz "$trivy_hash"
+download "https://github.com/opencontainers/umoci/releases/download/v0.6.0/umoci.linux.$arch" umoci "$umoci_hash"
+tar -xzf go.tgz
+tar -xzf trivy.tgz trivy
+chmod 700 umoci
+mkdir node caddy home cache
+(
+  mkdir source
+  cp "$src"/caddy/{go.mod,go.sum,main.go} source/
+  cd source
+  export GOENV=off GOWORK=off GOTOOLCHAIN=local GOPATH="$work/gopath" GOCACHE="$work/gocache"
+  export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org CGO_ENABLED=0
+  "$work/go/bin/go" build -mod=readonly -trimpath -ldflags="-s -w" -o ../caddy/caddy .
+  "$work/go/bin/go" mod verify
+  cmp go.sum "$src/caddy/go.sum"
+)
+bash "$src/prepare-npm.sh" "$work/input"
+mv input/npm node/
+for kind in caddy node; do
+  recipe="$src/$kind.Dockerfile"
+  cp "$src/../install-node-alpine-fixes.sh" "$kind/"
+  base=$(awk '/^FROM / {print $2}' "$recipe")
+  [[ $base =~ ^docker.io/library/[^@]+@sha256:[0-9a-f]{64}$ ]]
+  # Podman accepts a digest or a tag, but not both in an explicit pull.
+  ref="${base%%:*}@${base#*@}"
+  "$engine" pull "$ref" >/dev/null
+  image="$prefix:$kind"
+  if [[ "$engine" == podman ]]; then
+    sed "1cFROM $ref" "$recipe" > "$kind.Dockerfile"
+    recipe="$kind.Dockerfile"
+  fi
+  "$engine" build --pull=false --no-cache --file "$recipe" --tag "$image" "$kind"
+  [[ $("$engine" image inspect "$image" --format '{{.Os}}/{{.Architecture}}') == "linux/$arch" ]]
+  if [[ "$kind" == caddy ]]; then
+    "$engine" run --rm --network none "$ref" caddy list-modules > original
+    "$engine" run --rm --network none "$image" caddy list-modules > rebuilt
+    diff -u original rebuilt
+  else
+    actual=$("$engine" run --rm --network none "$image" node -p process.version)
+    node "$repo/infra/tests/node-runtime-check.mjs" --actual "$actual"
+    "$engine" run --rm -i --network none "$image" sh -es < "$src/test-npm.sh"
+  fi
+  config=$("$engine" image inspect "$image" --format '{{.Id}}')
+  config=sha256:${config#sha256:}
+  "$engine" save -o "$kind.tar" "$image"
+  archive_sha=$(sha256sum "$kind.tar" | cut -d' ' -f1)
+  printf 'Base %s\nArchive SHA-256 %s\n' "$base" "$archive_sha"
+  # Trivy can skip inherited layers when looking for secrets. Also inspect
+  # every regular file of the archived merged filesystem, without running it.
+  mkdir "$kind-root" "$kind-work"
+  python3 -I "$src/../archive_scan_rootfs.py" --archive "$work/$kind.tar" \
+    --archive-sha256 "$archive_sha" --config-sha256 "${config#sha256:}" \
+    --platform "linux/$arch" --umoci "$work/umoci" --umoci-sha256 "$umoci_hash" \
+    --workdir "$work/$kind-work" --scan-root "$work/$kind-root" \
+    --metadata "$work/$kind-meta.json" --log "$work/$kind-merge.log"
+  trivy=(env -i PATH=/usr/bin:/bin HOME="$work/home" TRIVY_CACHE_DIR="$work/cache" "$work/trivy")
+  options=(--config '' --ignorefile '' --ignore-policy '' --secret-config '' --no-progress --format json)
+  "${trivy[@]}" image "${options[@]}" --scanners vuln,secret --image-config-scanners secret \
+    --ignore-unfixed=false --list-all-pkgs --output "$kind.json" --input "$kind.tar"
+  "${trivy[@]}" rootfs "${options[@]}" --scanners secret --exit-code 1 \
+    --output "$kind-secrets.json" "$kind-root"
+  jq -er '.UpdatedAt | select(type=="string" and length>0)' cache/db/metadata.json
+  node "$src/check.mjs" "$kind.json" "$kind" "$arch" "$config"
+done
+bash "$src/smoke.sh" "$engine" "$prefix" "$repo" "$work"

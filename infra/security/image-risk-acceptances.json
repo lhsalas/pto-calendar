@@ -4,7 +4,7 @@
   "owner": "Repository maintainers",
   "issue": 273,
   "remediationIssue": 247,
-  "legacyIgnoreSha256": "6db151aca8c42ae84cba9cd524e8d94da84e4408d726acee709ce0f4417c91bc",
+  "legacyIgnoreSha256": "0944c6a1e87ece8c4cd87aa66493cd2991597e526caa656be1de2e38dae52513",
   "images": [
     {
       "image": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f",
@@ -19,7 +19,7 @@
           "path": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
           "installedVersion": "1.2.0-r0",
           "severity": "CRITICAL",
-          "advisories": ["CVE-2026-111497"]
+          "advisories": []
         },
         {
           "name": "curl",
@@ -27,7 +27,7 @@
           "path": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
           "installedVersion": "8.22.0-r0",
           "severity": "HIGH",
-          "advisories": ["CVE-2026-92392"]
+          "advisories": []
         },
         {
           "name": "libcurl",
@@ -35,7 +35,7 @@
           "path": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
           "installedVersion": "8.22.0-r0",
           "severity": "HIGH",
-          "advisories": ["CVE-2026-92392"]
+          "advisories": []
         },
         {
           "name": "github.com/go-jose/go-jose/v4",
@@ -43,7 +43,7 @@
           "path": "usr/bin/caddy",
           "installedVersion": "v4.1.5",
           "severity": "HIGH",
-          "advisories": ["CVE-2026-116587"]
+          "advisories": []
         },
         {
           "name": "golang.org/x/net",
@@ -51,7 +51,7 @@
           "path": "usr/bin/caddy",
           "installedVersion": "v0.59.0",
           "severity": "HIGH",
-          "advisories": ["CVE-2026-78661"]
+          "advisories": []
         }
       ]
     },
@@ -78,5 +78,6 @@
       ],
       "packages": []
     }
-  ]
+  ],
+  "mode": "strict"
 }

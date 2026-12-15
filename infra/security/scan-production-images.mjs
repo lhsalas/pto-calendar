@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Save raw evidence first; only the exact #273 tuples can affect the exit status.
+// Preserve every raw report even when the reviewed inventory is invalid.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,8 +15,7 @@ const trivy = process.env.TRIVY_BIN ?? 'trivy';
 const policyPath = resolve(root, 'infra/security/image-risk-acceptances.json');
 const legacySource = resolve(root, '.trivyignore.yaml');
 const summary = {
-  status: 'accepted risk, NOT remediated',
-  expiresOn: EXPIRY,
+  status: 'unverified',
   remediationIssue: 247,
   images: [],
   errors: [],
@@ -183,6 +182,13 @@ try {
       }
       // Even invalid/missing policy inputs must not prevent the other raw scans.
       const policy = JSON.parse(readFileSync(policyPath, 'utf8'));
+      if (policy.mode === 'strict') {
+        summary.status = 'strict';
+        summary.exceptionsRetiredOn = EXPIRY;
+      } else {
+        summary.status = 'accepted risk, NOT remediated';
+        summary.expiresOn = EXPIRY;
+      }
       const legacyHash = createHash('sha256').update(readFileSync(legacySource)).digest('hex');
       assert.equal(
         legacyHash,
@@ -217,8 +223,9 @@ try {
       );
       const result = { ...evaluated, warningOnly: evaluated.warningOnly.map(warningDetails) };
       summary.images.push(result);
+      const label = policy.mode === 'strict' ? 'no exceptions' : 'accepted risk, NOT remediated';
       console.log(
-        `${image}: accepted risk, NOT remediated; new=${result.accepted.length}, legacy=${result.legacyAccepted.length}, rejected=${result.rejected.length}, warning-only(no fix)=${result.warningOnly.length}`,
+        `${image}: ${label}; new=${result.accepted.length}, legacy=${result.legacyAccepted.length}, rejected=${result.rejected.length}, warning-only(no fix)=${result.warningOnly.length}`,
       );
     } catch (error) {
       summary.errors.push({ image, error: error.message });
@@ -294,10 +301,14 @@ const failed =
 summary.passedPolicy = !failed;
 writeFileSync(resolve(output, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
 const lines = [
-  '# Production image scan: accepted risk, NOT remediated',
+  '# Production image scan',
   '',
-  `Policy result: **${failed ? 'FAIL' : 'PASS WITH ACCEPTED RISK'}**. Owner-approved 2026-11-15; owner: Repository maintainers.`,
-  `Temporary expiry: **${EXPIRY} (00:00 UTC)**. Permanent remediation **#247 stays OPEN, priority:high**.`,
+  ...(summary.expiresOn
+    ? [
+        `Policy result: **${failed ? 'FAIL' : 'PASS WITH ACCEPTED RISK'}**. Owner-approved 2026-11-15; owner: Repository maintainers.`,
+        `Temporary expiry: **${EXPIRY} (00:00 UTC)**. Permanent remediation **#247 stays OPEN, priority:high**.`,
+      ]
+    : [`Policy result: **${failed ? 'FAIL' : 'PASS'}**. No exceptions permitted.`]),
   'Raw reports are unfiltered by severity, fix availability or exceptions; legacy reports retain suppressed entries.',
   '',
   ...summary.images.map(

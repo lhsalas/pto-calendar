@@ -1084,25 +1084,18 @@ safe on a pull request from a fork.
    reviewed policy, attempts later images after individual failures and blocks
    scanner, conversion, enumeration and malformed-report errors.
 
-`.trivyignore.yaml` holds the exceptions for advisories in the upstream base
-images that the project cannot fix itself, because the fix needs an upstream
-image rebuild. Every entry names the advisory, the path it applies to, the
-exposure assessment, the owner and an expiry date, and the static deployment
-checks fail when an entry has no statement or has expired. #273 hash-binds
-the file against silent scope or expiry changes; it does not revalidate its
-historical reachability statements. Caddy is the
-public TLS endpoint, and package presence or an internal plain-HTTP hop alone
-does not establish that an advisory is unreachable.
+The strict inventory requires the exact empty `.trivyignore.yaml` and empty
+advisory lists. All #273 exceptions expired at 2026-12-15 00:00 UTC. Historical
+fixtures exercise the original policy on both sides of the deadline. Current
+scans reject all fixable HIGH/CRITICAL findings, all unexpected suppressions
+and unreviewed digests. Required package and target checks remain active.
 
-**Temporary accepted risk, NOT remediated (#273):** owner-approved 2026-11-15,
-owned by Repository maintainers, expiring **2026-12-15 at 00:00 UTC**. The
-separate `infra/security/image-risk-acceptances.json` binds the five
-remaining Caddy matches to exact image digests, advisories, packages, paths,
-installed versions and severities. Caddy's existing legacy matches remain
-separate. The other three images get no exceptions. New blocking findings,
-unknown images (even clean ones) and expiry remain
-blocking; no future Node digest is pre-authorized. All eleven CI jobs, npm
-audit and coverage gates remain required.
+[Candidate verification](../infra/runtime-base-images/candidates/README.md)
+runs on native Linux AMD64 and ARM64 for affected pull requests. It tests
+the replacement archives and an isolated application stack without publishing.
+Run `node --test infra/tests/candidate-images.test.mjs` for the daemon-free checks.
+The production scan still evaluates the current pinned images independently.
+
 The dated [#248 Node review](node-security-review-2026-11-15.md) documents the
 retired Node 24.22.3 acceptance; none of its tuples transfers to a new image.
 Final CI refreshes advisory data and rejects unexpected blocking findings.
@@ -1116,11 +1109,8 @@ priority:high**. See [the acceptance/removal runbook](image-risk-acceptance.md)
 for the exact inventory, evidence, weekly official-candidate review, #248
 new-digest review and prompt removal procedure. No silent renewal.
 
-`infra/security/generate-trivy-exceptions.mjs` regenerates the candidate
-exception list from a local Trivy run. The generated file is reviewed and
-committed by hand; the pipeline only ever reads it. It must not be used to
-expand the legacy list or automatically populate the #273 manifest. Unaccepted
-findings at the blocking threshold fail; neither list grows on its own.
+The historical exception generator cannot authorize new exceptions. Keep the
+reviewed empty list and the strict inventory in sync.
 
 The scheduled run repeats both checks against the unchanged lockfile and the
 unchanged digests, which is what catches an advisory that is published after a

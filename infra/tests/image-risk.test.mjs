@@ -89,6 +89,7 @@ const entry = {
   ],
 };
 const policy = { ...committed, images: [entry] };
+delete policy.mode; // Historical acceptance fixtures only.
 const metadata = (reference) => ({
   RepoDigests: [reference.replace(/:[^:@/]+@/, '@')],
   Reference: reference.replace(/:[^:@/]+@/, '@'),
@@ -170,7 +171,7 @@ const libxml2Finding = {
 // The old #294 policy is test-only. Keep exercising exact-match behavior
 // after removing the retired digest's exception from the committed policy.
 const historicalPostgresPolicy = {
-  ...committed,
+  ...policy,
   images: [
     {
       image: postgresImage,
@@ -735,12 +736,19 @@ test('the retired CVE-2026-86144 exception is test-only and remains exactly scop
   assert.ok(committed.images.every((entry) => entry.image !== postgresImage));
 });
 
-test('only the five reviewed Caddy advisory matches remain accepted', () => {
+test('all temporary acceptances are retired', () => {
   const total = committed.images.reduce(
     (sum, entry) => sum + entry.packages.reduce((count, pkg) => count + pkg.advisories.length, 0),
     0,
   );
-  assert.equal(total, 5);
+  assert.equal(total, 0);
+  assert.equal(committed.mode, 'strict');
+  assert.throws(() => validatePolicy({ ...committed, images: [entry] }));
+  assert.throws(() => validatePolicy({ ...committed, legacyIgnoreSha256: '0'.repeat(64) }));
+  const strict = { ...committed, images: [{ ...entry, packages: [] }] };
+  const evaluated = evaluateImage(image, report, clone(report), strict, legacySource, '2027-01-01');
+  assert.equal(evaluated.accepted.length, 0);
+  assert.equal(evaluated.rejected.length, 1);
   assert.ok(
     committed.images.every(
       (entry) => entry.packages.length === 0 || entry.image.startsWith('caddy:'),
@@ -1792,7 +1800,7 @@ if (args[0] === 'image') {
   put(
     'date-preload.cjs',
     `const RealDate = Date;
-const fixed = new RealDate('2026-12-15T00:00:00.000Z').getTime();
+const fixed = new RealDate(process.env.FIXTURE_TIME).getTime();
 global.Date = class extends RealDate {
   constructor(...args) {
     super(...(args.length === 0 ? [fixed] : args));
@@ -1812,10 +1820,9 @@ global.Date = class extends RealDate {
       IMAGE_RISK_TEST_MODE: mode ?? '',
       GITHUB_STEP_SUMMARY: join(directory, 'step-summary.md'),
     };
-    if (options.fixedDate) {
-      env.NODE_OPTIONS =
-        `${env.NODE_OPTIONS ?? ''} --require ${join(directory, 'date-preload.cjs')}`.trim();
-    }
+    env.FIXTURE_TIME = options.fixedDate ? '2026-12-15T00:00:00.000Z' : '2026-12-14T23:59:59.999Z';
+    env.NODE_OPTIONS =
+      `${env.NODE_OPTIONS ?? ''} --require ${join(directory, 'date-preload.cjs')}`.trim();
     return spawnSync(
       process.execPath,
       [join(directory, 'infra/security/scan-production-images.mjs')],
@@ -1832,6 +1839,25 @@ global.Date = class extends RealDate {
 function warningEvidenceOf(f, target = image) {
   return f.summary().warningEvidence.images.find((item) => item.image === target);
 }
+
+test('strict runner rejects a former match at the deadline and keeps both inventories', (t) => {
+  const f = fixture(t);
+  f.acceptance.mode = 'strict';
+  for (const item of f.acceptance.images) item.packages[0].advisories = [];
+  f.savePolicy();
+  const result = f.run(undefined, { fixedDate: true });
+  assert.equal(result.status, 1);
+  const summary = f.summary();
+  assert.deepEqual(summary.errors, []);
+  assert.equal(summary.status, 'strict');
+  assert.equal(summary.exceptionsRetiredOn, '2026-12-15');
+  assert.equal(summary.warningEvidence.status, 'complete');
+  assert.deepEqual(
+    summary.images.map((r) => r.rejected.length),
+    [1, 0],
+  );
+  assert.match(result.stdout, /No exceptions permitted/);
+});
 
 test('runner retains complete evidence, logs and conspicuous accepted-risk summaries', (t) => {
   const f = fixture(t);

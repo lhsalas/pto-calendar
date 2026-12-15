@@ -17,6 +17,8 @@ ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 COPY backend/package.json ./backend/package.json
 RUN npm ci --omit=dev --ignore-scripts --include-workspace-root
+# Reuse Prisma's native engine from generation so migrations work offline.
+COPY --from=build /app/node_modules/@prisma/engines/schema-engine-* ./node_modules/@prisma/engines/
 COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=build /app/backend/dist ./backend/dist
 COPY --from=build /app/backend/prisma ./backend/prisma

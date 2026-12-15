@@ -107,7 +107,14 @@ function npmFindings(report, graph, publicPackages) {
 }
 
 function policyResult(summary, images, policy, today) {
-  assert.equal(summary?.expiresOn, EXPIRY);
+  const strict = policy.mode === 'strict';
+  if (strict) {
+    assert.equal(summary?.status, 'strict');
+    assert.equal(summary.exceptionsRetiredOn, EXPIRY);
+    assert.equal(summary.errors.length, 0);
+  } else {
+    assert.equal(summary?.expiresOn, EXPIRY);
+  }
   assert.equal(policy.expiresOn, EXPIRY);
   assert.equal(typeof summary.passedPolicy, 'boolean');
   assert.ok(Array.isArray(summary.errors) && Array.isArray(summary.images));
@@ -133,6 +140,12 @@ function policyResult(summary, images, policy, today) {
   assert.ok(summary.warningEvidence.images.every(({ status }) => status === 'verified'));
   assert.deepEqual(summary.warningEvidence.images.map(({ image }) => image).sort(), expected);
   assert.ok(summary.images.every(({ rejected }) => Array.isArray(rejected)));
+  if (strict) {
+    for (const result of summary.images) {
+      assert.deepEqual(result.accepted, []);
+      assert.deepEqual(result.legacyAccepted, []);
+    }
+  }
   assert.equal(
     summary.passedPolicy,
     summary.images.every(({ rejected }) => rejected.length === 0),

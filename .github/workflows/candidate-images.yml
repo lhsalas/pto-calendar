@@ -1,0 +1,49 @@
+name: Verify Caddy and Node candidates
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/candidate-images.yml'
+      - 'infra/runtime-base-images/candidates/**'
+      - 'infra/runtime-base-images/archive_scan_rootfs.py'
+      - 'infra/runtime-base-images/install-node-alpine-fixes.sh'
+      - 'infra/security/**'
+      - 'infra/tests/candidate-images.test.mjs'
+      - 'backend/Dockerfile'
+      - 'frontend/Dockerfile'
+      - 'frontend/nginx.conf'
+      - 'Caddyfile'
+      - 'docker-compose.prod.yml'
+      - '.nvmrc'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Caddy and Node proof (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.nvmrc'
+          package-manager-cache: false
+      - name: Verify candidate policy and deployment boundaries
+        run: node --test infra/tests/candidate-images.test.mjs
+      - name: Build, scan and exercise both images on native Linux
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash infra/runtime-base-images/candidates/verify.sh "$ARCH"
