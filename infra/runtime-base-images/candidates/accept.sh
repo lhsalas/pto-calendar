@@ -7,7 +7,12 @@ src=$(cd "$(dirname "$0")" && pwd)
 python3 -I -B "$src/handoff.py" check "$folder" "$arch" "$revision" "$digest"
 for kind in caddy node; do
   id=$(jq -er --arg kind "$kind" '.images[$kind].config' "$folder/verification.json")
+  if "$engine" image inspect "${id#sha256:}" >/dev/null 2>&1; then
+    echo "Cannot prove a clean reload of $kind while its config is present" >&2
+    exit 1
+  fi
   "$engine" load --input "$folder/$kind.tar" >/dev/null
   actual=$("$engine" image inspect "${id#sha256:}" --format '{{.Id}} {{.Os}}/{{.Architecture}}')
   [[ sha256:${actual#sha256:} == "$id linux/$arch" ]]
+  echo "Clean reload verified for $kind linux/$arch"
 done

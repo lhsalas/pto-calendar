@@ -11,7 +11,9 @@ cleanup() {
 }
 # Copy tracked app files only. No VM .env or registry credentials enter this context.
 mkdir app
-git -C "$repo" archive HEAD -- package.json package-lock.json backend frontend .dockerignore | tar -C app -xf -
+# Preserve normal permissions for public assets copied into the Nginx stage.
+git -C "$repo" archive HEAD -- package.json package-lock.json backend frontend .dockerignore |
+  (umask 022; tar -C app -xf -)
 cp "$repo/Caddyfile" Caddyfile
 inventory=$(node "$repo/infra/security/production-images.mjs")
 postgres=$(printf '%s\n' "$inventory" | grep '^ghcr.io/lhsalas/pto-calendar-postgres:')
@@ -75,6 +77,9 @@ echo "Database readiness verified through Caddy, Nginx and Prisma"
 [[ $("$engine" exec "$edge" curl -sS -o /dev/null -w '%{http_code}' http://localhost/) == 308 ]]
 "${curl_tls[@]}" https://localhost/ > index.html
 grep -q '<div id="root"' index.html
+"${curl_tls[@]}" https://localhost/favicon.svg > favicon.svg
+cmp app/frontend/public/favicon.svg favicon.svg
+echo 'Public asset verified through Caddy and Nginx'
 "${curl_tls[@]}" -I https://localhost/ > response
 grep -q '^HTTP/2 200' response
 [[ $(grep -ic '^strict-transport-security:' response) == 1 ]]

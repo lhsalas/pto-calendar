@@ -45,10 +45,14 @@ fi
 work=$(mktemp -d)
 cd "$work"
 prefix=localhost/pto-proof-$(basename "$work" | tr '[:upper:]' '[:lower:]')
-cleanup() {
+remove_images() {
+  local tag
   for tag in frontend backend builder node caddy; do
     "$engine" image rm "$prefix:$tag" >/dev/null 2>&1 || true
   done
+}
+cleanup() {
+  remove_images
   chmod -R u+w "$work/gopath" 2>/dev/null || true
   rm -rf -- "$work"
 }
@@ -157,6 +161,7 @@ for kind in caddy node; do
   receipts+=("$archive_sha" "$config" "$db")
 done
 bash "$src/smoke.sh" "$engine" "$prefix" "$repo" "$work"
+remove_images
 
 # Recheck the pre-scan hashes after both images have passed the complete stack.
 mkdir bundle

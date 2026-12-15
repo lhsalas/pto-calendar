@@ -29,9 +29,20 @@ token=${GHCR_TOKEN:?}
 unset GHCR_TOKEN
 
 # Only tag by the verified config IDs, never by mutable archive tags.
-declare -A ids
+declare -A ids tags
 for kind in caddy node; do
   for arch in amd64 arm64; do
+    # The native receipts were checked against the two pinned Dockerfiles.
+    # Use the actual base tag and reject mixed indexes across architectures.
+    base=$(jq -er --arg kind "$kind" '.images[$kind].base' "$state/$arch.json")
+    [[ $base =~ ^docker\.io/library/$kind:([0-9]+\.[0-9]+\.[0-9]+-alpine([0-9]+\.[0-9]+)?)@sha256:[a-f0-9]{64}$ ]]
+    base_tag=${BASH_REMATCH[1]}
+    if [[ $arch == amd64 ]]; then
+      first=$base
+      tags[$kind]="$base_tag-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+    else
+      [[ $first == "$base" ]]
+    fi
     id=$(jq -er --arg kind "$kind" --arg rev "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
       --arg attempt "$GITHUB_RUN_ATTEMPT" --arg platform "linux/$arch" '
       select(.revision == $rev and .run == $run and .attempt == $attempt and .platform == $platform)
@@ -58,8 +69,7 @@ digest_of() {
 
 for kind in caddy node; do
   image="ghcr.io/lhsalas/pto-calendar-$kind"
-  case "$kind" in caddy) version=2.11.9 ;; node) version=26.15.0 ;; esac
-  tag="$version-alpine3.24-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+  tag=${tags[$kind]}
   declare -A children=()
   for arch in amd64 arm64; do
     id=${ids[$kind,$arch]}

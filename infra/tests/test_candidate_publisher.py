@@ -52,8 +52,17 @@ with open(os.environ["TRACE"], "a") as out:
     print(*args, file=out)
 configs = json.loads(os.environ["CONFIGS"])
 fault = os.environ.get("FAULT")
-if args[:2] == ["image", "inspect"]:
+def loaded(config):
+    return Path(os.environ["RUNNER_TEMP"]) / ("loaded-" + config[7:])
+if args[:2] == ["load", "--input"]:
+    path = Path(args[2])
+    arch = path.parent.name.split("-")[2]
+    if fault != "noop":
+        loaded(configs[arch][path.stem]).touch()
+elif args[:2] == ["image", "inspect"]:
     config = "sha256:" + args[2].removeprefix("sha256:")
+    if fault != "preloaded" and not loaded(config).exists():
+        raise SystemExit(1)
     arch = next(a for a in configs if config in configs[a].values())
     print(config, "linux/" + ("wrong" if fault == "loaded" else arch))
 elif args[0] == "login":
@@ -73,7 +82,7 @@ elif args[:3] == ["buildx", "imagetools", "inspect"]:
         arch = next(a for a, d in ids.items() if ref.endswith("@" + d))
         config = "wrong" if fault == "child" else configs[arch][kind]
         print(json.dumps({"schemaVersion": 2, "config": {"digest": config}, "layers": [{}]}))
-elif args[:3] != ["buildx", "imagetools", "create"] and args[0] not in ("load", "tag", "push"):
+elif args[:3] != ["buildx", "imagetools", "create"] and args[0] not in ("tag", "push"):
     raise SystemExit(1)
 """
 
@@ -132,8 +141,11 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(trace.count("push ghcr.io/"), 4)
         self.assertEqual(trace.count("imagetools create"), 2)
         summary = (self.root / "summary").read_text()
-        for kind in handoff.KINDS:
-            self.assertIn("pto-calendar-" + kind + ":", summary)
+        for kind, tag in [("caddy", "2.11.9-alpine"), ("node", "26.15.0-alpine3.24")]:
+            pin = f"ghcr.io/lhsalas/pto-calendar-{kind}:{tag}-{REV[:12]}-787-2"
+            self.assertIn(f"Verified {pin}@sha256:", summary)
+            for arch in ARCHES:
+                self.assertIn(f"push {pin}-{arch}\n", trace)
         self.assertEqual(summary.count("@sha256:"), 2)
 
     def test_approval_context_required_for_both_phases(self):
@@ -163,6 +175,25 @@ class PublisherTest(unittest.TestCase):
 
     def test_wrong_loaded_platform(self):
         self.phase("prepare", False, FAULT="loaded")
+        self.assertNotIn("login", self.trace.read_text())
+
+    def test_preloaded_config_cannot_mask_a_failed_reload(self):
+        self.phase("prepare", False, FAULT="preloaded")
+        self.assertNotIn("load --input", self.trace.read_text())
+
+    def test_noop_load_does_not_pass(self):
+        self.phase("prepare", False, FAULT="noop")
+        self.assertIn("load --input", self.trace.read_text())
+        self.assertNotIn("login", self.trace.read_text())
+
+    def test_inconsistent_base_tag_stops_before_login(self):
+        self.phase("prepare", True)
+        path = self.root / "checked-candidates" / "arm64.json"
+        receipt = json.loads(path.read_text())
+        image = receipt["images"]["node"]
+        image["base"] = image["base"].replace("26.15.0", "26.15.1")
+        path.write_text(json.dumps(receipt))
+        self.phase("push", False)
         self.assertNotIn("login", self.trace.read_text())
 
     def test_reject_unexpected_bundled_files_or_links(self):
