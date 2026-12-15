@@ -152,6 +152,39 @@ class NoticeTests(unittest.TestCase):
                     notices.source_texts(archive, "LICENSE")
         self.assertFalse(Path("example-1").exists())
 
+    def test_recipe_and_nested_credits(self):
+        ranges = notices.notice_ranges()
+        self.assertEqual(sum(len(blocks) for items in ranges.values() for blocks in items.values()), 161)
+        musl = ranges["aports-musl-1.2.6-r3.tar.gz"]
+        self.assertEqual({Path(p).name for p in musl}, {"getent.c", "getconf.c", "iconv.c"})
+        self.assertIn("src/LICENSE.chromium", notices.EXTRA["caddy"]["libpsl-0.21.5.tar.gz"])
+
+        Path("alpine").mkdir()
+        archive = "example-1.tar.gz"
+        data = b"/* first\n * notice */\nint unused;\n/* second */\n"
+        with tarfile.open(Path("alpine") / archive, "w:gz") as output:
+            entry = tarfile.TarInfo("example-1/demo.c")
+            entry.size = len(data)
+            output.addfile(entry, io.BytesIO(data))
+        read = lambda spans: notices.source_texts(archive, "", {entry.name: spans})
+        self.assertEqual(list(read([(1, 2), (4, 4)]).values()),
+                         [b"/* first\n * notice */\n", b"/* second */\n"])
+        for invalid in [(1, 1), (2, 2), (1, 4), (4, 5)]:
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "incomplete Alpine"):
+                read([invalid])
+        with self.assertRaisesRegex(ValueError, "missing Alpine"):
+            notices.source_texts(archive, "", {"missing.c": [(1, 2)]})
+
+    def test_ranges_reject_unknown_sources_and_overlapping_credits(self):
+        filename = "musl-1.2.6.tar.gz"
+        header = "archive\tmember\tfirst\tlast\n"
+        with patch.object(notices, "SRC", Path(".")):
+            for rows in ["unknown\tfile\t1\t2", f"{filename}\tfile\t0\t2",
+                         f"{filename}\tfile\t3\t2", f"{filename}\tfile\t1\t2\n{filename}\tfile\t2\t3"]:
+                Path("notice-ranges.tsv").write_text(header + rows + "\n")
+                with self.assertRaisesRegex(ValueError, "invalid Alpine notice range"):
+                    notices.notice_ranges()
+
     def test_go_build_metadata(self):
         self.assertEqual(len(notices.go_dependencies(binary(), "arm64")), 148)
         for key, value in [("-tags", "nobadger,nopgx"), ("GOARCH", "amd64"),

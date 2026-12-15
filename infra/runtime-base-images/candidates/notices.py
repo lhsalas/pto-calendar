@@ -1,6 +1,7 @@
 """Generate review-locked notices in the isolated candidate build directory."""
 
 from collections import defaultdict
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -13,11 +14,11 @@ SRC = Path(__file__).resolve().parent
 # Reconcile the inventories and review the actual text before changing these.
 DIGESTS = {
     "caddy": {
-        "amd64": "0411c8015e0450d87f2dc9039beb11ccd848204ae23f8846c105e87a467784d2",
-        "arm64": "8276dc2e2be373a56d46037c6fc045dc045119184693417fbad8d210eaf34f3a",
+        "amd64": "5f4ae863fbec38dae648d29743e88c5c532134e5b816a481ed3d21dccce3dd7f",
+        "arm64": "1f5e2afcd46be044faea4d8068ad57311b11d7b5d86a07b4cb879dcf18a2606d",
     },
     "node": "986dd2344967133bd483d5f2edfd9143472344e609e85a370a86d42f73c62cd4",
-    "runtime": "2afc3a1fda769a3c58d5285ad9cc5870dc88fe583f185b437e0b3b184cc44331",
+    "runtime": "5d090249ec57019edb04bcfdaabfff4aea3a55d40e859a95bb643e9bc1edb687",
 }
 EMBEDDED = "5d68ae63d4a11275842a158c8b32644592d7c0334d27d3db1ea81ce62a417a8f"
 TERMS = re.compile(
@@ -197,8 +198,9 @@ def write_checked(path, data, expected):
 # Read the license and attribution files directly from the checked Alpine
 # source collection. Never extract archive paths or execute package recipes.
 COMMON = {
+    "aports-musl-1.2.6-r3.tar.gz": "",  # musl-utils notices are in the recipe, outside upstream musl
     "apk-tools-v3.0.9.tar.gz": "AUTHORS LICENSE",
-    "busybox-1.37.0.tar.bz2": "AUTHORS",
+    "busybox-1.37.0.tar.bz2": "AUTHORS archival/libarchive/bz/LICENSE",
     "ca-certificates-20261020.tar.bz2": "certdata.txt",
     "musl-1.2.6.tar.gz": "COPYRIGHT",
     "openssl-3.5.9.tar.gz": "AUTHORS.md",
@@ -220,7 +222,7 @@ EXTRA = {
         "curl-8.23.0.tar.xz": "COPYING",
         "libcap-2.78.tar.xz": "License",
         "libidn2-2.3.8.tar.gz": "AUTHORS COPYING COPYING.LESSERv3 COPYING.unicode",
-        "libpsl-0.21.5.tar.gz": "AUTHORS COPYING LICENSE list/public_suffix_list.dat",
+        "libpsl-0.21.5.tar.gz": "AUTHORS COPYING LICENSE src/LICENSE.chromium list/public_suffix_list.dat",
         "libunistring-1.4.2.tar.xz": "AUTHORS COPYING COPYING.LIB",
         "mailcap-2.1.54.tar.xz": "COPYING",
         "nghttp2-1.70.0.tar.xz": "AUTHORS COPYING",
@@ -228,33 +230,59 @@ EXTRA = {
     },
 }
 HEADERS = {"certdata.txt": 4, "list/public_suffix_list.dat": 3, "c_rehash.c": 9,
-           "libatomic/gload.c": 23, "libgcc/libgcc2.c": 24, "libstdc++-v3/include/bits/stl_vector.h": 23}
+           "libatomic/gload.c": 23, "libgcc/libgcc2.c": 24, "libstdc++-v3/include/bits/stl_vector.h": 49}
 
 
-def source_texts(archive, names):
+def notice_ranges():
+    # These are reviewed, one-based inclusive comment ranges. Identical
+    # blocks in the same source tree need just one representative path.
+    known = COMMON.keys() | EXTRA["runtime"].keys() | EXTRA["caddy"].keys()
+    ranges = defaultdict(lambda: defaultdict(list))
+    with (SRC / "notice-ranges.tsv").open(encoding="utf-8") as rows:
+        for row in csv.DictReader(rows, delimiter="\t"):
+            archive, member = row["archive"], row["member"]
+            first, last = int(row["first"]), int(row["last"])
+            blocks = ranges[archive][member]
+            if archive not in known or first < 1 or first > last or (blocks and first <= blocks[-1][1]):
+                raise ValueError("invalid Alpine notice range")
+            blocks.append((first, last))
+    return ranges
+
+
+def source_texts(archive, names, ranges=None):
     prefix = archive.split(".tar.")[0]
     wanted = {f"{prefix}/{name}": name for name in names.split()}
+    ranges = ranges or {}
+    pending = set(wanted) | set(ranges)
     result = {}
     with tarfile.open(Path("alpine") / archive, "r|*") as files:
         for entry in files:
-            if entry.name not in wanted:
+            if entry.name not in wanted and entry.name not in ranges:
                 continue
-            name = wanted[entry.name]
-            if name in result or not entry.isreg():
+            if entry.name not in pending or not entry.isreg():
                 raise ValueError("linked or duplicate Alpine notice")
+            pending.remove(entry.name)
             data = files.extractfile(entry).read()
-            if name in HEADERS:
-                data = b"".join(data.splitlines(keepends=True)[:HEADERS[name]])
-            result[name] = data
-    if set(result) != set(wanted.values()):
+            lines = data.splitlines(keepends=True)
+            if entry.name in wanted:
+                name = wanted[entry.name]
+                result[name] = b"".join(lines[:HEADERS[name]]) if name in HEADERS else data
+            for first, last in ranges.get(entry.name, []):
+                block = b"".join(lines[first - 1:last])
+                if (last > len(lines) or block.count(b"*/") != 1
+                        or not re.fullmatch(rb"\s*/\*.*?\*/\s*", block, re.S)):
+                    raise ValueError("incomplete Alpine license comment")
+                result[f"{entry.name} lines {first}-{last}"] = block
+    if pending:
         raise ValueError("missing Alpine notice")
     return result
 
 
 def supplemental(kind):
     entries = {"Mozilla Public License 2.0": Path("MPL-2.0.txt").read_bytes()}
+    ranges = notice_ranges()
     for archive, names in (COMMON | EXTRA[kind]).items():
-        for name, data in source_texts(archive, names).items():
+        for name, data in source_texts(archive, names, ranges.get(archive)).items():
             label = f"Alpine / {archive} / {name}"
             entries[label + (" (header)" if name in HEADERS else "")] = data
     if kind == "caddy":
