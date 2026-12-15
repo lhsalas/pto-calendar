@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { checkCandidate } from '../runtime-base-images/candidates/check.mjs';
 
 const config = 'sha256:' + '1'.repeat(64);
@@ -16,6 +20,7 @@ function fixture() {
     Trivy: { Version: '0.76.2' },
     Metadata: {
       ImageID: config,
+      DiffIDs: [config],
       ImageConfig: { os: 'linux', architecture: 'arm64' },
       OS: { Family: 'alpine', Name: '3.24.4' },
     },
@@ -48,7 +53,40 @@ function fixture() {
     ],
   };
 }
-const check = (report) => checkCandidate(report, 'node', 'arm64', config);
+function inputs(image = fixture(), kind = 'node') {
+  const filesystem = structuredClone(image);
+  filesystem.ArtifactType = 'filesystem';
+  filesystem.ArtifactName = 'localhost';
+  filesystem.Metadata = { OS: filesystem.Metadata.OS };
+  filesystem.Results[0].Target = 'localhost (alpine 3.24.4)';
+  if (kind === 'caddy') filesystem.Results.pop();
+  for (const result of filesystem.Results) delete result.Vulnerabilities;
+  const merge = {
+    configShaVerified: true,
+    diffIdsVerified: true,
+    layers: 1,
+    regularFiles: 300,
+    anchors: { etcHosts: true, etcHostname: true },
+  };
+  return { image, filesystem, merge };
+}
+const check = (reports) => checkCandidate(reports, 'node', 'arm64', config);
+const secret = {
+  Class: 'secret',
+  Target: 'example',
+  Secrets: [
+    {
+      RuleID: 'fixture',
+      Category: 'general',
+      Title: 'Synthetic marker',
+      Severity: 'LOW',
+      StartLine: 1,
+      EndLine: 1,
+      Code: { Lines: [] },
+      Match: 'synthetic-marker',
+    },
+  ],
+};
 const finding = {
   VulnerabilityID: 'CVE-2026-1001',
   PkgName: 'tar',
@@ -59,6 +97,7 @@ const finding = {
 test('Caddy requires the rebuilt Go inventory and the fixed Brotli package', () => {
   const report = fixture();
   const [os, app] = report.Results;
+  os.Target = 'caddy.tar (alpine 3.24.4)';
   os.Packages.push(
     ...Array.from({ length: 12 }, (_, i) => pkg('other' + (i + 14), '1.0')),
     pkg('brotli-libs', '1.2.1-r0'),
@@ -71,7 +110,7 @@ test('Caddy requires the rebuilt Go inventory and the fixed Brotli package', () 
     pkg('github.com/klauspost/compress', 'v1.20.2'),
     pkg('golang.org/x/net', 'v0.62.0'),
   ];
-  const verify = () => checkCandidate(report, 'caddy', 'arm64', config);
+  const verify = () => checkCandidate(inputs(report, 'caddy'), 'caddy', 'arm64', config);
   assert.deepEqual(verify(), []);
   os.Packages.at(-1).Version = '1.2.0-r0';
   assert.throws(verify, /brotli-libs/);
@@ -81,47 +120,147 @@ test('Caddy requires the rebuilt Go inventory and the fixed Brotli package', () 
 });
 
 test('candidate scan reports unfixed warnings and rejects fixable findings', () => {
-  const report = fixture();
-  assert.deepEqual(check(report), []);
-  report.Results[1].Vulnerabilities = [finding];
-  assert.equal(check(report)[0].id, finding.VulnerabilityID);
+  const reports = inputs();
+  assert.deepEqual(check(reports), []);
+  reports.image.Results[1].Vulnerabilities = [finding];
+  assert.equal(check(reports)[0].id, finding.VulnerabilityID);
   for (const Severity of ['HIGH', 'CRITICAL']) {
-    report.Results[1].Vulnerabilities = [{ ...finding, Severity, FixedVersion: '9' }];
-    assert.throws(() => check(report), /fixable/);
+    reports.image.Results[1].Vulnerabilities = [{ ...finding, Severity, FixedVersion: '9' }];
+    assert.throws(() => check(reports), /fixable/);
   }
 });
 
-for (const [label, mutate] of [
-  ['wrong native platform', (r) => (r.Metadata.ImageConfig.architecture = 'amd64')],
-  ['different archive', (r) => (r.Metadata.ImageID = 'sha256:' + '2'.repeat(64))],
-  ['missing OS updates', (r) => r.Results[0].Packages.shift()],
-  ['missing OS target', (r) => delete r.Results[0].Target],
-  ['missing language inventory', (r) => r.Results.pop()],
-  ['old or duplicate tar', (r) => r.Results[1].Packages.push(pkg('tar', '7.5.22'))],
-  ['unexpected npm location', (r) => (r.Results[1].Packages[2].FilePath = 'tmp/package.json')],
-  ['missing private undici', (r) => r.Results[1].Packages.pop()],
-  ['wrong private undici', (r) => (r.Results[1].Packages.at(-1).Version = '6.29.1')],
+for (const [label, mutate, expected] of [
+  [
+    'wrong native platform',
+    (r) => (r.Metadata.ImageConfig.architecture = 'amd64'),
+    /native architecture/,
+  ],
+  [
+    'different archive',
+    (r) => (r.Metadata.ImageID = 'sha256:' + '2'.repeat(64)),
+    /archive identity/,
+  ],
+  [
+    'missing OS update',
+    (r) => (r.Results[0].Packages[0].Version = '3.5.9-r0'),
+    /libcrypto3 inventory/,
+  ],
+  ['missing OS target', (r) => delete r.Results[0].Target, /OS target/],
+  ['missing language inventory', (r) => r.Results.pop(), /candidate inventory/],
+  [
+    'old or duplicate tar',
+    (r) => r.Results[1].Packages.push(pkg('tar', '7.5.22')),
+    /tar inventory/,
+  ],
+  [
+    'unexpected npm location',
+    (r) => (r.Results[1].Packages[2].FilePath = 'tmp/package.json'),
+    /npm package location/,
+  ],
+  ['missing private undici', (r) => r.Results[1].Packages.pop(), /undici inventory/],
+  [
+    'wrong private undici',
+    (r) => (r.Results[1].Packages.at(-1).Version = '6.29.1'),
+    /undici inventory/,
+  ],
   [
     'malformed severity',
     (r) => (r.Results[0].Vulnerabilities = [{ ...finding, Severity: 'invalid' }]),
+    /unknown severity/,
   ],
   [
     'missing fix information',
     (r) => (r.Results[1].Vulnerabilities = [{ ...finding, Status: 'fixed' }]),
+    /missing fixed version/,
   ],
-  ['hidden findings', (r) => (r.Results[0].ExperimentalModifiedFindings = [])],
   [
-    'secret match',
-    (r) => r.Results.push({ Class: 'secret', Target: 'example', Secrets: [{ Severity: 'LOW' }] }),
+    'hidden findings',
+    (r) => (r.Results[0].ExperimentalModifiedFindings = []),
+    /candidate suppression/,
   ],
-  ['scanner error', (r) => (r.Results[0].Errors = ['error'])],
+  ['secret match', (r) => r.Results.push(secret), /candidate contains secrets/],
+  ['scanner error', (r) => (r.Results[0].Errors = ['error']), /unsupported result field: Errors/],
 ]) {
   test('reject ' + label, () => {
-    const report = fixture();
-    mutate(report);
-    assert.throws(() => check(report));
+    const reports = inputs();
+    mutate(reports.image);
+    assert.throws(() => check(reports), expected);
   });
 }
+
+for (const [label, mutate, expected] of [
+  ['wrong schema', (r) => (r.SchemaVersion = 1), /candidate schema/],
+  ['wrong scanner', (r) => (r.Trivy.Version = '0.75.0'), /scanner version/],
+  ['wrong type', (r) => (r.ArtifactType = 'container_image'), /artifact type/],
+  ['wrong hostname', (r) => (r.ArtifactName = 'other'), /filesystem target/],
+  ['missing results', (r) => delete r.Results, /malformed report Results/],
+  ['empty results', (r) => (r.Results = []), /candidate inventory/],
+  ['errors', (r) => (r.Errors = ['error']), /unsupported report envelope field/],
+  [
+    'metadata suppression',
+    (r) => (r.Metadata.Ignored = true),
+    /unsupported filesystem metadata field/,
+  ],
+  [
+    'result suppression',
+    (r) => (r.Results[0].ExperimentalModifiedFindings = []),
+    /candidate suppression/,
+  ],
+  ['partial scan', (r) => r.Results[0].Packages.pop(), /OS package count/],
+  ['secret match', (r) => r.Results.push(secret), /candidate contains secrets/],
+  ['hidden errors', (r) => (r.Results[0].Error = 'error'), /unsupported result field: Error/],
+]) {
+  test('reject filesystem report with ' + label, () => {
+    const reports = inputs();
+    mutate(reports.filesystem);
+    assert.throws(() => check(reports), expected);
+  });
+}
+
+for (const [field, value, expected] of [
+  ['layers', 2, /layer count mismatch/],
+  ['configShaVerified', false, /unverified config hash/],
+  ['diffIdsVerified', false, /unverified layer hashes/],
+  ['regularFiles', 0, /empty scan tree/],
+  ['regularFiles', '300', /empty scan tree/],
+  ['anchors', {}, /missing inherited files/],
+]) {
+  test(`reject invalid merge metadata ${field}=${value}`, () => {
+    const reports = inputs();
+    reports.merge[field] = value;
+    assert.throws(() => check(reports), expected);
+  });
+}
+
+test('CLI requires both reports and merge evidence without logging secret matches', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'candidate-check-'));
+  t.after(() => rmSync(cwd, { recursive: true }));
+  const cli = fileURLToPath(
+    new URL('../runtime-base-images/candidates/check.mjs', import.meta.url),
+  );
+  const run = () =>
+    spawnSync(process.execPath, [cli, 'image', 'filesystem', 'merge', 'node', 'arm64', config], {
+      cwd,
+      encoding: 'utf8',
+    });
+  const reports = inputs();
+  for (const [file, contents] of Object.entries(reports)) {
+    writeFileSync(join(cwd, file), JSON.stringify(contents));
+  }
+  assert.equal(run().status, 0);
+  reports.filesystem.Results.push(secret);
+  for (const data of ['', '{', JSON.stringify(reports.filesystem)]) {
+    writeFileSync(join(cwd, 'filesystem'), data);
+    const { status, stdout, stderr } = run();
+    assert.equal(status, 1);
+    assert.equal(stdout, '');
+    assert.match(stderr, /^Candidate failed identity, coverage, vulnerability or secret checks\n$/);
+  }
+  writeFileSync(join(cwd, 'filesystem'), JSON.stringify(inputs().filesystem));
+  writeFileSync(join(cwd, 'merge'), '{}');
+  assert.equal(run().status, 1);
+});
 
 test('native proof is read-only and cannot publish or deploy', () => {
   const read = (name) => readFileSync(new URL('../../' + name, import.meta.url), 'utf8');

@@ -1473,6 +1473,15 @@ function withLegacy() {
   return { raw, legacy };
 }
 
+test('strict mode rejects even a fully reconciled legacy suppression', () => {
+  const { raw, legacy } = withLegacy();
+  const strict = { ...committed, images: [{ ...entry, packages: [] }] };
+  assert.throws(
+    () => evaluateImage(image, raw, legacy, strict, legacySource, '2027-01-01'),
+    /unexpected suppression/,
+  );
+});
+
 test('unchanged legacy filtering is visible and reconciled with every raw finding', () => {
   const { raw, legacy } = withLegacy();
   const result = evaluate(raw, legacy);

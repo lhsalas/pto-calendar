@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { archiveFindings } from '../../security/image-risk-policy.mjs';
+import { archiveFindings, validateCandidateFilesystem } from '../../security/image-risk-policy.mjs';
 
 const alpine = {
   libssl3: '3.5.10-r0',
@@ -38,23 +38,21 @@ function inventory(result, packages) {
   }
 }
 
-export function checkCandidate(report, kind, arch, config) {
-  assert.ok(Object.hasOwn(required, kind));
-  assert.ok(['amd64', 'arm64'].includes(arch));
-  assert.match(config, /^sha256:[a-f0-9]{64}$/);
-  const warnings = archiveFindings(report);
+function checkInventory(report, kind, target) {
   const { Metadata: metadata, Results: results } = report;
-  assert.equal(metadata.ImageID, config);
-  assert.equal(metadata.ImageConfig.architecture, arch);
-  assert.equal(metadata.ImageConfig.os, 'linux');
   assert.equal(metadata.OS.Family, 'alpine');
   assert.equal(metadata.OS.Name, '3.24.4');
-  assert.equal(results.length, 2);
+  // The helper writes regular files without execute bits. Trivy therefore
+  // identifies the Go executable only in the archive, whose bytes we compare.
+  const osOnly = kind === 'caddy' && report.ArtifactType === 'filesystem';
+  assert.equal(results.length, osOnly ? 1 : 2, 'incomplete or unexpected candidate inventory');
   const os = results.find((r) => r.Type === 'alpine');
-  assert.ok(os.Target?.endsWith('(alpine 3.24.4)'));
-  assert.equal(os.Packages.length, kind === 'node' ? 19 : 32);
+  assert.equal(os?.Target, `${target} (alpine 3.24.4)`, 'unexpected OS target');
+  assert.equal(os.Packages?.length, kind === 'node' ? 19 : 32, 'unexpected OS package count');
   inventory(os, alpine);
   const node = kind === 'node';
+  if (!node) inventory(os, { 'brotli-libs': '1.2.1-r0' });
+  if (osOnly) return;
   const app = results.find((r) => r.Type === (node ? 'node-pkg' : 'gobinary'));
   assert.equal(app.Target, node ? 'Node.js' : 'usr/bin/caddy');
   inventory(app, required[kind]);
@@ -62,7 +60,11 @@ export function checkCandidate(report, kind, arch, config) {
     const root = 'usr/local/lib/node_modules/npm';
     for (const name of Object.keys(required.node)) {
       const path = name === 'npm' ? root : `${root}/node_modules/${name}`;
-      assert.equal(app.Packages.find((pkg) => pkg.Name === name).FilePath, `${path}/package.json`);
+      assert.equal(
+        app.Packages.find((pkg) => pkg.Name === name).FilePath,
+        `${path}/package.json`,
+        'unexpected npm package location',
+      );
     }
     // npm keeps its own undici. Only node-gyp should resolve the newer major.
     assert.deepEqual(
@@ -73,17 +75,42 @@ export function checkCandidate(report, kind, arch, config) {
         [`${root}/node_modules/node-gyp/node_modules/undici/package.json`, '8.14.1'],
         [`${root}/node_modules/undici/package.json`, '6.29.1'],
       ],
+      'unexpected undici inventory',
     );
-  } else {
-    inventory(os, { 'brotli-libs': '1.2.1-r0' });
   }
+}
+
+export function checkCandidate({ image, filesystem, merge }, kind, arch, config) {
+  assert.ok(Object.hasOwn(required, kind));
+  assert.ok(['amd64', 'arm64'].includes(arch));
+  assert.match(config, /^sha256:[a-f0-9]{64}$/);
+  const warnings = archiveFindings(image);
+  assert.equal(image.Metadata.ImageID, config, 'wrong archive identity');
+  assert.equal(image.Metadata.ImageConfig.architecture, arch, 'wrong native architecture');
+  assert.equal(image.Metadata.ImageConfig.os, 'linux');
+  checkInventory(image, kind, `${kind}.tar`);
+
+  assert.equal(merge.configShaVerified, true, 'unverified config hash');
+  assert.equal(merge.diffIdsVerified, true, 'unverified layer hashes');
+  assert.ok(Number.isSafeInteger(merge.layers) && merge.layers > 0, 'missing layers');
+  assert.equal(merge.layers, image.Metadata.DiffIDs.length, 'layer count mismatch');
+  assert.ok(Number.isSafeInteger(merge.regularFiles) && merge.regularFiles > 0, 'empty scan tree');
+  assert.deepEqual(merge.anchors, { etcHosts: true, etcHostname: true }, 'missing inherited files');
+  validateCandidateFilesystem(filesystem, 'localhost');
+  checkInventory(filesystem, kind, 'localhost');
   return warnings;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [path, kind, arch, config] = process.argv.slice(2);
+  const [image, filesystem, merge, kind, arch, config] = process.argv.slice(2);
+  const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
   try {
-    const warnings = checkCandidate(JSON.parse(readFileSync(path, 'utf8')), kind, arch, config);
+    const warnings = checkCandidate(
+      { image: read(image), filesystem: read(filesystem), merge: read(merge) },
+      kind,
+      arch,
+      config,
+    );
     console.log(`${kind} linux/${arch} ${config} • zero fixable HIGH/CRITICAL and zero secrets`);
     for (const { id, severity } of warnings) {
       assert.match(id, /^[A-Za-z0-9.-]+$/);

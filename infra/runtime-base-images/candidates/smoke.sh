@@ -70,6 +70,8 @@ for _ in {1..45}; do
   sleep 1
 done
 jq -e '.status == "ok"' health.json >/dev/null
+"${curl_tls[@]}" https://localhost/ready | jq -e '.status == "ready" and .db == "ok"' >/dev/null
+echo "Database readiness verified through Caddy, Nginx and Prisma"
 [[ $("$engine" exec "$edge" curl -sS -o /dev/null -w '%{http_code}' http://localhost/) == 308 ]]
 "${curl_tls[@]}" https://localhost/ > index.html
 grep -q '<div id="root"' index.html

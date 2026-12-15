@@ -88,6 +88,17 @@ for kind in caddy node; do
     "$engine" run --rm --network none "$ref" caddy list-modules > original
     "$engine" run --rm --network none "$image" caddy list-modules > rebuilt
     diff -u original rebuilt
+    # Caddy raises its permitted capability only for binding a privileged port.
+    # Override Docker's low-port default so an ineffective capability fails here.
+    "$engine" run --rm --network none --user 1000:1000 \
+      --sysctl net.ipv4.ip_unprivileged_port_start=1024 \
+      -e XDG_CONFIG_HOME=/tmp/config -e XDG_DATA_HOME=/tmp/data "$image" sh -ec '
+        test "$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start)" = 1024
+        test "$(getcap /usr/bin/caddy)" = "/usr/bin/caddy cap_net_bind_service=p"
+        caddy respond --listen :80 bound >/tmp/respond.log 2>&1 &
+        curl -fs --retry-connrefused --retry 4 --max-time 3 http://127.0.0.1:80/ | grep -qx bound
+      '
+    echo 'Caddy bound privileged port 80 as a non-root user'
   else
     actual=$("$engine" run --rm --network none "$image" node -p process.version)
     node "$repo/infra/tests/node-runtime-check.mjs" --actual "$actual"
@@ -106,6 +117,9 @@ for kind in caddy node; do
     --platform "linux/$arch" --umoci "$work/umoci" --umoci-sha256 "$umoci_hash" \
     --workdir "$work/$kind-work" --scan-root "$work/$kind-root" \
     --metadata "$work/$kind-meta.json" --log "$work/$kind-merge.log"
+  # Trivy names a rootfs after its inherited /etc/hostname. Both verified
+  # Alpine bases contain localhost. The inventories distinguish the images.
+  [[ $(cat "$kind-root/etc/hostname") == localhost ]]
   # Match actual payload bytes as well as versions. The reconstruction
   # helper deliberately omits links, so compare the regular files only.
   if [[ $kind == caddy ]]; then
@@ -117,12 +131,13 @@ for kind in caddy node; do
   fi
   echo "$kind archive payload verified"
   trivy=(env -i PATH=/usr/bin:/bin HOME="$work/home" TRIVY_CACHE_DIR="$work/cache" "$work/trivy")
-  options=(--config '' --ignorefile '' --ignore-policy '' --secret-config '' --no-progress --format json)
+  options=(--config '' --ignorefile '' --ignore-policy '' --secret-config '' --no-progress --format json
+    --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --ignore-status '' --vex '' --skip-vex-repo-update)
   "${trivy[@]}" image "${options[@]}" --scanners vuln,secret --image-config-scanners secret \
     --ignore-unfixed=false --list-all-pkgs --output "$kind.json" --input "$kind.tar"
   "${trivy[@]}" rootfs "${options[@]}" --scanners secret --exit-code 1 \
     --output "$kind-secrets.json" "$kind-root"
   jq -er '.UpdatedAt | select(type=="string" and length>0)' cache/db/metadata.json
-  node "$src/check.mjs" "$kind.json" "$kind" "$arch" "$config"
+  node "$src/check.mjs" "$kind.json" "$kind-secrets.json" "$kind-meta.json" "$kind" "$arch" "$config"
 done
 bash "$src/smoke.sh" "$engine" "$prefix" "$repo" "$work"

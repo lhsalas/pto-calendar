@@ -409,19 +409,33 @@ function findings(report, suppressed = false, legacySource) {
 
 // Local candidate archives have no registry identity yet. Their verifier binds
 // the native config ID and package inventory separately. Never consult waivers.
-export function archiveFindings(report) {
+function validateCandidateReport(report, type) {
   validateReportEnvelope(report);
-  assert.equal(report.SchemaVersion, 2);
-  assert.equal(report.ArtifactType, 'container_image');
-  assert.equal(report.Trivy?.Version, '0.76.2');
+  assert.equal(report.SchemaVersion, 2, 'unexpected candidate schema');
+  assert.equal(report.ArtifactType, type, 'unexpected candidate artifact type');
+  assert.equal(report.Trivy?.Version, '0.76.2', 'unexpected candidate scanner version');
   for (const result of report.Results) {
     validateResult(result);
     assert.equal(result.Secrets?.length ?? 0, 0, 'candidate contains secrets');
-    assert.ok(!Object.hasOwn(result, 'ExperimentalModifiedFindings'));
+    assert.ok(!Object.hasOwn(result, 'ExperimentalModifiedFindings'), 'candidate suppression');
     for (const finding of result.Vulnerabilities ?? []) {
-      if (finding.Status === 'fixed') assert.ok(finding.FixedVersion);
+      if (finding.Status === 'fixed') assert.ok(finding.FixedVersion, 'missing fixed version');
     }
   }
+}
+
+export function validateCandidateFilesystem(report, name) {
+  validateCandidateReport(report, 'filesystem');
+  assert.equal(report.ArtifactName, name, 'wrong filesystem target');
+  knownFields(report.Metadata, ['OS'], 'filesystem metadata');
+  knownFields(report.Metadata.OS, ['Family', 'Name'], 'filesystem OS');
+  for (const result of report.Results) {
+    assert.ok(!Object.hasOwn(result, 'Vulnerabilities'), 'unexpected filesystem findings');
+  }
+}
+
+export function archiveFindings(report) {
+  validateCandidateReport(report, 'container_image');
   const all = findings(report);
   assert.ok(!all.some(blocking), 'candidate contains fixable HIGH/CRITICAL findings');
   return projectWarnings(all);
