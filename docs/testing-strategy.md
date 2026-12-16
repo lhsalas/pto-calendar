@@ -1130,8 +1130,10 @@ enter the clean reload and receipt checks. The PR dry run cannot upload the arch
 [manual workflow](../.github/workflows/candidate-publisher.yml) defaults to
 the same dry run. Only the [private controller](../infra/runtime-base-images/candidates/README.md#private-ghcr-design)
 may transfer archives or write packages for an explicitly approved application
-commit. Verify private repository and package IDs, visibility, anonymous denial,
-credential isolation and failures between writes. Before adoption, use a separate
+commit. Verify private repository and package IDs, visibility, credential isolation
+and failures between writes. Reject missing repository metadata. For anonymous
+pulls, require a token-free `401 UNAUTHORIZED` or `403 DENIED` response and
+reject mismatched status and error codes. Before adoption, use a separate
 read-only identity to pull both architectures by digest from a clean image store.
 Run `node --test infra/tests/candidate-images.test.mjs`,
 `python3 -I -B infra/tests/test_candidate_notices.py` and

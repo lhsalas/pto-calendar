@@ -66,20 +66,28 @@ trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
 # both reserved names to be linked to this exact private controller, then
 # independently check the anonymous GHCR pull challenge without credentials.
 private_package() {
-  local name="pto-calendar-private-$1" status
+  local name="pto-calendar-private-$1" status code
   printf 'Authorization: Bearer %s\n' "$token" |
     curl -q -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' \
       -H 'X-GitHub-Api-Version: 2026-03-10' "https://api.github.com/users/lhsalas/packages/container/$name" |
     jq -es --arg name "$name" --arg repo "$GITHUB_REPOSITORY" --arg id "$GITHUB_REPOSITORY_ID" '
       length == 1 and (.[0] |
         .name == $name and .owner.login == "lhsalas" and .package_type == "container" and
-        .visibility == "private" and .repository.private == true and
-        .repository.full_name == $repo and (.repository.id | tostring) == $id)' >/dev/null
+        .visibility == "private" and
+        (if .repository == null then error("missing repository for " + $name) else
+          .repository.private == true and .repository.full_name == $repo and
+          (.repository.id | tostring) == $id end))' >/dev/null
   status=$(curl -q -sS --max-time 30 --output "$DOCKER_CONFIG/challenge" --write-out '%{http_code}' \
     "https://ghcr.io/token?service=ghcr.io&scope=repository:lhsalas/$name:pull")
-  [[ $status == 403 ]]
-  jq -es 'length == 1 and (.[0] | .token == null and .access_token == null and
-    (.errors | type == "array" and length == 1 and .[0].code == "DENIED"))' \
+  # GHCR challenges an anonymous reader of a private package with 401.
+  # A 403 can also mean a missing name. Always require the metadata above.
+  case "$status" in
+    401) code=UNAUTHORIZED ;;
+    403) code=DENIED ;;
+    *) return 1 ;;
+  esac
+  jq -es --arg code "$code" 'length == 1 and (.[0] | .token == null and .access_token == null and
+    (.errors | type == "array" and length == 1 and .[0].code == $code))' \
     "$DOCKER_CONFIG/challenge" >/dev/null
 }
 

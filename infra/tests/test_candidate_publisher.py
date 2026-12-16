@@ -147,6 +147,8 @@ if url.startswith("https://api.github.com/"):
             package["visibility"] = "public"
         if fault == "unlinked":
             package["repository"] = None
+        if fault == "omitted":
+            del package["repository"]
         if fault == "wrong-repo":
             repo["full_name"] = "lhsalas/pto-calendar"
         if fault == "recreated":
@@ -163,7 +165,10 @@ if url.startswith("https://api.github.com/"):
 else:
     assert url.startswith("https://ghcr.io/token?service=ghcr.io&scope=repository:lhsalas/pto-calendar-private-")
     assert url.endswith(("node:pull", "caddy:pull")) and "@-" not in args
-    reply = {"errors": [{"code": "DENIED"}]}
+    status = {"denied": "403", "mismatched403": "403", "anonymous": "200",
+              "unknown": "404", "outage": "503"}.get(fault, "401")
+    code = "DENIED" if fault in ("denied", "mismatched401") else "UNAUTHORIZED"
+    reply = {"errors": [{"code": code}]}
     if fault in ("anonymous", "ambiguous"):
         reply["token"] = "public"
     if fault == "proxy":
@@ -171,7 +176,7 @@ else:
     if fault == "offline":
         raise SystemExit(28)
     Path(args[args.index("--output") + 1]).write_text(json.dumps(reply))
-    print({"anonymous": "200", "unknown": "404", "outage": "503"}.get(fault, "403"))
+    print(status)
 """
 
 
@@ -223,6 +228,7 @@ class PublisherTest(unittest.TestCase):
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode == 0, success, result.stderr)
         self.assertNotIn("fake", result.stdout + result.stderr)
+        return result
 
     def test_exact_archives_before_credentials(self):
         self.phase("prepare", True)
@@ -306,11 +312,27 @@ class PublisherTest(unittest.TestCase):
         gate(True, PUBLISH="false", **public)
         gate(False, PUBLISH="false", GITHUB_REPOSITORY="lhsalas/pto-calendar")
 
+    def test_explicit_403_denial_also_requires_verified_private_metadata(self):
+        self.phase("prepare", True)
+        self.phase("push", True, FAULT="denied")
+        before_login = self.trace.read_text().split("login ghcr.io")[0]
+        self.assertEqual(before_login.count("/packages/container/"), 2)
+        self.assertEqual(before_login.count("https://ghcr.io/token?"), 2)
+
+    def test_private_package_with_omitted_repository_stops_before_login(self):
+        self.phase("prepare", True)
+        result = self.phase("push", False, FAULT="omitted")
+        self.assertIn("missing repository for pto-calendar-private-node", result.stderr)
+        trace = self.trace.read_text()
+        self.assertNotIn("login", trace)
+        self.assertNotIn("push ghcr.io/", trace)
+
     def test_both_private_packages_and_anonymous_denial_required_before_login(self):
         self.phase("prepare", True)
         for fault in ("public", "internal", "missing", "malformed", "unlinked", "wrong-repo",
                       "recreated", "public-repo", "wrong-owner", "wrong-name", "wrong-type",
-                      "anonymous", "unknown", "offline", "outage", "proxy", "ambiguous"):
+                      "anonymous", "unknown", "offline", "outage", "proxy", "ambiguous",
+                      "mismatched401", "mismatched403"):
             with self.subTest(fault=fault):
                 self.phase("push", False, FAULT=fault)
                 trace = self.trace.read_text()
