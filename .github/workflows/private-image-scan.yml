@@ -30,7 +30,7 @@ jobs:
       github.event_name == 'workflow_dispatch' && github.run_attempt == '1' &&
       github.repository == 'lhsalas/pto-calendar-images' && github.repository_id == '1498766540' &&
       github.event.repository.private == true && github.ref == 'refs/heads/master' &&
-      github.actor_id == '26900968'
+      github.actor_id == '26900968' && github.triggering_actor == 'lhsalas'
     permissions:
       contents: read
       actions: read
@@ -107,13 +107,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # No signing key in Actions. The owner verifies the result against the
-  # reviewed workflow and both artifacts before signing on the workstation.
-  verify:
+  # Fresh runner, no registry access, no cross-repository write credential.
+  attest:
     needs: scan
     if: >-
       needs.scan.result == 'success' && github.run_attempt == '1' &&
       github.event_name == 'workflow_dispatch' && github.actor_id == '26900968' &&
+      github.triggering_actor == 'lhsalas' &&
       github.repository == 'lhsalas/pto-calendar-images' && github.repository_id == '1498766540' &&
       github.event.repository.private == true && github.ref == 'refs/heads/master'
     permissions:
@@ -127,15 +127,30 @@ jobs:
           repository: lhsalas/pto-calendar
           ref: refs/heads/master
           persist-credentials: false
-      - name: Recheck application master and controller privacy
+      - name: Recheck both master revisions and the private report identity
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT_ID: ${{ needs.scan.outputs.report-id }}
+          REPORT_DIGEST: ${{ needs.scan.outputs.report-digest }}
         run: |
           set -euo pipefail
-          [[ $REPORT_ID =~ ^[1-9][0-9]*$ && $(git rev-parse HEAD) == "$APP_SHA" ]]
-          gh api repos/lhsalas/pto-calendar-images |
-            jq -e '.id == 1498766540 and .private == true and .full_name == "lhsalas/pto-calendar-images"' >/dev/null
+          [[ $REPORT_ID =~ ^[1-9][0-9]*$ && $REPORT_DIGEST =~ ^(sha256:)?[a-f0-9]{64}$ ]]
+          [[ $APP_SHA =~ ^[a-f0-9]{40}$ && $(git rev-parse HEAD) == "$APP_SHA" ]]
+          [[ $(git ls-remote --exit-code https://github.com/lhsalas/pto-calendar.git refs/heads/master) == "$APP_SHA"$'\t'refs/heads/master ]]
+          repo=repos/lhsalas/pto-calendar-images
+          gh api "$repo" | jq -e '
+            .id == 1498766540 and .private == true and .full_name == "lhsalas/pto-calendar-images" and
+            .owner.id == 26900968 and .default_branch == "master"' >/dev/null
+          [[ $(gh api "$repo/branches/master" --jq .commit.sha) == "$GITHUB_SHA" ]]
+          workflow=.github/workflows/private-image-scan.yml
+          gh api "$repo/contents/$workflow?ref=$GITHUB_SHA" --jq .content | base64 --decode | cmp - "$workflow"
+          gh api "$repo/actions/artifacts/$REPORT_ID" |
+            jq -e --arg digest "sha256:${REPORT_DIGEST#sha256:}" '
+              (.id | tostring) == env.REPORT_ID and .name == "private-arm64-reports" and
+              .expired == false and .digest == $digest and
+              (.workflow_run.id | tostring) == env.GITHUB_RUN_ID and
+              .workflow_run.repository_id == 1498766540 and .workflow_run.head_repository_id == 1498766540 and
+              .workflow_run.head_sha == env.GITHUB_SHA and .workflow_run.head_branch == "master"' >/dev/null
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version-file: '.nvmrc'
@@ -146,18 +161,22 @@ jobs:
           path: ${{ runner.temp }}/private-reports
           merge-multiple: true
           digest-mismatch: error
-      - name: Re-evaluate retained reports for one attempt
+      - name: Re-evaluate retained reports and sign one attempt
         env:
           RUN_READ_TOKEN: ${{ github.token }}
           REPORT_ID: ${{ needs.scan.outputs.report-id }}
-          REPORT_DIGEST: ${{ needs.scan.outputs.report-digest }}
           IMAGE_SCAN_OUTPUT: ${{ runner.temp }}/private-reports
-        run: node infra/security/private-scan.mjs verify
+          SCAN_SIGNING_KEY: ${{ secrets.PRIVATE_SCAN_SIGNING_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          ulimit -c 0
+          key=$SCAN_SIGNING_KEY
+          unset SCAN_SIGNING_KEY
+          printf '%s' "$key" | node infra/security/private-scan.mjs sign
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          # A single unarchived file lets the owner reconstruct its exact
-          # SHA-256 using metadata alone, without downloading any reports.
-          archive: false
-          path: ${{ runner.temp }}/verified-arm64-*.json
+          name: signed-scan-status
+          path: ${{ runner.temp }}/status.json
           if-no-files-found: error
           retention-days: 1

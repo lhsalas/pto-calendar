@@ -61,31 +61,28 @@ upload-artifact and download-artifact revisions. The scanner downloads
 the Trivy archive for its AMD64 runner and checks the SHA-256 used by
 the native image proof before extracting it. It scans ARM64 images.
 
-Before activation, review controller access and branch protections. Install
-the identical workflow from reviewed application `master` and compare both
-copies again. The controller has no signing secret. Branch protection may
-be unavailable on a personal private repository. The owner independently
-checks the exact workflow used in each run during local signing. This
-does not prevent changes to the controller itself or authorize publication.
-Keep the existing publisher disabled until separately approved.
+Before activation, compare the installed workflow with reviewed application
+`master` byte for byte. Keep the controller private and verify owner-only
+access before each dispatch. Private branch protection is unavailable on
+the current plan. Anyone who can write a controller workflow could access
+its [repository secrets](https://docs.github.com/en/actions/reference/security/secure-use).
+Stop signing and review the trust model before granting another writer access.
 
-Use the same `lhsalas` account for GitHub CLI on the trusted Linux workstation.
-Its Secret Service login keyring holds the dedicated Ed25519 private key
-under `application=pto-calendar-private-scan` and `account=lhsalas`. Only the
-[public SPKI PEM](../infra/security/private-scan.pub) belongs in Git.
-Keep untrusted code away from the unlocked login session. Review key changes
-like changes to the release gate. The initial inventory must contain exactly
-the two reserved private runtime families and public Nginx and PostgreSQL.
-Review any additional builder inputs separately before adoption.
+Store the dedicated Ed25519 PKCS#8 PEM only as the controller's Actions
+repository secret `PRIVATE_SCAN_SIGNING_KEY`. The application pins its public
+SPKI PEM in `infra/security/private-scan.pub`. Keep `GHCR_PULL_TOKEN` in the
+application's protected production environment. The scan requires neither
+that token nor a desktop keyring. The strict inventory covers exactly the two
+reserved private runtime families and public Nginx and PostgreSQL. Review
+any additional builder inputs separately before adoption.
 
-To check a signing key on a trusted machine without generating a scan result,
-run `node infra/security/private-scan.mjs check-key` from the reviewed
-checkout with the PKCS#8 PEM on standard input. Feed it directly from the
-key store. Keep shell tracing off and never put the key in a command argument
-or a repository file. The command compares the derived public key to the
-canonical Ed25519 SPKI PEM and prints only its SHA-256 fingerprint over DER.
-It does not fetch a run, evaluate an image, write a receipt or post a status.
-This pairing check alone cannot qualify a release.
+For rotation, pause scans, generate a fresh pair, replace the repository
+secret and review the new public pin like a release gate change. During
+provisioning, `node infra/security/private-scan.mjs check-key` can compare
+the private PEM on standard input with the reviewed public key offline.
+It prints only the SHA-256 fingerprint of the public DER. Keep tracing off
+and keep private keys out of files, command arguments and logs. A pairing
+check cannot qualify a release.
 
 For each future master push, release tag or scheduled scan with private pins,
 the owner must coordinate a fresh scan during the application's roughly
@@ -96,38 +93,25 @@ the owner must coordinate a fresh scan during the application's roughly
    **Verify private production images** on private `master` with `app_run_id`,
    `app_attempt` and `app_sha`. Use a new dispatch for every retry.
 2. The controller checks the public [run attempt](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run-attempt)
-   before collecting evidence and again before verification. It checks both package
+   before collecting evidence and again before signing. It checks both package
    identities, visibility and anonymous denial, then uses `packages: read`
    for the private pulls. Only the private repository retains the full reports
-   (30 days). A separate runner verifies the retained artifact by ID, repeats
-   the strict policy checks and rejects any secret, even at low severity.
-   It emits a small, unarchived verification file for one day. Its digest
-   binds the request, controller revision and run, report ID, report digest
-   and finding count.
-3. After both jobs succeed, use a clean, trusted checkout of the reviewed
-   application commit. Check the full SHA and the two run IDs yourself.
-   Set `APP_SHA`, `APP_RUN_ID`, `APP_ATTEMPT` and `CONTROLLER_RUN_ID` from
-   that review. Use a fresh private output directory outside the checkout.
-
-   ```sh
-   out=$(mktemp -d)
-   node infra/security/sign-private-scan.mjs "$APP_SHA" "$APP_RUN_ID" \
-     "$APP_ATTEMPT" "$CONTROLLER_RUN_ID" "$out/status.json"
-   ```
-
-   The [local signer](../infra/security/sign-private-scan.mjs) uses GitHub
-   metadata to verify both master tips, owner access, exact workflow bytes,
-   a fresh first-attempt dispatch, both artifacts and the current application
-   attempt. It reconstructs the expected file digest without downloading
-   either artifact. Only then does it request the local key. It never posts
-   a status. Review `$out/status.json` before relaying it. Expect exactly
+   (30 days). A separate runner checks the current revisions of both master
+   branches, workflow bytes, report ID, run and SHA-256. Its final validation
+   step repeats the strict policy checks, rejects any secret finding and
+   automatically signs a passing result. Only this step receives the key.
+3. As soon as both jobs succeed, download only `signed-scan-status` into an
+   empty local directory. GitHub retains it for one day. Use
+   `gh run download "$CONTROLLER_RUN_ID" -R lhsalas/pto-calendar-images --name signed-scan-status`
+   from that directory. Review `status.json` before relaying it during the
+   application's wait. Expect exactly
    `state` (success), `context` (`pto-private-arm64/<run>/<attempt>`),
    `target_url` (the private report artifact), and `description` (version,
    timestamp, finding count and signature). These four fields become public.
    Never attach reports or logs. From an authorized operator account, submit
    that file as a [commit status](https://docs.github.com/en/rest/commits/statuses#create-a-commit-status)
    for the exact application SHA. For example, after separate approval,
-   run `gh api --method POST "repos/lhsalas/pto-calendar/statuses/$APP_SHA" --input "$out/status.json"`.
+   run `gh api --method POST "repos/lhsalas/pto-calendar/statuses/$APP_SHA" --input status.json`.
 4. Check the **Security scan** job on that same attempt. CI verifies the
    signature over the run, attempt, event, ref, workflow, SHA, inventory,
    policy, Linux ARM64 platform, report URL, count and time. A missing or
@@ -139,9 +123,9 @@ the owner must coordinate a fresh scan during the application's roughly
 
 Weekly reports verify their own receipt and show aggregate image counts only.
 Review individual findings privately. If the controller or key is compromised,
-stop accepting results, disable the workflow and replace the pinned key under
+stop accepting results, remove its secret and replace the pinned key under
 review. On return to compliant official images, remove private pins and the
-key together, verify the direct scan and retire the local key and workflow.
+key together, verify the direct scan and retire the signing secret and workflow.
 Keep the separate deployment credential through the last private rollback window.
 
 ## Scan and review

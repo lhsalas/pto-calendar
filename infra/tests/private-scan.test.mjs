@@ -10,6 +10,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,12 +21,12 @@ import {
   controllerRequest,
   github,
   inventoryHash,
+  publicKey as reviewedPin,
   signedStatus,
   verifiedCount,
   verifyScan,
   waitForScan,
 } from '../security/private-scan.mjs';
-import { reviewScan } from '../security/sign-private-scan.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('ed25519', {
   publicKeyEncoding: { type: 'spki', format: 'pem' },
@@ -49,6 +50,7 @@ const controller = {
   GITHUB_REPOSITORY: `${app}-images`,
   GITHUB_REPOSITORY_ID: '1498766540',
   GITHUB_ACTOR_ID: '26900968',
+  GITHUB_TRIGGERING_ACTOR: 'lhsalas',
   GITHUB_REF: 'refs/heads/master',
   GITHUB_EVENT_NAME: 'workflow_dispatch',
   GITHUB_RUN_ATTEMPT: '1',
@@ -56,7 +58,6 @@ const controller = {
   APP_RUN_ID: '595',
   APP_ATTEMPT: '2',
   GITHUB_RUN_ID: '878',
-  GITHUB_SHA: 'c'.repeat(40),
 };
 const run = {
   repository: { id: 1281882910 },
@@ -65,7 +66,6 @@ const run = {
   workflow_id: 303070139,
   id: 595,
   run_attempt: 2,
-  run_started_at: '2027-01-15T07:58:00Z',
   status: 'in_progress',
   conclusion: null,
   head_sha: sha,
@@ -108,6 +108,7 @@ test('the controller accepts only the approved master SHA and a matching active 
     { GITHUB_REF: ref },
     { GITHUB_EVENT_NAME: 'push' },
     { GITHUB_ACTOR_ID: '123' },
+    { GITHUB_TRIGGERING_ACTOR: 'other' },
     { GITHUB_RUN_ATTEMPT: '2' },
     { APP_SHA: '0'.repeat(40) },
   ]) {
@@ -285,6 +286,7 @@ function fixture(t) {
     `
     import assert from 'node:assert/strict';
     globalThis.fetch=async(url,options)=>{
+      assert.equal(process.env.SCAN_SIGNING_KEY,undefined);
       const privateJob=process.env.GITHUB_REPOSITORY.endsWith('-images');
       assert.equal(url,'https://api.github.com/repos/${app}/'+(privateJob?
         'actions/runs/595/attempts/2':'commits/${sha}/statuses?per_page=100'));
@@ -313,6 +315,10 @@ function fixture(t) {
     );
   return { dir, get, put, exec };
 }
+
+test('the repository ships a single canonical Ed25519 public key', () => {
+  assert.equal(createPublicKey(reviewedPin()).asymmetricKeyType, 'ed25519');
+});
 
 test('check-key verifies only the Ed25519 pair offline and cannot create a receipt', (t) => {
   const f = fixture(t);
@@ -390,111 +396,62 @@ function scan(f) {
   return reports;
 }
 
-function privateResult(t) {
+function workflowStep(name) {
+  const step = workflow('private-image-scan')
+    .split(`      - name: ${name}\n`)[1]
+    .split('\n      - ')[0];
+  return step.split('        run: |\n')[1].replace(/^          /gm, '');
+}
+
+test('controller scans exact pins, re-evaluates the retained evidence, and release CI stores only the signed result', (t) => {
   const f = fixture(t);
   const preflight = f.exec('private-scan', controller, ['preflight']);
   assert.equal(preflight.status, 0, preflight.stderr);
   const reports = scan(f);
-  const validated = f.exec(
-    'private-scan',
-    { ...controller, IMAGE_SCAN_OUTPUT: reports, REPORT_ID: '233', REPORT_DIGEST: 'd'.repeat(64) },
-    ['verify'],
-  );
-  assert.equal(validated.status, 0, validated.stderr);
-  assert.ok(!readdirSync(f.dir).includes('status.json'));
-  const evidence = readFileSync(join(f.dir, 'verified-arm64-4.json'));
-  const repo = 'repos/' + controller.GITHUB_REPOSITORY;
-  const identity = { id: 26900968, login: 'lhsalas' };
-  const controllerRepo = {
-    id: 1498766540,
-    full_name: controller.GITHUB_REPOSITORY,
-    private: true,
-    owner: identity,
-    default_branch: 'master',
-  };
-  const source = Buffer.from('reviewed workflow');
-  const revision = controller.GITHUB_SHA;
-  const path = '.github/workflows/private-image-scan.yml';
-  const job = {
-    id: 878,
-    actor: identity,
-    triggering_actor: identity,
-    repository: controllerRepo,
-    head_repository: controllerRepo,
-    path,
-    head_branch: 'master',
-    head_sha: revision,
-    event: 'workflow_dispatch',
-    run_attempt: 1,
-    status: 'completed',
-    conclusion: 'success',
-    run_started_at: new Date((now - 60) * 1000).toISOString(),
-  };
-  const data = {
-    id: 878,
-    repository_id: 1498766540,
-    head_repository_id: 1498766540,
-    head_branch: 'master',
-    head_sha: revision,
-  };
-  const reportsRecord = {
-    id: 233,
-    name: 'private-arm64-reports',
-    digest: 'sha256:' + 'd'.repeat(64),
-    expired: false,
-    workflow_run: data,
-  };
-  const proofRecord = {
-    id: 234,
-    name: 'verified-arm64-4.json',
-    expired: false,
-    workflow_run: data,
-    digest: 'sha256:' + createHash('sha256').update(evidence).digest('hex'),
-    size_in_bytes: evidence.length,
-  };
-  const rows = {
-    user: identity,
-    [repo]: controllerRepo,
-    [repo + '/collaborators?per_page=2']: [identity],
-    [repo + '/actions/runs/878']: job,
-    [repo + '/branches/master']: { commit: { sha: revision } },
-    [repo + '/contents/' + path + '?ref=' + revision]: {
-      type: 'file',
-      encoding: 'base64',
-      content: source.toString('base64'),
-    },
-    [repo + '/actions/runs/878/artifacts']: {
-      total_count: 2,
-      artifacts: [reportsRecord, proofRecord],
-    },
-    ['repos/' + app + '/branches/master']: { commit: { sha } },
-    ['repos/' + app + '/actions/runs/595']: run,
-  };
-  const review = (overrides = {}) =>
-    reviewScan(
-      [sha, '595', '2', '878'],
-      hash,
-      source,
-      (endpoint) => {
-        assert.ok(Object.hasOwn(rows, endpoint), 'unapproved endpoint or report download');
-        return overrides[endpoint] ?? rows[endpoint];
+  const step = workflowStep('Re-evaluate retained reports and sign one attempt');
+  const sign = (key, response = run) =>
+    spawnSync('bash', ['-c', step], {
+      cwd: f.dir,
+      env: {
+        ...controller,
+        PATH: process.env.PATH,
+        RUNNER_TEMP: f.dir,
+        NODE_OPTIONS: '--import=./github.mjs',
+        RUN_READ_TOKEN: 'controller-read',
+        RESPONSE: JSON.stringify(response),
+        IMAGE_SCAN_OUTPUT: reports,
+        REPORT_ID: '233',
+        SCAN_SIGNING_KEY: key,
       },
-      now * 1000,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+  const wrongKey = generateKeyPairSync('ed25519').privateKey.export({
+    format: 'pem',
+    type: 'pkcs8',
+  });
+  for (const [key, response, reason] of [
+    ['', run, /invalid private scan signing key/],
+    ['invalid-test-material', run, /invalid private scan signing key/],
+    [wrongKey, run, /does not match the reviewed public key/],
+    [privateKey, { ...run, status: 'completed' }, /in_progress/],
+  ]) {
+    const result = sign(key, response);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, reason);
+    assert.doesNotMatch(
+      result.stderr + result.stdout,
+      /BEGIN |invalid-test-material|controller-read/,
     );
-  return { f, review, rows, repo, job, reportsRecord, proofRecord };
-}
-
-test('controller verifies but cannot sign, owner verifies metadata and release CI stores only the signed result', (t) => {
-  const { f, review } = privateResult(t);
-  const result = review();
-  assert.deepEqual(result, { request, scanRun: '878', report: '233', count: 4 });
-  const status = signedStatus(
-    result.request,
-    result.scanRun,
-    result.report,
-    result.count,
-    privateKey,
-  );
+    assert.ok(!readdirSync(f.dir).includes('status.json'));
+  }
+  const signed = sign(privateKey);
+  assert.equal(signed.status, 0, signed.stderr);
+  assert.equal(signed.stdout + signed.stderr, '');
+  assert.equal(statSync(join(f.dir, 'status.json')).mode & 0o777, 0o600);
+  const status = f.get('status.json');
+  assert.match(sign(privateKey).stderr, /EEXIST/);
+  assert.deepEqual(f.get('status.json'), status);
   assert.equal(verifiedCount(request, status, publicKey), 4);
   assert.deepEqual(Object.keys(status).sort(), ['context', 'description', 'state', 'target_url']);
   const release = f.exec('scan-production-images', {
@@ -532,85 +489,6 @@ test('controller verifies but cannot sign, owner verifies metadata and release C
   assert.match(noConfig.stderr, /controller credentials required/);
 });
 
-test('local verification rejects unreviewed sources, other accounts, replays and changed artifacts', (t) => {
-  const { review, repo, job, reportsRecord, proofRecord } = privateResult(t);
-  const endpoint = repo + '/actions/runs/878';
-  const artifactList = (first, second) => ({
-    [endpoint + '/artifacts']: { total_count: 2, artifacts: [first, second] },
-  });
-  assert.deepEqual(review(artifactList(proofRecord, reportsRecord)), review());
-  for (const change of [
-    { event: 'push' },
-    { run_attempt: 2 },
-    { id: 879 },
-    { actor: { id: 0 } },
-    { triggering_actor: { id: 1 } },
-    { repository: { id: 1 } },
-    { head_repository: { id: 1 } },
-    { path: 'other.yml' },
-    { head_branch: 'feature' },
-    { head_sha: sha },
-    { conclusion: 'failure' },
-    { status: 'in_progress' },
-    { run_started_at: 'invalid' },
-    { run_started_at: new Date((now - 1201) * 1000).toISOString() },
-    { run_started_at: new Date((now - 61 * 2) * 1000).toISOString() },
-    { run_started_at: new Date((now + 61) * 1000).toISOString() },
-  ])
-    assert.throws(() => review({ [endpoint]: { ...job, ...change } }), assert.AssertionError);
-  const appEndpoint = 'repos/' + app + '/actions/runs/595';
-  for (const change of [
-    { user: { login: 'lhsalas', id: 1 } },
-    { [repo]: { ...job.repository, private: false } },
-    { [repo + '/collaborators?per_page=2']: [job.actor, { id: 1 }] },
-    { ['repos/' + app + '/branches/master']: { commit: { sha: controller.GITHUB_SHA } } },
-    { [appEndpoint]: { ...run, run_attempt: 3 } },
-    { [appEndpoint]: { ...run, status: 'completed' } },
-    { [appEndpoint]: { ...run, head_branch: 'master' } },
-    {
-      [repo + '/contents/' + job.path + '?ref=' + job.head_sha]: {
-        type: 'file',
-        encoding: 'base64',
-        content: 'YQ==',
-      },
-    },
-    { [endpoint + '/artifacts']: { total_count: 0, artifacts: [] } },
-    artifactList({ ...reportsRecord, id: 234 }, proofRecord),
-    artifactList({ ...reportsRecord, id: 333 }, proofRecord),
-    artifactList({ ...reportsRecord, digest: 'sha256:' + 'f'.repeat(64) }, proofRecord),
-    artifactList({ ...reportsRecord, expired: true }, proofRecord),
-    artifactList(reportsRecord, {
-      ...proofRecord,
-      workflow_run: { ...proofRecord.workflow_run, id: 1 },
-    }),
-    artifactList(reportsRecord, { ...proofRecord, name: 'verified-arm64-5.json' }),
-    artifactList(reportsRecord, { ...proofRecord, size_in_bytes: 10 }),
-    artifactList(reportsRecord, { ...proofRecord, digest: 'sha256:' + '1'.repeat(64) }),
-  ])
-    assert.throws(() => review(change), assert.AssertionError);
-});
-
-test('the local signer refuses Actions before accessing the keyring', (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'signer-output-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const result = spawnSync(
-    process.execPath,
-    [
-      new URL('../security/sign-private-scan.mjs', import.meta.url).pathname,
-      sha,
-      '595',
-      '2',
-      '878',
-      join(root, 'status.json'),
-    ],
-    { env: { GITHUB_ACTIONS: 'true' }, encoding: 'utf8' },
-  );
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /No scan signed/);
-  assert.equal(result.stdout, '');
-  assert.deepEqual(readdirSync(root), []);
-});
-
 test('even a passing summary cannot hide changed reports, secrets or incomplete coverage', (t) => {
   const f = fixture(t);
   const reports = scan(f);
@@ -619,6 +497,14 @@ test('even a passing summary cannot hide changed reports, secrets or incomplete 
   const summary = f.get('reports/summary.json');
   f.put('reports/summary.json', { ...summary, passedPolicy: false });
   assert.throws(check);
+  const failed = f.exec(
+    'private-scan',
+    { ...controller, IMAGE_SCAN_OUTPUT: reports, REPORT_ID: '233' },
+    ['sign'],
+    privateKey,
+  );
+  assert.equal(failed.status, 1);
+  assert.ok(!readdirSync(f.dir).includes('status.json'));
   f.put('reports/summary.json', summary);
   const original = f.get('reports/02-raw.json');
   for (const [mutate, expected] of [
@@ -704,6 +590,103 @@ test('weekly CLI verifies its own receipt and shows only aggregate private count
 const workflow = (name) =>
   readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
 
+test('the signing job checks live master revisions, workflow bytes and same-run artifact metadata before using a key', (t) => {
+  const f = fixture(t);
+  const step = workflowStep('Recheck both master revisions and the private report identity');
+  const source = workflow('private-image-scan');
+  mkdirSync(join(f.dir, '.github/workflows'), { recursive: true });
+  f.put('.github/workflows/private-image-scan.yml', source);
+  const commands = `
+  git() {
+    case "$*" in
+      'rev-parse HEAD') echo "$CHECKOUT" ;;
+      'ls-remote --exit-code https://github.com/lhsalas/pto-calendar.git refs/heads/master') printf '%s\\trefs/heads/master\\n' "$APP_HEAD" ;;
+      *) exit 1 ;;
+    esac
+  }
+  gh() {
+    local repo=repos/lhsalas/pto-calendar-images
+    case "$*" in
+      "api $repo") echo "$REPO" ;;
+      "api $repo/branches/master --jq .commit.sha") echo "$CONTROLLER_HEAD" ;;
+      "api $repo/contents/.github/workflows/private-image-scan.yml?ref=$GITHUB_SHA --jq .content") echo "$SOURCE" ;;
+      "api $repo/actions/artifacts/233") echo "$ARTIFACT" ;;
+      *) exit 1 ;;
+    esac
+  }
+  `;
+  const repo = {
+    id: 1498766540,
+    owner: { id: 26900968 },
+    private: true,
+    full_name: controller.GITHUB_REPOSITORY,
+    default_branch: 'master',
+  };
+  const head = 'c'.repeat(40);
+  const digest = 'd'.repeat(64);
+  const origin = {
+    id: 878,
+    repository_id: repo.id,
+    head_repository_id: repo.id,
+    head_branch: 'master',
+    head_sha: head,
+  };
+  const artifact = {
+    id: 233,
+    name: 'private-arm64-reports',
+    expired: false,
+    digest: 'sha256:' + digest,
+    workflow_run: origin,
+  };
+  const check = (changes = {}) =>
+    spawnSync('bash', ['-c', commands + step], {
+      cwd: f.dir,
+      encoding: 'utf8',
+      timeout: 5000,
+      env: {
+        ...controller,
+        PATH: process.env.PATH,
+        GITHUB_SHA: head,
+        REPORT_ID: '233',
+        REPORT_DIGEST: digest,
+        REPO: JSON.stringify(repo),
+        APP_HEAD: sha,
+        CHECKOUT: sha,
+        CONTROLLER_HEAD: head,
+        SOURCE: Buffer.from(source).toString('base64'),
+        ARTIFACT: JSON.stringify(artifact),
+        ...changes,
+      },
+    });
+  const result = check();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(check({ REPORT_DIGEST: artifact.digest }).status, 0);
+  for (const changes of [
+    { REPORT_ID: '233/other' },
+    { REPORT_DIGEST: 'unknown' },
+    { CHECKOUT: head },
+    { APP_HEAD: head },
+    { CONTROLLER_HEAD: sha },
+    { SOURCE: Buffer.from('different').toString('base64') },
+    { REPO: JSON.stringify({ ...repo, private: false }) },
+    { REPO: JSON.stringify({ ...repo, owner: { id: 1 } }) },
+    ...[
+      { id: 1 },
+      { name: 'other' },
+      { expired: true },
+      { digest: 'sha256:' + 'e'.repeat(64) },
+      ...[
+        { id: 1 },
+        { repository_id: 1 },
+        { head_repository_id: 1 },
+        { head_branch: 'other' },
+        { head_sha: sha },
+      ].map((change) => ({ workflow_run: { ...origin, ...change } })),
+    ].map((change) => ({ ARTIFACT: JSON.stringify({ ...artifact, ...change }) })),
+  ])
+    assert.notEqual(check(changes).status, 0, JSON.stringify(changes));
+});
+
 test('the private scanner needs no additional actions and checks the pinned Trivy archive before extraction', () => {
   const job = workflow('private-image-scan');
   const approved = new Set(
@@ -725,18 +708,18 @@ test('the private scanner needs no additional actions and checks the pinned Triv
   assert.ok(collect.includes('TRIVY_BIN: ${{ runner.temp }}/trivy-bin/trivy'));
 });
 
-test('only the private scanner has package reads and neither runner holds a signing key', () => {
+test('only the private scanner has package reads, only the separate signer has a key', () => {
   const privateJob = workflow('private-image-scan');
   assert.deepEqual(privateJob.split('permissions: {}')[0].match(/^  \w+:/gm), [
     '  workflow_dispatch:',
   ]);
   assert.doesNotMatch(
     privateJob,
-    /: write|GHCR_PULL_TOKEN|OCI_|docker push|deploy\.sh|continue-on-error|environment:|secrets\.|secret-tool|SIGNING_KEY|sign-private-scan/,
+    /: write|GHCR_PULL_TOKEN|OCI_|docker push|deploy\.sh|continue-on-error|environment:/,
   );
   for (const [, action] of privateJob.matchAll(/uses: ([^\s]+)/g))
     assert.match(action, /@[a-f0-9]{40}$/);
-  const [scanner, verifier] = privateJob.split('\n  verify:\n');
+  const [scanner, signer] = privateJob.split('\n  attest:\n');
   assert.match(scanner, /github\.repository_id == '1498766540'/);
   assert.match(scanner, /github\.actor_id == '26900968'/);
   assert.match(scanner, /github\.event\.repository\.private == true/);
@@ -744,22 +727,37 @@ test('only the private scanner has package reads and neither runner holds a sign
   assert.match(scanner, /packages: read/);
   assert.match(scanner, /GHCR_TOKEN: \$\{\{ github\.token \}\}/);
   assert.doesNotMatch(scanner, /secrets\./);
-  assert.match(verifier, /needs\.scan\.result == 'success'/);
+  assert.match(signer, /needs\.scan\.result == 'success'/);
   for (const guard of [
     "github.repository == 'lhsalas/pto-calendar-images'",
     "github.actor_id == '26900968'",
+    "github.triggering_actor == 'lhsalas'",
+    "github.repository_id == '1498766540'",
+    'github.event.repository.private == true',
     "github.ref == 'refs/heads/master'",
     "github.event_name == 'workflow_dispatch'",
     "github.run_attempt == '1'",
   ]) {
-    assert.ok(scanner.includes(guard) && verifier.includes(guard));
+    assert.ok(scanner.includes(guard) && signer.includes(guard));
   }
-  assert.match(verifier, /artifact-ids: \$\{\{ needs\.scan\.outputs\.report-id \}\}/);
-  assert.match(verifier, /digest-mismatch: error/);
-  assert.match(verifier, /REPORT_DIGEST: \$\{\{ needs\.scan\.outputs\.report-digest \}\}/);
-  assert.match(verifier, /private-scan\.mjs verify/);
-  assert.match(verifier, /archive: false\s+path: .*\/verified-arm64-\*\.json/);
-  assert.doesNotMatch(verifier, /packages:|GHCR_TOKEN/);
+  assert.match(signer, /artifact-ids: \$\{\{ needs\.scan\.outputs\.report-id \}\}/);
+  assert.match(scanner, /report-digest: \$\{\{ steps\.reports\.outputs\.artifact-digest \}\}/);
+  assert.match(signer, /REPORT_DIGEST: \$\{\{ needs\.scan\.outputs\.report-digest \}\}/);
+  assert.match(signer, /digest-mismatch: error/);
+  assert.deepEqual(privateJob.match(/secrets\.\w+/g), ['secrets.PRIVATE_SCAN_SIGNING_KEY']);
+  const recheck = signer.indexOf('Recheck both master');
+  const download = signer.indexOf('uses: actions/download-artifact@');
+  const signing = signer.indexOf('Re-evaluate retained reports');
+  assert.ok(recheck >= 0 && recheck < download && download < signing);
+  assert.match(
+    signer.slice(signing).split('\n      - ')[0],
+    /SCAN_SIGNING_KEY: \$\{\{ secrets\.PRIVATE_SCAN_SIGNING_KEY \}\}/,
+  );
+  assert.match(
+    signer,
+    /name: signed-scan-status\s+path: .*\/status\.json\s+if-no-files-found: error\s+retention-days: 1\b/,
+  );
+  assert.doesNotMatch(signer, /packages:|GHCR_TOKEN|secret-tool|sign-private-scan/);
   for (const job of [
     workflow('ci').split('\n  security:\n')[1].split('\n  e2e:\n')[0],
     workflow('weekly-security-report').split('\n  scan-status:\n')[0],
