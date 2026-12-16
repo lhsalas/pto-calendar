@@ -86,7 +86,9 @@ node_version=$(cat "$repo/.nvmrc")
 [[ $node_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 download "https://raw.githubusercontent.com/nodejs/node/v$node_version/LICENSE" node/LICENSE \
   8e603aa87c70d36e497004f0dec63111511cb61b7d65ace12e10ea791599286c
-download https://raw.githubusercontent.com/nodejs/llhttp/release/v9.3.1/LICENSE-MIT llhttp.LICENSE \
+# Pin the commit for the upstream release/v9.3.1 tag. The slash in the tag
+# makes the raw file URL ambiguous.
+download https://raw.githubusercontent.com/nodejs/llhttp/4fce8cac9433aa4728428bb3b26880d32ad05c88/LICENSE-MIT llhttp.LICENSE \
   ebca854e0134cd256d673627c20499f42577eb74bacf08b9f25b626a73c91277
 download https://raw.githubusercontent.com/tabler/tabler-icons/v3.34.1/LICENSE tabler.LICENSE \
   d5a3f948ae5cb95bfc4d2f767ef2bf6a778815b0ddb2d1c48037744cf636518e
