@@ -2,7 +2,7 @@
 // result crosses into the public repository. Commit statuses are transport,
 // never the authority for a pass.
 import assert from 'node:assert/strict';
-import { createHash, createPublicKey, sign, verify } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -24,7 +24,22 @@ const releases = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const keyPath = new URL('./private-scan.pub', import.meta.url);
 const policyPath = new URL('./image-risk-acceptances.json', import.meta.url);
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
-const publicKey = () => readFileSync(keyPath, 'utf8');
+function publicKey() {
+  const pem = readFileSync(keyPath, 'utf8');
+  const key = createPublicKey(pem);
+  assert.equal(key.asymmetricKeyType, 'ed25519');
+  // createPublicKey also accepts private PEM. Require exactly one public SPKI.
+  assert.ok(key.export({ format: 'pem', type: 'spki' }) === pem, 'expected canonical public key');
+  return pem;
+}
+
+function signingKey(input) {
+  const key = createPrivateKey(input);
+  assert.equal(key.asymmetricKeyType, 'ed25519');
+  const derived = createPublicKey(key).export({ format: 'pem', type: 'spki' });
+  assert.ok(derived === publicKey(), 'signing key does not match the reviewed public key');
+  return key;
+}
 const clock = () => Math.floor(Date.now() / 1000);
 const markerDigests = new Set([
   'bc44a969d60e5ed9a6d4403ac6598ff70ba890038ca3eb0fe7193625f009682c',
@@ -297,19 +312,35 @@ export function weeklyCount(images, policy, receipt) {
   return verifiedCount(r, receipt, publicKey());
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+async function main() {
+  assert.equal(process.argv.length, 3);
+  if (process.argv[2] === 'check-key') {
+    // Offline pairing check. No GitHub credentials, image inventory or receipt.
+    const key = signingKey(readFileSync(0));
+    const spki = createPublicKey(key).export({ format: 'der', type: 'spki' });
+    console.log(`Ed25519 SPKI SHA-256 ${createHash('sha256').update(spki).digest('hex')}`);
+    return;
+  }
+  assert.ok(['preflight', 'sign'].includes(process.argv[2]));
   const env = process.env;
   const images = productionImages();
   const policy = readJson(policyPath);
   const inventory = inventoryHash(images, policy);
   const r = await activeRequest(env, inventory);
   if (process.argv[2] === 'preflight') {
-    assert.equal(createPublicKey(publicKey()).asymmetricKeyType, 'ed25519');
+    publicKey();
   } else {
-    assert.equal(process.argv[2], 'sign');
     const count = verifyScan(env.IMAGE_SCAN_OUTPUT, images, policy);
-    const status = signedStatus(r, env.GITHUB_RUN_ID, env.REPORT_ID, count, env.SCAN_SIGNING_KEY);
+    const status = signedStatus(
+      r,
+      env.GITHUB_RUN_ID,
+      env.REPORT_ID,
+      count,
+      signingKey(env.SCAN_SIGNING_KEY),
+    );
     verifiedCount(r, status, publicKey());
     writeFileSync(join(env.RUNNER_TEMP, 'status.json'), JSON.stringify(status), { flag: 'wx' });
   }
 }
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

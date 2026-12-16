@@ -63,12 +63,29 @@ jobs:
         env:
           RUN_READ_TOKEN: ${{ github.token }}
         run: node infra/security/private-scan.mjs preflight
-      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
-        with:
-          version: v0.76.2
+      # Keep the controller's four-action allowlist. The hosted runner is
+      # AMD64 even though Trivy pulls Linux ARM64 images by digest.
+      - name: Install checksum-verified Trivy 0.76.2
+        timeout-minutes: 5
+        shell: bash
+        env:
+          TRIVY_ASSET: trivy_0.76.2_Linux-64bit.tar.gz
+          TRIVY_SHA: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/trivy-bin"
+          cd "$RUNNER_TEMP/trivy-bin"
+          curl --fail --silent --show-error --location --proto '=https' \
+            --proto-redir '=https' --max-time 90 --retry 3 \
+            "https://github.com/aquasecurity/trivy/releases/download/v0.76.2/$TRIVY_ASSET" -o "$TRIVY_ASSET"
+          printf '%s  %s\n' "$TRIVY_SHA" "$TRIVY_ASSET" | sha256sum --check --strict
+          tar -xzf "$TRIVY_ASSET" -- trivy
+          rm -- "$TRIVY_ASSET"
       - name: Collect ARM64 Trivy evidence
         id: collect
         env:
+          TRIVY_BIN: ${{ runner.temp }}/trivy-bin/trivy
           GHCR_TOKEN: ${{ github.token }}
         run: bash infra/security/scan-private.sh
       - name: Recheck visibility before retaining even failed scans

@@ -53,6 +53,14 @@ application package grant, deployment credential or cross-repository write
 token. It can run only in `lhsalas/pto-calendar-images`. Using this path
 requires a separate decision on temporary image adoption and #247.
 
+Restrict controller access to the owner. Before changing the workflow,
+verify read-only default job permissions, disabled fork workflows, no
+workflow sharing and a 30-day limit on new logs and artifacts. Require
+full commit SHAs and allow only the reviewed checkout, setup-node,
+upload-artifact and download-artifact revisions. The scanner downloads
+the Trivy archive for its AMD64 runner and checks the SHA-256 used by
+the native image proof before extracting it. It scans ARM64 images.
+
 Before activation, review the private controller's readers, writers, branch
 protections and installed workflow. Keep the controller private. Install the
 identical workflow from reviewed application `master`. Provision a dedicated
@@ -63,6 +71,15 @@ inventory. Review changes to that key like changes to the release gate.
 No key ships in this draft. The current design expects exactly the two
 reserved private runtime families and public Nginx and PostgreSQL. Review
 any additional builder inputs separately before adoption.
+
+To check a signing key on a trusted machine without generating a scan result,
+run `node infra/security/private-scan.mjs check-key` from the reviewed
+checkout with the PKCS#8 PEM on standard input. Feed it directly from the
+key store. Keep shell tracing off and never put the key in a command argument
+or a repository file. The command compares the derived public key to the
+canonical Ed25519 SPKI PEM and prints only its SHA-256 fingerprint over DER.
+It does not fetch a run, evaluate an image, write a receipt or post a status.
+This pairing check alone cannot qualify a release.
 
 For each future master push, release tag or scheduled scan with private pins,
 the owner must coordinate a fresh scan during the application's roughly

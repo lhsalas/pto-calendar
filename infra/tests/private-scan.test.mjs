@@ -2,7 +2,7 @@
 // or a real signing key. The app fixture never receives the scanner's inputs.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync } from 'node:crypto';
 import {
   copyFileSync,
   mkdirSync,
@@ -290,13 +290,14 @@ function fixture(t) {
     };
   `,
   );
-  const exec = (script, env, args = []) =>
+  const exec = (script, env, args = [], input) =>
     spawnSync(
       process.execPath,
       ['--import', './github.mjs', `infra/security/${script}.mjs`, ...args],
       {
         cwd: dir,
         encoding: 'utf8',
+        input,
         timeout: 10000,
         env: {
           PATH: process.env.PATH,
@@ -309,6 +310,39 @@ function fixture(t) {
     );
   return { dir, get, put, exec };
 }
+
+test('check-key verifies only the Ed25519 pair offline and cannot create a receipt', (t) => {
+  const f = fixture(t);
+  // A key can be configured before any private pin or application run exists.
+  rmSync(join(f.dir, 'backend/Dockerfile'));
+  const check = (key) => f.exec('private-scan', { RUN_READ_TOKEN: '' }, ['check-key'], key);
+  const spki = createPublicKey(publicKey).export({ format: 'der', type: 'spki' });
+  const fingerprint = createHash('sha256').update(spki).digest('hex');
+  const paired = check(privateKey);
+  assert.equal(paired.status, 0, paired.stderr);
+  assert.equal(paired.stdout, `Ed25519 SPKI SHA-256 ${fingerprint}\n`);
+  assert.equal(paired.stderr, '');
+
+  const other = generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' });
+  const wrongType = generateKeyPairSync('x25519').privateKey.export({
+    format: 'pem',
+    type: 'pkcs8',
+  });
+  for (const key of [other, wrongType, publicKey, '', 'invalid-secret-input']) {
+    const result = check(key);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.doesNotMatch(result.stderr, /BEGIN |invalid-secret-input/);
+  }
+  for (const untrusted of [privateKey, publicKey + publicKey]) {
+    f.put('infra/security/private-scan.pub', untrusted);
+    const result = check(privateKey);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /expected canonical public key/);
+    assert.doesNotMatch(result.stderr, /BEGIN /);
+  }
+  assert.ok(!readdirSync(f.dir).includes('status.json'));
+});
 
 function scan(f) {
   f.put(
@@ -492,9 +526,31 @@ test('weekly CLI verifies its own receipt and shows only aggregate private count
   assert.doesNotMatch(issue, /private-caddy|private-node|artifacts\/44|sha256:/);
 });
 
+const workflow = (name) =>
+  readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
+
+test('the private scanner needs no additional actions and checks the pinned Trivy archive before extraction', () => {
+  const job = workflow('private-image-scan');
+  const approved = new Set(
+    [...workflow('candidate-publisher').matchAll(/uses: (\S+)/g)].map(([, ref]) => ref),
+  );
+  for (const [, ref] of job.matchAll(/uses: (\S+)/g)) assert.ok(approved.has(ref), ref);
+  const [before, collect] = job.split('      - name: Collect ARM64 Trivy evidence');
+  const install = before.split('      - name: Install checksum-verified Trivy 0.76.2')[1];
+  const [, asset, digest] = workflow('busybox-image-proof').match(
+    /asset: (trivy_0\.76\.2_Linux-64bit\.tar\.gz)\s+sha256: ([a-f0-9]{64})/,
+  );
+  assert.ok(install.includes(`TRIVY_ASSET: ${asset}\n`));
+  assert.ok(install.includes(`TRIVY_SHA: ${digest}\n`));
+  assert.match(
+    install,
+    /set -euo pipefail[\s\S]*sha256sum --check --strict\s+tar -xzf "\$TRIVY_ASSET" -- trivy/,
+  );
+  assert.doesNotMatch(install, /github\.token|secrets\./);
+  assert.ok(collect.includes('TRIVY_BIN: ${{ runner.temp }}/trivy-bin/trivy'));
+});
+
 test('only the private scanner has package reads, only the separate signer has a key', () => {
-  const workflow = (name) =>
-    readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
   const privateJob = workflow('private-image-scan');
   assert.deepEqual(privateJob.split('permissions: {}')[0].match(/^  \w+:/gm), [
     '  workflow_dispatch:',

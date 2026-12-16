@@ -1109,7 +1109,11 @@ weekly report independently verify a fresh, signed result for their own attempt.
 Run `node --test infra/tests/private-scan.test.mjs` for the offline two-repository
 fixture. It uses temporary keys and simulated Trivy and GitHub responses. It
 checks changed evidence, stale or forged signatures, missing credentials, strict
-inventory coverage, credential isolation and public report redaction. Live
+inventory coverage, credential isolation and public report redaction. It also
+checks that the scanner uses only the publisher's approved action revisions
+and the native AMD64 proof's Trivy archive checksum. The offline key check
+rejects mismatched keys, malformed input, incorrect algorithms and private
+or multiple keys in the public pin without creating a scan result. Live
 registry access and the operator relay still require a separate rehearsal.
 
 [Candidate verification](../infra/runtime-base-images/candidates/README.md)
