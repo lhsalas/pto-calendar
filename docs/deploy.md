@@ -74,7 +74,9 @@ Before adopting private images, verify each item below.
 - Follow the [private controller scan](image-risk-acceptance.md#private-controller-scan)
   procedure for each new release attempt. Trivy uses the private workflow's
   read-only job token. Keep `GHCR_PULL_TOKEN` exclusive to the protected
-  deployment and marker check. Public CI receives only a signed result.
+  deployment and marker check. The same owner signs on the trusted
+  workstation using a separate local key. Public CI receives only the
+  signed result.
 - On a clean host, verify fresh pulls by digest for the target and rollback
   versions before touching running services. Confirm the ARM64 build, Caddy
   pull and migrations work with the deployment identity. Verify anonymous

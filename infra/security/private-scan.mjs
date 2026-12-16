@@ -10,10 +10,10 @@ import { fileURLToPath } from 'node:url';
 import { evaluateImage, validatePolicy } from './image-risk-policy.mjs';
 import { productionImages } from './production-images.mjs';
 
-const app = 'lhsalas/pto-calendar';
-const controller = 'lhsalas/pto-calendar-images';
-const appId = 1281882910;
-const controllerId = 1498766540;
+export const app = 'lhsalas/pto-calendar';
+export const controller = 'lhsalas/pto-calendar-images';
+export const appId = 1281882910;
+export const controllerId = 1498766540;
 const workflows = new Map([
   ['.github/workflows/ci.yml', 303070139],
   ['.github/workflows/weekly-security-report.yml', 441607098],
@@ -24,7 +24,7 @@ const releases = /^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 const keyPath = new URL('./private-scan.pub', import.meta.url);
 const policyPath = new URL('./image-risk-acceptances.json', import.meta.url);
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
-function publicKey() {
+export function publicKey() {
   const pem = readFileSync(keyPath, 'utf8');
   const key = createPublicKey(pem);
   assert.equal(key.asymmetricKeyType, 'ed25519');
@@ -33,7 +33,7 @@ function publicKey() {
   return pem;
 }
 
-function signingKey(input) {
+export function signingKey(input) {
   const key = createPrivateKey(input);
   assert.equal(key.asymmetricKeyType, 'ed25519');
   const derived = createPublicKey(key).export({ format: 'pem', type: 'spki' });
@@ -124,6 +124,10 @@ export function controllerRequest(env, inventory, run) {
   assert.equal(env.GITHUB_EVENT_NAME, 'workflow_dispatch');
   assert.equal(env.GITHUB_RUN_ATTEMPT, '1');
   assert.equal(env.GITHUB_ACTOR_ID, '26900968');
+  return applicationRun(env, inventory, run);
+}
+
+export function applicationRun(env, inventory, run) {
   assert.equal(run.repository.id, appId);
   assert.equal(run.head_repository.id, appId);
   assert.equal(run.workflow_id, workflows.get(run.path));
@@ -231,6 +235,18 @@ export function verifyScan(directory, images, policy) {
 }
 
 const context = (r) => `pto-private-arm64/${r.id}/${r.attempt}`;
+
+// Keep the byte representation identical on the fresh verifier and the
+// owner's machine. GitHub reports the digest of the unarchived file.
+export function scanEvidence(r, revision, run, report, digest, count) {
+  assert.match(revision, sha);
+  assert.match(run, positive);
+  assert.match(report, positive);
+  assert.match(digest, /^(?:sha256:)?[a-f0-9]{64}$/);
+  assert.ok(Number.isSafeInteger(count) && count >= 0 && count < 1000000);
+  return JSON.stringify(['verified-arm64-v1', r, revision, run, report, digest.slice(-64), count]);
+}
+
 function message(r, url, time, count) {
   return Buffer.from(JSON.stringify(['pto-image-scan-v1', r, url, time, count, 'pass']));
 }
@@ -321,25 +337,27 @@ async function main() {
     console.log(`Ed25519 SPKI SHA-256 ${createHash('sha256').update(spki).digest('hex')}`);
     return;
   }
-  assert.ok(['preflight', 'sign'].includes(process.argv[2]));
+  assert.ok(['preflight', 'verify'].includes(process.argv[2]));
   const env = process.env;
   const images = productionImages();
   const policy = readJson(policyPath);
   const inventory = inventoryHash(images, policy);
   const r = await activeRequest(env, inventory);
-  if (process.argv[2] === 'preflight') {
-    publicKey();
-  } else {
+  publicKey();
+  if (process.argv[2] === 'verify') {
     const count = verifyScan(env.IMAGE_SCAN_OUTPUT, images, policy);
-    const status = signedStatus(
+    const evidence = scanEvidence(
       r,
+      env.GITHUB_SHA,
       env.GITHUB_RUN_ID,
       env.REPORT_ID,
+      env.REPORT_DIGEST,
       count,
-      signingKey(env.SCAN_SIGNING_KEY),
     );
-    verifiedCount(r, status, publicKey());
-    writeFileSync(join(env.RUNNER_TEMP, 'status.json'), JSON.stringify(status), { flag: 'wx' });
+    writeFileSync(join(env.RUNNER_TEMP, `verified-arm64-${count}.json`), evidence, {
+      flag: 'wx',
+      mode: 0o600,
+    });
   }
 }
 

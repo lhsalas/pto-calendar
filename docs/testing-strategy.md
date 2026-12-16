@@ -1113,7 +1113,10 @@ inventory coverage, credential isolation and public report redaction. It also
 checks that the scanner uses only the publisher's approved action revisions
 and the native AMD64 proof's Trivy archive checksum. The offline key check
 rejects mismatched keys, malformed input, incorrect algorithms and private
-or multiple keys in the public pin without creating a scan result. Live
+or multiple keys in the public pin without creating a scan result. The
+signer tests cover owner identity, changed workflow bytes, stale runs,
+changed report digests and replay across application attempts. No GitHub
+job receives the signing key or downloads reports outside the controller. Live
 registry access and the operator relay still require a separate rehearsal.
 
 [Candidate verification](../infra/runtime-base-images/candidates/README.md)
