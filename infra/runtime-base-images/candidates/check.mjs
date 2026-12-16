@@ -6,9 +6,6 @@ import { archiveFindings, validateCandidateFilesystem } from '../../security/ima
 const alpine = {
   libssl3: '3.5.10-r0',
   libcrypto3: '3.5.10-r0',
-  busybox: '1.37.0-r32',
-  'busybox-binsh': '1.37.0-r32',
-  ssl_client: '1.37.0-r32',
 };
 const required = {
   runtime: { libatomic: '15.2.0-r5', libgcc: '15.2.0-r5', 'libstdc++': '15.2.0-r5' },
@@ -40,7 +37,7 @@ function inventory(result, packages) {
   }
 }
 
-function checkInventory(report, kind, target) {
+function checkInventory(report, kind, target, arch) {
   const { Metadata: metadata, Results: results } = report;
   assert.equal(metadata.OS.Family, 'alpine');
   assert.equal(metadata.OS.Name, '3.24.4');
@@ -51,7 +48,8 @@ function checkInventory(report, kind, target) {
   const os = results.find((r) => r.Type === 'alpine');
   assert.equal(os?.Target, `${target} (alpine 3.24.4)`, 'unexpected OS target');
   assert.equal(os.Packages?.length, kind === 'caddy' ? 32 : 19, 'unexpected OS package count');
-  inventory(os, alpine);
+  const busybox = arch === 'amd64' ? '1.37.0-r34' : '1.37.0-r32';
+  inventory(os, { ...alpine, busybox, 'busybox-binsh': busybox, ssl_client: busybox });
   const node = kind === 'node';
   if (kind === 'caddy') inventory(os, { 'brotli-libs': '1.2.1-r0' });
   if (kind === 'runtime') inventory(os, required.runtime);
@@ -91,7 +89,7 @@ export function checkCandidate({ image, filesystem, merge }, kind, arch, config)
   assert.equal(image.Metadata.ImageID, config, 'wrong archive identity');
   assert.equal(image.Metadata.ImageConfig.architecture, arch, 'wrong native architecture');
   assert.equal(image.Metadata.ImageConfig.os, 'linux');
-  checkInventory(image, kind, `${kind}.tar`);
+  checkInventory(image, kind, `${kind}.tar`, arch);
 
   assert.equal(merge.configShaVerified, true, 'unverified config hash');
   assert.equal(merge.diffIdsVerified, true, 'unverified layer hashes');
@@ -100,7 +98,7 @@ export function checkCandidate({ image, filesystem, merge }, kind, arch, config)
   assert.ok(Number.isSafeInteger(merge.regularFiles) && merge.regularFiles > 0, 'empty scan tree');
   assert.deepEqual(merge.anchors, { etcHosts: true, etcHostname: true }, 'missing inherited files');
   validateCandidateFilesystem(filesystem, 'localhost');
-  checkInventory(filesystem, kind, 'localhost');
+  checkInventory(filesystem, kind, 'localhost', arch);
   return warnings;
 }
 

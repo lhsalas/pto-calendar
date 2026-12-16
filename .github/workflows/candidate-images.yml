@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: lhsalas/pto-calendar
-          ref: 37b387f4f2d728e4f54502b92907c3adfbea2b1d
+          ref: 81a8c19944b52a5e9dc545fcab43864321458b99
           path: database-proof
           persist-credentials: false
       - name: Build, scan and exercise the replacement stack on native Linux

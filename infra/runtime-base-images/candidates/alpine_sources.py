@@ -29,24 +29,35 @@ def inventory():
                 or not re.fullmatch(r"[0-9.]+-r[0-9]+", key[1])
                 or not re.fullmatch(r"[a-f0-9]{40}", row["aports"])
                 or not re.fullmatch(r"[a-f0-9]{64}", row["recipe_sha256"])
-                or row["stage"] not in ("base", "update", "both", "build")
+                or row["stage"] not in ("base", "update", "update-x86_64", "update-aarch64", "both", "build")
                 or (row["stage"] == "build") != (row["node"] == row["caddy"] == "-")):
             raise ValueError("invalid Alpine source index")
         seen.add(key)
-    if len(rows) != 27 or sum(r["stage"] == "build" for r in rows) != 4:
+    if len(rows) != 28 or sum(r["stage"] == "build" for r in rows) != 4:
         raise ValueError("incomplete Alpine source index")
     return rows
 
 
-def expected(rows, kind, stage):
+def expected(rows, kind, stage, arch):
+    platform = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
     packages = {}
     for row in rows:
-        if row["stage"] in ("both", stage) and row[kind] != "-":
+        if row["stage"] in ("both", stage, f"{stage}-{platform}") and row[kind] != "-":
             for name in row[kind].split(","):
                 if not name or name in packages:
                     raise ValueError("invalid indexed package")
                 packages[name] = (row["origin"], row["version"], row["aports"])
     return packages
+
+
+def check_staging(rows):
+    # A successful mixed-revision rehearsal must never enable a handoff.
+    for arch in ("amd64", "arm64"):
+        for kind in ("node", "caddy"):
+            packages = expected(rows, kind, "update", arch)
+            for name in ("busybox", "busybox-binsh", "ssl_client"):
+                if packages[name][:2] != ("busybox", "1.37.0-r34"):
+                    raise ValueError(f"staging requires signed BusyBox r34 for {kind} {arch}")
 
 
 def check_image(db, arch, packages):
@@ -185,22 +196,24 @@ def bundle(folder, download, from_git=False):
     if (manifest.is_symlink() or manifest.read_text() != sums
             or {p.name for p in folder.iterdir()} != names | {manifest.name}):
         raise ValueError("unexpected source collection contents")
-    print("Verified 27 Alpine recipes and 25 external inputs")
+    print("Verified 28 Alpine recipes and 25 external inputs")
 
 
 if __name__ == "__main__":
     match sys.argv[1:]:
+        case ["check-staging"]:
+            check_staging(inventory())
         case ["image", kind, arch, base, updated] if kind in ("node", "caddy", "runtime"):
             rows = inventory()
             column = "node" if kind == "runtime" else kind
-            original = expected(rows, column, "base")
+            original = expected(rows, column, "base", arch)
             if kind == "runtime":
                 for name in ("libgcc", "libatomic", "libstdc++"):
                     del original[name]
             check_image(Path(base), arch, original)
-            check_image(Path(updated), arch, expected(rows, column, "update"))
+            check_image(Path(updated), arch, expected(rows, column, "update", arch))
             print(f"Verified {kind} {arch} base and updated Alpine source revisions")
         case ["collect" | "collect-git" | "verify" as mode, path]:
             bundle(Path(path), mode != "verify", from_git=mode == "collect-git")
         case _:
-            sys.exit("Expected collect DIR, collect-git DIR, verify DIR or image KIND ARCH BASE_DB UPDATED_DB")
+            sys.exit("Expected check-staging, collect DIR, collect-git DIR, verify DIR or image KIND ARCH BASE_DB UPDATED_DB")

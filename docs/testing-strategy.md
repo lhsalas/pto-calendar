@@ -1125,9 +1125,12 @@ production digests and operator relay require a separate rehearsal.
 build the proposed Dockerfiles from the npm-free base on both native runners.
 Compare the npm tree to the scanned builder, validate the rendered Compose
 commands and run migrations without npm against the independently verified
-PostgreSQL rebuild. Run `node --test infra/tests/image-adoption.test.mjs`
-for offline checks of index digests, platforms, marker rejection and isolation
-from production. Rehearsal images never count as a passing registry scan.
+PostgreSQL rebuild with krb5-libs 1.22.4-r0. The signed BusyBox rehearsal pins
+are r34 on AMD64 and r32 on ARM64. Staging requires r34 for both platforms.
+Run `node --test infra/tests/image-adoption.test.mjs` for offline checks of
+index digests, platforms, marker rejection and isolation from production.
+The controller verifier checks synthetic raw and converted reports for all
+four rendered images. A live authenticated scan remains a separate gate.
 
 [Candidate verification](../infra/runtime-base-images/candidates/README.md)
 runs on native Linux AMD64 and ARM64 for affected pull requests. It tests

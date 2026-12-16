@@ -14,13 +14,13 @@ SRC = Path(__file__).resolve().parent
 # Reconcile the inventories and review the actual text before changing these.
 DIGESTS = {
     "caddy": {
-        "amd64": "b76cb5d3cc80a61e6ae4c8554492bb731fd28307d905b341cf87b8065ff713f9",
-        "arm64": "9e176c0c084774487349aca7d6d35af156bf29e8450d9ac94951e87a41374408",
+        "amd64": "bde263a3b3caa8e58cb2847f74cacef544473ada14985cce259ab09afdae34ca",
+        "arm64": "e98e33baf0ee1216bd96d26721c80ea79096ac258edcc2088a1a16988220f84a",
     },
-    "node": "986dd2344967133bd483d5f2edfd9143472344e609e85a370a86d42f73c62cd4",
+    "node": "7e118086de2a7f678649e184f9003ef035c96b4cd9b4148bf034544e68004422",
     "runtime": {
-        "amd64": "c3944ae1b61701840ddb05f17c5f920cbcce577a026b1a27725fc91407588d71",
-        "arm64": "bd7eaf63651e6feee44c453b5e7fb26fe0e3504947d2396efd3212bcfea480b3",
+        "amd64": "4138abd4bb3ce3ce9dfb264ea118780acd332c930459eba01d37a006e3de5f5e",
+        "arm64": "7fc9babd6f5aff98fb2d6b5f84727651bb17a027453f745396b769c6229f2020",
     },
 }
 EMBEDDED = "5d68ae63d4a11275842a158c8b32644592d7c0334d27d3db1ea81ce62a417a8f"

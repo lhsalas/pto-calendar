@@ -136,7 +136,17 @@ export function prepare(mode, input, output, base = root) {
   const previous = JSON.parse(files[policyPath]);
   validatePolicy(previous);
   assert.equal(previous.mode, 'strict');
-  const [caddy, nginx, postgres] = productionImages(base);
+  const images = productionImages(base);
+  assert.equal(images.length, 4, 'expected exactly four production image families');
+  function current(prefix) {
+    const matches = images.filter((image) => image.startsWith(prefix + ':'));
+    assert.equal(matches.length, 1, 'expected exactly one ' + prefix);
+    return matches[0];
+  }
+  const caddy = current('caddy');
+  const nginx = current('ghcr.io/lhsalas/pto-calendar-nginx');
+  const postgres = current('ghcr.io/lhsalas/pto-calendar-postgres');
+  current('node');
   let pins;
   if (mode === '--local') {
     // Non-digest local names deliberately cannot pass the release enumerator.

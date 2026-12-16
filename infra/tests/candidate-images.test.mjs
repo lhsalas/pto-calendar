@@ -72,6 +72,21 @@ function inputs(image = fixture(), kind = 'node') {
 }
 const check = (reports) => checkCandidate(reports, 'node', 'arm64', config);
 
+test('BusyBox versions must match the native archive and filesystem', () => {
+  const reports = inputs();
+  reports.image.Metadata.ImageConfig.architecture = 'amd64';
+  const verify = () => checkCandidate(reports, 'node', 'amd64', config);
+  for (const report of [reports.image, reports.filesystem]) {
+    for (const name of ['busybox', 'busybox-binsh', 'ssl_client']) {
+      assert.throws(verify, new RegExp('unexpected ' + name + ' inventory'));
+      report.Results[0].Packages.find((pkg) => pkg.Name === name).Version = '1.37.0-r34';
+    }
+  }
+  verify();
+  reports.image.Metadata.ImageConfig.architecture = 'arm64';
+  assert.throws(() => check(reports), /unexpected busybox inventory/);
+});
+
 test('npm-free runtime requires the GCC libraries and only Alpine in both scans', () => {
   const report = fixture();
   const npm = report.Results.pop();
@@ -383,6 +398,17 @@ test('native Caddy library replacement uses isolated non-root containers before 
   assert.match(probe, /< libraries\.tar/);
   for (const lib of ['libidn2-2.3.8', 'libunistring-1.4.2'])
     assert.ok(probe.includes(`grep -Fx "loaded ${lib}" request`));
+});
+
+test('staging checks both Alpine pins before preparing any handoff', () => {
+  const verify = readFileSync(
+    new URL('../runtime-base-images/candidates/verify.sh', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    verify,
+    /--stage\)\s+bash "\$src\/private-controller\.sh"\s+python3 -I -B "\$src\/alpine_sources\.py" check-staging\s+stage=true/,
+  );
 });
 
 test('only the private controller can transfer approved archives and obtain package write access', () => {

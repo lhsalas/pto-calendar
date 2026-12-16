@@ -43,16 +43,29 @@ class AlpineSourceTests(unittest.TestCase):
     def test_original_and_updated_inventories(self):
         rows = alpine.inventory()
         for kind, size in [("node", 19), ("caddy", 32)]:
-            base = alpine.expected(rows, kind, "base")
-            final = alpine.expected(rows, kind, "update")
+            base = alpine.expected(rows, kind, "base", "arm64")
+            final = alpine.expected(rows, kind, "update", "arm64")
             self.assertEqual(len(base), size)
             self.assertEqual(base.keys(), final.keys())
             self.assertEqual({name for name in base if base[name] != final[name]},
                              {"busybox", "busybox-binsh", "ssl_client", "libcrypto3", "libssl3"})
             self.assertEqual(base["busybox"][1], "1.37.0-r31")
-            self.assertEqual(final["busybox"][1], "1.37.0-r32")
+            amd64 = alpine.expected(rows, kind, "update", "amd64")
+            self.assertEqual(amd64.keys(), final.keys())
+            for name in ("busybox", "busybox-binsh", "ssl_client"):
+                self.assertEqual(final[name][1], "1.37.0-r32")
+                self.assertEqual(amd64[name][1], "1.37.0-r34")
             with self.assertRaisesRegex(ValueError, "invalid indexed package"):
-                alpine.expected(rows + [rows[0]], kind, "base")
+                alpine.expected(rows + [rows[0]], kind, "base", "arm64")
+
+    def test_mixed_revisions_cannot_be_staged(self):
+        rows = alpine.inventory()
+        with self.assertRaisesRegex(ValueError, "staging requires signed BusyBox r34 for node arm64"):
+            alpine.check_staging(rows)
+        # Model a single reviewed update row shared by both native platforms.
+        aligned = [dict(r, stage="update") if r["stage"] == "update-x86_64" else r
+                   for r in rows if r["stage"] != "update-aarch64"]
+        alpine.check_staging(aligned)
 
     def test_apk_revision_and_origin_are_required(self):
         record = "P:ssl_client\nV:1.37.0-r31\nA:aarch64\no:busybox\nc:original\n\n"

@@ -3,9 +3,11 @@ Alpine 3.24 layers
 
 The original layers retain BusyBox 1.37.0-r31 and OpenSSL 3.5.9-r0.
 Signed Alpine updates install busybox, busybox-binsh and ssl_client
-1.37.0-r32, and libcrypto3 and libssl3 3.5.10-r0. Build recipes follow.
+1.37.0-r34 on x86_64 and 1.37.0-r32 on aarch64. Both use libcrypto3
+and libssl3 3.5.10-r0. Build recipes follow.
 https://gitlab.alpinelinux.org/alpine/aports/-/tree/c3ef5d10e6ef6528852c51f0564963e2f8c1be19/main/busybox
 https://gitlab.alpinelinux.org/alpine/aports/-/tree/b52cea3aa8201f39769a614bd1a3d422eafc8a1c/main/busybox
+https://gitlab.alpinelinux.org/alpine/aports/-/tree/6422f83c4def36e87e1f3dab6033284a72f85dae/main/busybox
 https://gitlab.alpinelinux.org/alpine/aports/-/tree/29b9ec24b1b5b39aeef51fa2a044210e2ec5258e/main/openssl
 https://gitlab.alpinelinux.org/alpine/aports/-/tree/cfb6d6707229d0229667025f983ba271d3c02bec/main/openssl
 

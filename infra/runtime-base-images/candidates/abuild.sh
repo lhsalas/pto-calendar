@@ -9,7 +9,8 @@ run abuild-keygen -an >/dev/null 2>&1
 cp .abuild/*.pub /etc/apk/keys/
 run tar -xf /proof/sources.tar
 run mkdir -p aports/main
-packages=$HOME/packages/main/$(apk --print-arch)
+platform=$(apk --print-arch)
+packages=$HOME/packages/main/$platform
 apk --no-network info -v 2>/dev/null | sort | grep -E '^(abuild|binutils|gcc|linux-headers|musl|openssl|zlib)-[0-9]'
 
 rebuild() {
@@ -93,6 +94,7 @@ case "$1" in
   *) exit 2 ;;
 esac
 while read -r origin version commit hash stage node caddy; do
+  if [ "$stage" = "update-$platform" ]; then stage=update; fi
   if [ "$origin" = gcc ]; then stage=gcc; fi
   if [ "$stage" = "$1" ]; then rebuild "$origin" "$version" </dev/null; fi
 done < alpine/alpine-sources.tsv

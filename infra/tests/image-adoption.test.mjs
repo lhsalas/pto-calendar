@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { prepare } from '../runtime-base-images/candidates/adoption.mjs';
 import { productionImages } from '../security/production-images.mjs';
-import { inventoryHash } from '../security/private-scan.mjs';
+import { inventoryHash, verifyScan } from '../security/private-scan.mjs';
 
 const read = (dir, name) => readFileSync(join(dir, name), 'utf8');
 const repo = new URL('../../', import.meta.url);
@@ -86,7 +86,11 @@ test('review files use exactly four pins, preserve Nginx and isolate npm from th
   assert.match(final, /COPY --from=prepared \/app\/ \/app\//);
   assert.doesNotMatch(final, /USER root|npm ci|COPY --from=tools|apk add/);
   assert.ok(frontend.includes('FROM ' + nginx.image + ' AS runtime'));
-  const [caddy, , postgres] = productionImages();
+  const caddy = productionImages().find((image) => image.startsWith('caddy:'));
+  const postgres = productionImages().find((image) =>
+    image.startsWith('ghcr.io/lhsalas/pto-calendar-postgres:'),
+  );
+  assert.ok(caddy && postgres);
   assert.equal(
     read(output, 'docker-compose.prod.yml'),
     tracked('docker-compose.prod.yml')
@@ -96,6 +100,81 @@ test('review files use exactly four pins, preserve Nginx and isolate npm from th
       .replace('- npx\n      - tsx', '- npx\n      - --offline\n      - tsx'),
   );
   assert.throws(run, /EEXIST/);
+});
+
+test('controller checks both Trivy reports against the rendered ARM64 inventory', (t) => {
+  const { run, pins, output, dir } = fixture(t);
+  run();
+  const images = productionImages(output);
+  const policy = JSON.parse(read(output, policyPath));
+  const write = (file, value) => writeFileSync(join(dir, file), JSON.stringify(value));
+  write('summary.json', {
+    status: 'strict',
+    passedPolicy: true,
+    errors: [],
+    images: images.map((image) => ({
+      image,
+      accepted: [],
+      legacyAccepted: [],
+      rejected: [],
+      rawBlocking: 0,
+    })),
+    warningEvidence: {
+      status: 'complete',
+      images: images.map((image) => ({ image, status: 'verified' })),
+    },
+  });
+  const reports = images.map((image, index) => {
+    const digest = image.replace(/:[^:]+@/, '@');
+    const binary =
+      image === pins.postgres
+        ? 'usr/local/bin/gosu'
+        : image === pins.caddy
+          ? 'usr/bin/caddy'
+          : null;
+    const report = {
+      SchemaVersion: 2,
+      ArtifactType: 'container_image',
+      ArtifactName: image,
+      Trivy: { Version: '0.76.2' },
+      Metadata: {
+        RepoDigests: [digest],
+        Reference: digest,
+        ImageID: sum('config-' + image),
+        ImageConfig: { architecture: 'arm64', os: 'linux' },
+      },
+      Results: [
+        {
+          Class: 'os-pkgs',
+          Type: 'alpine',
+          Target: image + ' (alpine 3.24.4)',
+          Packages: [{ Name: 'musl', Version: '1.2.6-r3' }],
+        },
+      ],
+    };
+    if (binary)
+      report.Results.push({
+        Class: 'lang-pkgs',
+        Type: 'gobinary',
+        Target: binary,
+        Packages: [{ Name: 'stdlib', Version: image === pins.caddy ? 'v1.27.5' : 'v1.26.12' }],
+      });
+    for (const stage of ['raw', 'legacy']) write('0' + index + '-' + stage + '.json', report);
+    return report;
+  });
+  const verify = () => verifyScan(dir, images, policy);
+  assert.equal(verify(), 0);
+  for (const [index, report] of reports.entries()) {
+    for (const stage of ['raw', 'legacy']) {
+      const file = '0' + index + '-' + stage + '.json';
+      const incomplete = structuredClone(report);
+      incomplete.Results.at(-1).Packages = [];
+      write(file, incomplete);
+      assert.throws(verify, /missing package coverage/);
+      write(file, report);
+    }
+  }
+  assert.equal(verify(), 0);
 });
 
 test('runner-local output cannot enter production inventory or overwrite a checkout', (t) => {
@@ -152,13 +231,15 @@ test('native adoption is confined to the read-only dry run with the pinned datab
   const db = tracked(dir + 'adoption-db.sh');
   const workflow = tracked('.github/workflows/candidate-images.yml');
   const smoke = tracked(dir + 'smoke.sh');
-  const ref = '37b387f4f2d728e4f54502b92907c3adfbea2b1d';
+  const ref = '81a8c19944b52a5e9dc545fcab43864321458b99';
   assert.ok(workflow.includes('ref: ' + ref) && db.includes(ref));
   assert.match(workflow, /ADOPTION_DATABASE_SOURCE: .*database-proof/);
   assert.match(
     tracked(dir + 'verify.sh'),
     /\[\[ \$stage == false && \$engine == docker \]\]\s+bash "\$src\/adoption-db.sh"/,
   );
+  assert.match(db, /\.versions.krb5Libs == "1\.22\.4-r0"/);
+  assert.match(db, /\.source.busyboxTo == \.versions.busybox/);
   assert.match(db, /\.versions.go == "go1\.26\.12"/);
   assert.match(db, /\.scan.blockingFixableHighCritical == 0 and \.scan.secretFindings == 0/);
   assert.match(smoke, /exercise adopted-backend/);

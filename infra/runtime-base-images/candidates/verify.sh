@@ -15,6 +15,7 @@ case "${2:---dry-run}" in
   --dry-run) stage=false ;;
   --stage)
     bash "$src/private-controller.sh"
+    python3 -I -B "$src/alpine_sources.py" check-staging
     stage=true ;;
   *) exit 2 ;;
 esac
@@ -48,7 +49,8 @@ fi
 unset DOCKER_DEFAULT_PLATFORM
 # The smoke context comes from Git. Do not silently test stale local sources.
 if ! git -C "$repo" diff --quiet HEAD -- package.json package-lock.json .dockerignore backend frontend \
-  docker-compose.prod.yml Caddyfile infra/runtime-base-images/candidates infra/security; then
+  docker-compose.prod.yml Caddyfile infra/runtime-base-images/candidates \
+  infra/runtime-base-images/install-node-alpine-fixes.sh infra/security; then
   echo 'Commit tracked app, configuration and verification changes before verifying HEAD' >&2
   exit 1
 fi
