@@ -1050,9 +1050,15 @@ direct-host recovery or production action is authorized during this hold.
 ### 10.5 Secrets
 - `DATABASE_URL` for the Postgres service container (set per job, never from repo secrets).
 - OCI deployment uses `OCI_HOST`, `OCI_DEPLOY_USER`, `OCI_PRODUCTION_DEPLOY_ENABLED`,
-  `OCI_KNOWN_HOSTS`, `OCI_SSH_HOST` and `OCI_SSH_PRIVATE_KEY`. Only the approved
-  `production` deployment step for private pins receives `GHCR_PULL_TOKEN`.
+  `OCI_KNOWN_HOSTS`, `OCI_SSH_HOST` and `OCI_SSH_PRIVATE_KEY`. Within the release
+  workflow only the approved `production` step for private pins receives `GHCR_PULL_TOKEN`.
   The read-only verifier receives no secrets. The deploy job has no token permissions.
+- The separate [manual marker check](deploy.md#verify-private-marker-access)
+  uses the same environment after approval and requires deployment to be disabled.
+  `npm run deploy:scripts:check` exercises its inline code against synthetic GitHub
+  responses and SSH and Docker stubs. It rejects wrong scopes, missing expiry,
+  public or replaced packages, stale revisions, failed pulls and incorrect ARM64
+  configurations. A live marker check requires separate authorization.
 - `npm run deploy:scripts:check` tests the release blob responses and executes
   the actual SSH step and trusted deployment script with a local Git origin,
   fake SSH, fake Docker and a synthetic token. It checks the old checkout,

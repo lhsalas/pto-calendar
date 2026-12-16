@@ -1,0 +1,127 @@
+name: Check private GHCR pulls on OCI
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  markers:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'lhsalas/pto-calendar' &&
+      github.repository_id == '1281882910' &&
+      github.actor == 'lhsalas' &&
+      github.ref == 'refs/heads/master' &&
+      github.run_attempt == '1' &&
+      vars.OCI_PRODUCTION_DEPLOY_ENABLED == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: production
+      deployment: false
+    steps:
+      - name: Check current master, token and package privacy
+        shell: python
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: |
+          import datetime, http.client, json, os, re
+
+          token = os.environ.pop('GHCR_PULL_TOKEN')
+          if not re.fullmatch(r'ghp_[a-zA-Z0-9]+', token):
+              raise SystemExit('An expiring classic pull token is required.')
+
+          def read(path):
+              connection = http.client.HTTPSConnection('api.github.com', timeout=15)
+              try:
+                  connection.request('GET', path, headers={
+                      'User-Agent': 'pto-calendar-marker-check',
+                      'Authorization': 'Bearer ' + token,
+                  })
+                  response = connection.getresponse()
+                  if response.status != 200:
+                      raise SystemExit('GitHub access check failed for ' + path)
+                  return json.load(response), response.headers
+              finally:
+                  connection.close()
+
+          user, headers = read('/user')
+          if user['login'] != 'lhsalas' or headers.get('X-OAuth-Scopes') != 'read:packages':
+              raise SystemExit('Expected the owner with only read:packages.')
+          expiration = headers.get('GitHub-Authentication-Token-Expiration', '')
+          # GitHub can separate the time and UTC or numeric offset with a space.
+          stamp = expiration.replace(' UTC', '+00:00').replace(' +', '+').replace(' -', '-')
+          try:
+              expires_at = datetime.datetime.fromisoformat(stamp)
+          except ValueError:
+              raise SystemExit('Missing or invalid token expiration.') from None
+          if expires_at.tzinfo is None or expires_at <= datetime.datetime.now(datetime.timezone.utc):
+              raise SystemExit('An unexpired token with an expiration date is required.')
+          for kind, expected in [('caddy', 18028925), ('node', 18029179)]:
+              name = 'pto-calendar-private-' + kind
+              package, _ = read('/users/lhsalas/packages/container/' + name)
+              if (package['id'], package['name'], package['visibility']) != (expected, name, 'private'):
+                  raise SystemExit('Unexpected package identity or visibility.')
+          branch, _ = read('/repos/lhsalas/pto-calendar/git/ref/heads/master')
+          if not branch['object']['sha'] == os.environ['WORKFLOW_SHA'] == os.environ['GITHUB_SHA']:
+              raise SystemExit('Master moved. Start a new check.')
+
+      - name: Pull only the two ARM64 text markers
+        env:
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          OCI_SSH_HOST: ${{ secrets.OCI_SSH_HOST }}
+          OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
+          OCI_SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_PRIVATE_KEY }}
+          OCI_DEPLOY_USER: ${{ vars.OCI_DEPLOY_USER || 'deploy' }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          unset pull_token key
+          pull_token=$GHCR_PULL_TOKEN
+          key=$OCI_SSH_PRIVATE_KEY
+          unset GHCR_PULL_TOKEN OCI_SSH_PRIVATE_KEY
+          [[ $pull_token =~ ^ghp_[a-zA-Z0-9]+$ && -n $key && -n $OCI_KNOWN_HOSTS ]]
+          [[ $OCI_SSH_HOST =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && $OCI_DEPLOY_USER == deploy ]]
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$OCI_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          unset OCI_KNOWN_HOSTS
+          eval "$(ssh-agent -s)"
+          trap 'ssh-agent -k >/dev/null' EXIT
+          printf '%s\n' "$key" | tr -d '\r' | ssh-add - >/dev/null 2>&1
+          unset key
+
+          # No checkout, service commands or image execution. Check the registry
+          # before each pull so local Docker layers alone cannot pass the test.
+          probe=$(cat <<'REMOTE'
+          set +x
+          set -euo pipefail
+          umask 077
+          unset DOCKER_HOST DOCKER_CONTEXT
+          auth=$(mktemp -d /dev/shm/pto-ghcr-check.XXXXXXXX)
+          trap 'rm -rf -- "$auth"' EXIT
+          trap 'exit 1' HUP INT TERM PIPE
+          export DOCKER_CONFIG="$auth"
+          printf '%s\n' '{"auths":{"ghcr.io":{}}}' > "$auth/config.json"
+          docker login ghcr.io --username lhsalas --password-stdin >/dev/null 2>&1 || {
+            echo 'Registry login failed.' >&2
+            exit 1
+          }
+          exec </dev/null
+          verify_marker() {
+            local ref="ghcr.io/lhsalas/pto-calendar-private-$1@sha256:$2" actual
+            docker manifest inspect "$ref" >/dev/null
+            docker pull --platform linux/arm64 "$ref" >/dev/null
+            actual=$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Id}}' "$ref")
+            [[ $actual == "linux/arm64 sha256:$3" ]]
+            echo "Verified private $1 ARM64 marker."
+          }
+          verify_marker caddy bc44a969d60e5ed9a6d4403ac6598ff70ba890038ca3eb0fe7193625f009682c 2799eb9a7ef01e8bfe2bbd448bc7f67d21ed13de966d06616bdbb2254a729db6
+          verify_marker node dc0199a9a96e7b8324856bee4f2bac54fed4529b0af0c3741305c16882d66c97 b5df16f260c64e16ec456757d7f9e3157c422bfc84144a6f28bd7d08bb8f795f
+          REMOTE
+          )
+          printf -v command 'bash -c %q' "$probe"
+          printf '%s\n' "$pull_token" | ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" "$OCI_DEPLOY_USER@$OCI_SSH_HOST" "$command"

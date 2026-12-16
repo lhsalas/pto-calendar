@@ -282,7 +282,7 @@ Configure the repository variables and production secrets below.
 | `OCI_KNOWN_HOSTS` | secret | Pinned SSH host key entry |
 | `OCI_SSH_HOST` | secret | OCI reserved public IP used to open the SSH connection |
 | `OCI_SSH_PRIVATE_KEY` | secret | Dedicated deploy key (private) |
-| `GHCR_PULL_TOKEN` | production environment secret | Required only for verified private Caddy or Node pins |
+| `GHCR_PULL_TOKEN` | production environment secret | Private Caddy or Node pulls and the separate marker check |
 
 `OCI_HOST` and `OCI_SSH_HOST` are intentionally separate: the production
 hostname points at the reserved IP via DNS and is reachable on ports 80 and
@@ -309,8 +309,9 @@ branch and historical workflow controls independently before lifting the hold.
 
 The read-only gate reads the release's two Dockerfiles and Compose file as
 data. After all release checks pass, it outputs the exact digest-pinned private
-references or `public`. Only the approved SSH step for private pins receives
-the registry token. The runner sends it on standard input over pinned SSH.
+references or `public`. In the deployment workflow only the approved SSH step
+for private pins receives the registry token. The runner sends it on standard
+input over pinned SSH.
 The VM fetches `master` and runs `infra/deploy/deploy.sh` from the matching
 workflow commit, even when its working tree still contains an older script.
 If `master` moved during approval, start over with fresh verification.
@@ -332,6 +333,25 @@ To rotate, update the environment secret, verify fresh pulls of both target
 and rollback digests in an approved test, then revoke the old token. After
 the last private rollback window, remove the secret and revoke the token.
 This support does not authorize publishing images or enabling deployments.
+
+### Verify private marker access
+
+The [manual marker check](../.github/workflows/oci-ghcr-check.yml) is separate
+from deployment. It requires specific owner authorization for a pull-only test
+and a reviewed workflow on `master`. Leave `OCI_PRODUCTION_DEPLOY_ENABLED` at
+`false`. Only `lhsalas` can start a fresh **Check private GHCR pulls on OCI**
+run from `master`. Inspect the workflow revision before approving the
+`production` request. GitHub [applies the approval rules without recording a
+deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments).
+
+The runner checks the token owner, exact scope, expiry, private package IDs
+and current `master` revision before opening SSH. As `deploy` the VM contacts
+the registry for each pinned text marker, pulls the ARM64 image and compares
+its platform and configuration ID with the original receipt. Require a green
+job with **both** marker confirmations. A skipped job proves nothing.
+The test removes its temporary credentials. The two inert images may remain
+in Docker's cache. It never runs them or touches the application checkout.
+Production digests and rollback images still need their own verification.
 
 ### Manual recovery
 

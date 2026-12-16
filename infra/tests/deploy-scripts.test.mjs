@@ -21,6 +21,7 @@ const files = {
   imageScanScript: resolve(root, 'infra/security/scan-production-images.mjs'),
   imageRiskTests: resolve(root, 'infra/tests/image-risk.test.mjs'),
   ociReleaseGateTests: resolve(root, 'infra/tests/oci-production-release-gate.test.mjs'),
+  ociMarkerTests: resolve(root, 'infra/tests/test_oci_ghcr_check.py'),
   ciWorkflow: resolve(root, '.github/workflows/ci.yml'),
   deployWorkflow: resolve(root, '.github/workflows/deploy-oci.yml'),
   dependabotConfig: resolve(root, '.github/dependabot.yml'),
@@ -157,6 +158,14 @@ check('daemon-free image risk regressions pass', (() => {
 check('daemon-free OCI production release gate regressions pass', (() => {
   try {
     execFileSync(process.execPath, ['--test', '--test-reporter=spec', files.ociReleaseGateTests], { stdio: 'inherit' });
+    return true;
+  } catch {
+    return false;
+  }
+})());
+check('offline private GHCR marker checks pass', (() => {
+  try {
+    execFileSync('python3', ['-I', '-B', files.ociMarkerTests], { stdio: 'inherit' });
     return true;
   } catch {
     return false;

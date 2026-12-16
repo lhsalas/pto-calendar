@@ -106,7 +106,7 @@ before storing credentials. Keep recovery copies separate from workflow inputs.
 | `OCI_KNOWN_HOSTS` | pinned key for the reserved IP, collected with `ssh-keyscan -H <reserved-public-ip>` and independently verified |
 | `OCI_SSH_HOST` | reserved public IP used for the SSH connection |
 | `OCI_SSH_PRIVATE_KEY` | the deploy key's private key (no passphrase) |
-| `GHCR_PULL_TOKEN` | For private pins only, an expiring classic token for `lhsalas` with only `read:packages` |
+| `GHCR_PULL_TOKEN` | Expiring classic token for `lhsalas` with only `read:packages` for private pins and the [marker check](deploy.md#verify-private-marker-access) |
 
 Verify the SSH host key fingerprint through a trusted console before pinning
 `OCI_KNOWN_HOSTS`. SSH connects to `OCI_SSH_HOST`, not the public HTTPS hostname.
