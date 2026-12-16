@@ -10,5 +10,8 @@ original and rebuilt binaries use nobadger,nomysql,nopgx and disable cgo.
 The rebuild uses Go 1.27.5 in place of 1.27.3 and updates klauspost/compress
 and golang.org/x/{crypto,net,sync,sys,term,text}. Each Go notice below lists
 the linked version and the corresponding version in the original layer.
-The license texts for these updated components match the original versions.
+The selected module license files match the original versions. Additional
+credits cover source comments and the Caddyfile and welcome page from
+https://github.com/caddyserver/dist/tree/33ae08ff08d168572df2956ed14fbc4949880d94
+Some credits cover other build configurations.
 See the Caddy Apache 2.0 license under github.com/caddyserver/caddy/v2.

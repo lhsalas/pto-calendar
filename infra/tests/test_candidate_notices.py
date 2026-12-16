@@ -17,6 +17,14 @@ import alpine_sources as alpine
 import notices
 
 
+def archive(path, files):
+    with tarfile.open(path, "w:xz") as output:
+        for name, data in files.items():
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            output.addfile(entry, io.BytesIO(data))
+
+
 def binary():
     settings = {"GOOS": "linux", "GOARCH": "arm64", "CGO_ENABLED": "0",
                 "-tags": "nobadger,nomysql,nopgx"}
@@ -148,13 +156,18 @@ class NoticeTests(unittest.TestCase):
             else:
                 self.assertEqual(notices.source_texts(archive, "certdata.txt"),
                                  {"certdata.txt": b"1\n2\n3\n4\n"})
-                with self.assertRaisesRegex(ValueError, "missing Alpine notice"):
+                with self.assertRaisesRegex(ValueError, "missing notice"):
                     notices.source_texts(archive, "LICENSE")
         self.assertFalse(Path("example-1").exists())
 
     def test_recipe_and_nested_credits(self):
         ranges = notices.notice_ranges()
-        self.assertEqual(sum(len(blocks) for items in ranges.values() for blocks in items.values()), 161)
+        self.assertEqual(sum(len(blocks) for items in ranges.values() for blocks in items.values()), 217)
+        self.assertEqual(sum(len(blocks) for name, items in ranges.items() if name in notices.COMMON
+                             for blocks in items.values()), 99)
+        for name in ("memcpy.S", "memset.S"):
+            self.assertIn(f"musl-1.2.6/src/string/aarch64/{name}", ranges["musl-1.2.6.tar.gz"])
+        self.assertIn("psx/License", notices.EXTRA["caddy"]["libcap-2.78.tar.xz"])
         musl = ranges["aports-musl-1.2.6-r3.tar.gz"]
         self.assertEqual({Path(p).name for p in musl}, {"getent.c", "getconf.c", "iconv.c"})
         self.assertIn("src/LICENSE.chromium", notices.EXTRA["caddy"]["libpsl-0.21.5.tar.gz"])
@@ -172,7 +185,7 @@ class NoticeTests(unittest.TestCase):
         for invalid in [(1, 1), (2, 2), (1, 4), (4, 5)]:
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "incomplete Alpine"):
                 read([invalid])
-        with self.assertRaisesRegex(ValueError, "missing Alpine"):
+        with self.assertRaisesRegex(ValueError, "missing notice"):
             notices.source_texts(archive, "", {"missing.c": [(1, 2)]})
 
     def test_ranges_reject_unknown_sources_and_overlapping_credits(self):
@@ -222,10 +235,170 @@ class NoticeTests(unittest.TestCase):
         Path("root/LICENSE").write_text("Module terms")
         Path("go/lib/time").mkdir(parents=True)
         Path("go/lib/time/README").write_text("Time zone credits")
-        self.assertIn(b"Nested terms only", notices.caddy_notices("arm64").values())
+        Path("dist.LICENSE").write_text("Distribution terms")
+        with patch.object(notices, "go_credits", return_value={}):
+            result = notices.caddy_notices("arm64")
+        self.assertIn(b"Nested terms only", result.values())
+        self.assertIn(b"Distribution terms", result.values())
+
+    def test_go_comments_require_compiled_source_and_versioned_labels(self):
+        root = Path("go")
+        root.mkdir()
+        source = root / "memmove_amd64.s"
+        source.write_text("// Terms\n// Attribution\nCODE\n")
+        versions = {"stdlib": "go1.27.5"}
+        directories = {("stdlib", root, root)}
+        header = "module\tfile\tfirst\tlast\n"
+        with patch.object(notices, "SRC", Path(".")):
+            def collect(name=source.name, last=2):
+                Path("go-notices.tsv").write_text(header + f"stdlib\t{name}\t1\t{last}\n")
+                return notices.go_credits(directories, {"stdlib": "go1.27.3"}, versions)
+
+            Path("compiled.txt").write_text("")
+            self.assertEqual(collect(), {})
+            Path("compiled.txt").write_text(f"{source}\n")
+            self.assertEqual(collect(), {
+                "stdlib go1.27.5 (base go1.27.3) / memmove_amd64.s lines 1-2": b"// Terms\n// Attribution\n"
+            })
+            with self.assertRaisesRegex(ValueError, "Go notice selection"):
+                collect(last=3)
+            with self.assertRaisesRegex(ValueError, "Go notice path"):
+                collect("../other.s")
+            source.rename("outside.s")
+            source.symlink_to("../outside.s")
+            with self.assertRaisesRegex(ValueError, "Go notice path"):
+                collect()
+
+    def test_node_credits_exclude_source_programs_and_npm(self):
+        selections = notices.node_selection()
+        self.assertEqual(len(selections), 147)
+        self.assertEqual(sum(end is not None for end in selections.values()), 18)
+        for name in ("libffi/LICENSE", "nbytes/LICENSE", "v8/LICENSE.strongtalk",
+                     "v8/third_party/utf8-decoder/LICENSE"):
+            self.assertIsNone(selections[Path("deps") / name])
+        with patch.object(notices, "SRC", Path(".")):
+            for row, error in [
+                ("deps/v8/copying-phase.cc\tall", "license file"),
+                ("deps/openssl/copyright.pm\tall", "license file"),
+                ("deps/npm/LICENSE\tall", "notice path"),
+                ("deps/../LICENSE\tall", "notice path"),
+                ("deps/pkg/LICENSE\tall\ndeps/pkg/LICENSE\tall", "notice path"),
+                ("deps/libffi/code.c\t0", "header length"),
+            ]:
+                Path("node-notices.tsv").write_text("file\tlines\n" + row + "\n")
+                with self.subTest(row=row), self.assertRaisesRegex(ValueError, error):
+                    notices.node_selection()
+
+    def test_runtime_reads_headers_only_and_binds_top_level_license(self):
+        Path("runtime").mkdir()
+        Path("runtime/LICENSE").write_bytes(b"Upstream")
+        for name in ("cpu_features.LICENSE", "fast_float.LICENSE-MIT", "dragonbox.LICENSE-Boost",
+                     "dragonbox.LICENSE-Apache2-LLVM"):
+            Path(name).write_text("V8 terms")
+        archive("node-source.tar.xz", {
+            "node-v26.15.0/LICENSE": b"Upstream",
+            "node-v26.15.0/deps/libffi/code.c": b"/* Attribution */\nint unused;\n",
+            "node-v26.15.0/deps/nbytes/LICENSE": b"nbytes terms",
+            "node-v26.15.0/deps/npm/bin/npm-cli.js": b"not part of the runtime",
+        })
+        header = Path("deps/libffi/code.c")
+        selected = {header: 1, Path("deps/nbytes/LICENSE"): None}
+        with patch.object(notices, "node_selection", return_value=selected), \
+                patch.object(notices, "rust_credits", return_value={"Rust": b"Rust terms"}):
+            data = notices.render(notices.runtime_credits("arm64"))
+            for term in (b"Attribution", b"nbytes terms", b"Rust terms", b"V8 terms"):
+                self.assertIn(term, data)
+            for term in (b"int unused", b"npm-cli", b"not part of the runtime"):
+                self.assertNotIn(term, data)
+            self.assertFalse(Path("node-v26.15.0").exists())
+            selected[header] = 2
+            with self.assertRaisesRegex(ValueError, "attribution header"):
+                notices.runtime_credits("arm64")
+            Path("runtime/LICENSE").write_bytes(b"Unexpected")
+            with self.assertRaisesRegex(ValueError, "source license"):
+                notices.runtime_credits("arm64")
+
+    def test_rust_license_cannot_cross_architectures_or_revisions(self):
+        release, revision = notices.RUST["arm64"]
+        contents = {f"{release}/{name}": b"Terms" for name in (
+            "LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT", "rustc/share/doc/rust/COPYRIGHT-library.html"
+        )}
+        contents[f"{release}/git-commit-hash"] = revision.encode()
+        archive("rustc.tar.xz", contents)
+        self.assertEqual(len(notices.rust_credits("arm64")), 4)
+        with self.assertRaisesRegex(ValueError, "missing notice"):
+            notices.rust_credits("amd64")
+        contents[f"{release}/git-commit-hash"] = b"changed"
+        archive("rustc.tar.xz", contents)
+        with self.assertRaisesRegex(ValueError, "Rust release revision"):
+            notices.rust_credits("arm64")
+
+    def test_supplements_keep_credits_separate_and_drop_the_deleted_patch_line(self):
+        Path("alpine").mkdir()
+        archive("netbase.tar.xz", {
+            "netbase/debian/copyright": b"Netbase terms",
+            "netbase/etc/services": b"services",
+            "netbase/etc/protocols": b"protocols",
+        })
+        Path("alpine/services-6.4").write_bytes(b"services")
+        Path("alpine/protocols-6.4").write_bytes(b"protocols")
+        filename = "0018-depmod-support-generating-kmod-binary-index-files.patch"
+        patch_data = b"\n" * 49 + b"  * A\n- * Old\n+ * Updated\n  * B\n  *\n  * GPL\n"
+        for row in alpine.inventory():
+            if row["origin"] == "busybox":
+                member = f'aports-{row["aports"]}-main-busybox/main/busybox/{filename}'
+                archive(f'alpine/aports-busybox-{row["version"]}.tar.gz', {member: patch_data})
+        for name in ("MPL-2.0.txt", "tabler.LICENSE", "pygments.LICENSE", "pygments.AUTHORS"):
+            Path(name).write_text(name)
+        Path("MIT.txt").write_text("<placeholder>\nPermission is hereby granted")
+        with patch.object(notices, "source_texts", return_value={}), \
+                patch.object(notices, "runtime_credits", return_value={"Node.js": b"Node terms"}):
+            runtime = notices.supplemental("runtime", "amd64")
+            caddy = notices.supplemental("caddy", "amd64")
+        for data in (runtime, caddy):
+            for label in (b"Netbase terms", b"r31.tar.gz", b"r32.tar.gz", b"Permission is hereby granted"):
+                self.assertIn(label, data)
+            self.assertEqual(data.count(b"Updated"), 1)
+            self.assertNotIn(b"Old", data)
+            self.assertNotIn(b"<placeholder>", data)
+        self.assertIn(b"Node terms", runtime)
+        self.assertNotIn(b"Node terms", caddy)
+        self.assertIn(b"tabler.LICENSE", caddy)
+        self.assertNotIn(b"tabler.LICENSE", runtime)
+        for name in ("services", "protocols"):
+            path = Path(f"alpine/{name}-6.4")
+            path.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, f"Alpine {name} differs from Debian"):
+                notices.recipe_credits()
+            path.write_bytes(name.encode())
+
+    def test_private_builder_never_substitutes_for_runtime_notices(self):
+        Path("node").mkdir()
+        Path("runtime").mkdir()
+
+        def inputs(archive, names):
+            return {names: b"License"}
+
+        with patch.object(notices, "source_texts", side_effect=inputs), \
+                patch.object(notices, "node_notices", return_value={"npm": b"Private builder"}), \
+                patch.object(notices, "supplemental", return_value=b"Runtime credit") as extra, \
+                patch.object(notices, "write_checked") as write:
+            notices.main("node", "amd64")
+            extra.assert_not_called()
+            self.assertIn(b"Private builder", write.call_args.args[1])
+            self.assertEqual(write.call_args.args[2], notices.DIGESTS["node"])
+            for arch in ("amd64", "arm64"):
+                notices.main("runtime", arch)
+                extra.assert_called_with("runtime", arch)
+                path, data, digest = write.call_args.args
+                self.assertEqual(path, Path("runtime/NOTICE.txt"))
+                self.assertIn(b"Runtime credit", data)
+                self.assertNotIn(b"Private builder", data)
+                self.assertEqual(digest, notices.DIGESTS["runtime"][arch])
+        self.assertNotEqual(notices.DIGESTS["runtime"]["amd64"], notices.DIGESTS["runtime"]["arm64"])
 
     def test_notice_filenames(self):
-        for name in ["LICENSE-2.0.txt", "LICENSE-APACHE-2.0", "LICENSE-ISC", "MIT-LICENSE",
+        for name in ["LICENSES", "NOTICES.md", "LICENSE-2.0.txt", "LICENSE-APACHE-2.0", "LICENSE-ISC", "MIT-LICENSE",
                      "LICENSE-BSD-3-Clause", "COPYING.LESSER", "UNLICENSE", "THIRD_PARTY_NOTICES.txt"]:
             with self.subTest(name=name):
                 self.assertTrue(notices.is_notice(Path(name)))

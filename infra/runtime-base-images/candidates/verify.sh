@@ -20,11 +20,17 @@ case "$engine" in docker|podman) ;; *) exit 2 ;; esac
 arch=${1:?expected amd64 or arm64}
 case "$(uname -sm)/$arch" in
   "Linux x86_64/amd64")
+    node_hash=f65068d4ab9c8de801398691a5cf51122096627a7228327fd2733b6904a8e349
+    rust_release=2025-11-10/rustc-1.91.1-x86_64-unknown-linux-gnu
+    rust_hash=4b4c596fc5268435c310a79c2e231a5a3567572c930ac0740ef9e147e83baf4e
     go_hash=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
     trivy_arch=64bit
     trivy_hash=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
     umoci_hash=b51c267ec394499e42c6fde47f240b7b7dba57ea49df0b5acd304378b82a3b71 ;;
   "Linux aarch64/arm64")
+    node_hash=e8852004b67582d30c3c167c833b5ea9d95fb6cb7cf049255744c02c80f37158
+    rust_release=2026-06-30/rustc-1.96.1-aarch64-unknown-linux-gnu
+    rust_hash=4bc079af433c730af16aa90c96777985b86d40c4670670380160bd61626a577f
     go_hash=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
     trivy_arch=ARM64
     trivy_hash=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
@@ -87,6 +93,25 @@ download https://raw.githubusercontent.com/pygments/pygments/2.19.2/AUTHORS pygm
   0660e318a6f215802adc8731ab85d0c65ff27cfcca3f5d28597f306476195bd9
 download https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt MPL-2.0.txt \
   fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85
+# Read credits only. Keep all source and compiler archives outside build contexts.
+download "https://nodejs.org/dist/v$node_version/node-v$node_version.tar.xz" node-source.tar.xz \
+  b41e7fba2d7ecb25d3a6155bb6a4308023ac1df783e05ae078d3e24340235f4b
+download "https://static.rust-lang.org/dist/$rust_release.tar.xz" rustc.tar.xz "$rust_hash"
+download https://deb.debian.org/debian/pool/main/n/netbase/netbase_6.4.tar.xz netbase.tar.xz \
+  fa6621826ff1150e581bd90bc3c8a4ecafe5df90404f207db6dcdf2c75f26ad7
+download https://raw.githubusercontent.com/spdx/license-list-data/v3.28.0/text/MIT.txt MIT.txt \
+  b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5
+download https://raw.githubusercontent.com/caddyserver/dist/33ae08ff08d168572df2956ed14fbc4949880d94/LICENSE dist.LICENSE \
+  cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+download https://raw.githubusercontent.com/google/cpu_features/936b9ab5515dead115606559502e3864958f7f6e/LICENSE cpu_features.LICENSE \
+  af272c1b4dd08dd61d43e001d3134119d03ca7a2b057a64f7355fdf27fbea3dd
+download https://raw.githubusercontent.com/fastfloat/fast_float/cb1d42aaa1e14b09e1452cfdef373d051b8c02a4/LICENSE-MIT fast_float.LICENSE-MIT \
+  e562f3f974ced7e69dd1db77b820b36bcf8f30377f1aa105723fba449c53c4e6
+dragonbox=https://raw.githubusercontent.com/jk-jeon/dragonbox/beeeef91cf6fef89a4d4ba5e95d47ca64ccb3a44
+download "$dragonbox/LICENSE-Boost" dragonbox.LICENSE-Boost \
+  c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566
+download "$dragonbox/LICENSE-Apache2-LLVM" dragonbox.LICENSE-Apache2-LLVM \
+  9e45e856bedccee9f67254082ca11851d954de2fed7448c4bed19ad9aab99a91
 chmod 0644 node/LICENSE
 cp -p node/LICENSE runtime/LICENSE
 python3 -I -B "$src/alpine_sources.py" collect-git alpine
@@ -107,6 +132,9 @@ echo "Alpine source archive verified $source_sha"
   "$work/go/bin/go" list -mod=readonly -tags="$tags" -deps \
     -f '{{if .Goroot}}stdlib{{"\t"}}{{context.GOROOT}}{{else}}{{.Module.Path}}{{"\t"}}{{.Module.Dir}}{{end}}{{"\t"}}{{.Dir}}{{range .EmbedFiles}}{{"\t"}}{{.}}{{end}}' \
     . > ../packages.tsv
+  "$work/go/bin/go" list -mod=readonly -tags="$tags" -deps \
+    -f '{{range .GoFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}{{range .SFiles}}{{$.Dir}}/{{.}}{{"\n"}}{{end}}' \
+    . > ../compiled.txt
   "$work/go/bin/go" mod verify
   # Check both the DER bytes and generated trust constraints against the
   # exact Mozilla data in the independently reviewed Alpine sources.
@@ -143,6 +171,8 @@ for kind in caddy node runtime; do
     # Export just the executable from the immutable original. No npm layer
     # or npm-modified build stage enters the runtime context.
     "$engine" run --rm --network none --entrypoint /bin/cat "$ref" /usr/local/bin/node > runtime/node
+    # The toolchain reference and bundled credits were reviewed for these exact executables.
+    printf '%s  runtime/node\n' "$node_hash" | sha256sum --strict -c -
     chmod 0755 runtime/node
     # The pinned ARM64 base omits this file. If it exists, require a match
     # before replacing it, including on future base refreshes.
@@ -220,8 +250,15 @@ for kind in caddy node runtime; do
   # Match actual payload bytes as well as versions. The reconstruction
   # helper deliberately omits links, so compare the regular files only.
   cmp "$kind/NOTICE.txt" "$kind-root/usr/share/doc/pto-calendar/NOTICE.txt"
+  cmp alpine/protocols-6.4 "$kind-root/etc/protocols"
+  cmp alpine/services-6.4 "$kind-root/etc/services"
   if [[ $kind == caddy ]]; then
     cmp caddy/caddy caddy-root/usr/bin/caddy
+    # The stock distribution assets covered by dist.LICENSE survive the rebuild.
+    printf '%s  %s\n' \
+      66177d46fa761acb07208065db9b0274cb1b12c02ac43b9bfc9857b698b1ccfe caddy-root/etc/caddy/Caddyfile \
+      70a45d667679109cd6b25502554597f21536ee995ada0549251167bd171533b9 caddy-root/usr/share/caddy/index.html \
+      | sha256sum --strict -c -
   elif [[ $kind == node ]]; then
     cmp node/LICENSE node-root/usr/local/LICENSE
     cmp runtime/node node-root/usr/local/bin/node

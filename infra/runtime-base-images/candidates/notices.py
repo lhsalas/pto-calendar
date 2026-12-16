@@ -14,15 +14,18 @@ SRC = Path(__file__).resolve().parent
 # Reconcile the inventories and review the actual text before changing these.
 DIGESTS = {
     "caddy": {
-        "amd64": "5f4ae863fbec38dae648d29743e88c5c532134e5b816a481ed3d21dccce3dd7f",
-        "arm64": "1f5e2afcd46be044faea4d8068ad57311b11d7b5d86a07b4cb879dcf18a2606d",
+        "amd64": "0beefce605243847bc1fe8c7b82f88909b104d92f8f9ea4a2326b38abf5de48e",
+        "arm64": "57ad1b3715477d19618353ef0ebc42f0be617d6a9161d6389bab85ef07bb6877",
     },
     "node": "986dd2344967133bd483d5f2edfd9143472344e609e85a370a86d42f73c62cd4",
-    "runtime": "5d090249ec57019edb04bcfdaabfff4aea3a55d40e859a95bb643e9bc1edb687",
+    "runtime": {
+        "amd64": "4da4a7c271d6e791347cccb6eb24ffd2464804ff43fcf72f02f0e5be5ec8ca47",
+        "arm64": "380f80a33994beec02f78233fcc8e68dcb1a9863315f9840e4bd216c31307532",
+    },
 }
 EMBEDDED = "5d68ae63d4a11275842a158c8b32644592d7c0334d27d3db1ea81ce62a417a8f"
 TERMS = re.compile(
-    r"(?:(?:[a-z0-9]+[-_])?(?:un)?licen[cs]e|copying|notice)"
+    r"(?:(?:[a-z0-9]+[-_])?(?:un)?licen[cs]es?|copying|notices?)"
     r"(?:[-_.][\w.-]+)?", re.I
 )
 CREDITS = re.compile(
@@ -68,6 +71,36 @@ def go_dependencies(info, arch):
     return versions
 
 
+def line_comments(block):
+    return bool(block.strip()) and all(line.lstrip().startswith(b"//") for line in block.splitlines())
+
+
+def go_credits(directories, stock, rebuilt):
+    # Consume only selected comments from directories in the target's dependency graph.
+    roots = {name: root for name, root, directory in directories if directory == root}
+    compiled = set(Path("compiled.txt").read_text().splitlines())
+    result = {}
+    with (SRC / "go-notices.tsv").open(encoding="utf-8") as rows:
+        for row in csv.DictReader(rows, delimiter="\t"):
+            module, name = row["module"], row["file"]
+            first, last = int(row["first"]), int(row["last"])
+            root = roots[module]
+            path = root / name
+            if (Path(name).is_absolute() or ".." in Path(name).parts or path.suffix not in {".go", ".s"}
+                    or (module, root, path.parent) not in directories
+                    or not path.resolve().is_relative_to(root.resolve()) or not regular_input(path)):
+                raise ValueError("invalid Go notice path")
+            if str(path) not in compiled:
+                continue  # e.g. the AMD64 assembly is not built for ARM64
+            lines = path.read_bytes().splitlines(keepends=True)
+            block = b"".join(lines[first - 1:last])
+            label = f"{module} {rebuilt[module]} (base {stock[module]}) / {name} lines {first}-{last}"
+            if (label in result or not 1 <= first <= last <= len(lines) or not line_comments(block)):
+                raise ValueError("invalid Go notice selection")
+            result[label] = block
+    return result
+
+
 def caddy_notices(arch):
     stock = go_dependencies(json.loads(Path("base-caddy.json").read_bytes()), arch)
     rebuilt = go_dependencies(json.loads(Path("rebuilt.json").read_bytes()), arch)
@@ -98,6 +131,10 @@ def caddy_notices(arch):
                     covered.add(module)
     if covered != rebuilt.keys():
         raise ValueError("missing Go module notices")
+    result.update(go_credits(directories, stock, rebuilt))
+    result["Caddy distribution / config/Caddyfile and welcome/index.html / LICENSE"] = (
+        Path("dist.LICENSE").read_bytes()
+    )
     result["Go embedded time zone data"] = Path("go/lib/time/README").read_bytes()
     return result
 
@@ -217,10 +254,10 @@ EXTRA = {
                 "libatomic/gload.c libgcc/libgcc2.c libstdc++-v3/include/bits/stl_vector.h"},
     "caddy": {
         "brotli-1.2.1.tar.gz": "LICENSE",
-        "c-ares-1.34.9.tar.gz": "AUTHORS LICENSE.md",
+        "c-ares-1.34.9.tar.gz": "AUTHORS LICENSE.md include/ares_version.h",
         "ca-certificates-20261020.tar.bz2": "certdata.txt c_rehash.c",
         "curl-8.23.0.tar.xz": "COPYING",
-        "libcap-2.78.tar.xz": "License",
+        "libcap-2.78.tar.xz": "License psx/License",
         "libidn2-2.3.8.tar.gz": "AUTHORS COPYING COPYING.LESSERv3 COPYING.unicode",
         "libpsl-0.21.5.tar.gz": "AUTHORS COPYING LICENSE src/LICENSE.chromium list/public_suffix_list.dat",
         "libunistring-1.4.2.tar.xz": "AUTHORS COPYING COPYING.LIB",
@@ -249,37 +286,158 @@ def notice_ranges():
     return ranges
 
 
+def selected_files(archive, names):
+    """Read each requested regular member exactly once, without extracting any paths."""
+    pending = set(names)
+    if any(Path(name).is_absolute() or ".." in Path(name).parts for name in pending):
+        raise ValueError("invalid notice member")
+    result = {}
+    with tarfile.open(archive, "r|*") as files:
+        for entry in files:
+            if entry.name not in pending:
+                if entry.name in result:
+                    raise ValueError("linked or duplicate notice")
+                continue
+            if not entry.isreg():
+                raise ValueError("linked or duplicate notice")
+            pending.remove(entry.name)
+            result[entry.name] = files.extractfile(entry).read()
+    if pending:
+        raise ValueError(f"missing notice in {archive}: {sorted(pending)}")
+    return result
+
+
+def complete_comment(block):
+    return block.count(b"*/") == 1 and re.fullmatch(rb"\s*/\*.*?\*/\s*", block, re.S)
+
+
 def source_texts(archive, names, ranges=None):
     prefix = archive.split(".tar.")[0]
     wanted = {f"{prefix}/{name}": name for name in names.split()}
     ranges = ranges or {}
-    pending = set(wanted) | set(ranges)
     result = {}
-    with tarfile.open(Path("alpine") / archive, "r|*") as files:
-        for entry in files:
-            if entry.name not in wanted and entry.name not in ranges:
-                continue
-            if entry.name not in pending or not entry.isreg():
-                raise ValueError("linked or duplicate Alpine notice")
-            pending.remove(entry.name)
-            data = files.extractfile(entry).read()
-            lines = data.splitlines(keepends=True)
-            if entry.name in wanted:
-                name = wanted[entry.name]
+    files = selected_files(Path("alpine") / archive, wanted.keys() | ranges.keys())
+    for member, data in files.items():
+        lines = data.splitlines(keepends=True)
+        if member in wanted:
+            name = wanted[member]
+            if name == "include/ares_version.h":
+                credit, = re.findall(rb'^#define ARES_COPYRIGHT "([^"\n]+)"$', data, re.M)
+                result[name + " / ARES_COPYRIGHT"] = credit
+            else:
                 result[name] = b"".join(lines[:HEADERS[name]]) if name in HEADERS else data
-            for first, last in ranges.get(entry.name, []):
-                block = b"".join(lines[first - 1:last])
-                if (last > len(lines) or block.count(b"*/") != 1
-                        or not re.fullmatch(rb"\s*/\*.*?\*/\s*", block, re.S)):
-                    raise ValueError("incomplete Alpine license comment")
-                result[f"{entry.name} lines {first}-{last}"] = block
-    if pending:
-        raise ValueError("missing Alpine notice")
+        for first, last in ranges.get(member, []):
+            block = b"".join(lines[first - 1:last])
+            if last > len(lines) or not complete_comment(block):
+                raise ValueError("incomplete Alpine license comment")
+            result[f"{member} lines {first}-{last}"] = block
     return result
 
 
-def supplemental(kind):
+def recipe_credits():
+    debian = selected_files("netbase.tar.xz", [
+        "netbase/debian/copyright", "netbase/etc/protocols", "netbase/etc/services",
+    ])
+    for name in ("protocols", "services"):
+        if debian[f"netbase/etc/{name}"] != Path(f"alpine/{name}-6.4").read_bytes():
+            raise ValueError(f"Alpine {name} differs from Debian netbase 6.4")
+    entries = {
+        "Alpine baselayout / Debian netbase 6.4 / etc/services and etc/protocols":
+            debian["netbase/debian/copyright"],
+    }
+    patch = "0018-depmod-support-generating-kmod-binary-index-files.patch"
+    with (SRC / "alpine-sources.tsv").open(encoding="utf-8") as rows:
+        for row in csv.DictReader(rows, delimiter="\t"):
+            if row["origin"] != "busybox":
+                continue
+            archive = f'aports-busybox-{row["version"]}.tar.gz'
+            name = f'aports-{row["aports"]}-main-busybox/main/busybox/{patch}'
+            data = selected_files(Path("alpine") / archive, [name])[name]
+            # Lines 50-55 in both pinned patches. Keep the updated credit and
+            # the context, skipping the deleted line and stripping diff markers.
+            lines = data.splitlines(keepends=True)[49:55]
+            if [line[:3] for line in lines] != [b"  *", b"- *", b"+ *", b"  *", b"  *", b"  *"]:
+                raise ValueError("unexpected BusyBox patch credits")
+            entries[f"Alpine / {archive} / {patch}"] = b"".join(
+                line[1:] for line in lines if not line.startswith(b"-")
+            )
+    return entries
+
+
+RUST = {
+    "amd64": ("rustc-1.91.1-x86_64-unknown-linux-gnu", "ed61e7d7e242494fb7057f2657300d9e77bb4fcb"),
+    "arm64": ("rustc-1.96.1-aarch64-unknown-linux-gnu", "31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd"),
+}
+
+
+def rust_credits(arch):
+    release, revision = RUST[arch]
+    names = ("LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT",
+             "rustc/share/doc/rust/COPYRIGHT-library.html")
+    files = selected_files("rustc.tar.xz", [f"{release}/{name}" for name in (*names, "git-commit-hash")])
+    if files[f"{release}/git-commit-hash"].strip() != revision.encode():
+        raise ValueError("unexpected Rust release revision")
+    # Preserve the upstream library notice as text inside NOTICE.txt. Nothing
+    # from the compiler distribution is installed or executed.
+    return {f"Rust reference / {release} / {revision} / {name}": files[f"{release}/{name}"]
+            for name in names}
+
+
+def node_selection():
+    selected = {}
+    with (SRC / "node-notices.tsv").open(encoding="utf-8") as rows:
+        for row in csv.DictReader(rows, delimiter="\t"):
+            path, lines = Path(row["file"]), row["lines"]
+            if (not path.is_relative_to("deps") or ".." in path.parts or path in selected
+                    or {"npm", "node_modules"} & set(path.parts)):
+                raise ValueError("invalid Node notice path")
+            if lines == "all":
+                # Prefix matches also find copying-phase.cc and copyright.pm.
+                if not re.fullmatch(r"LICENSE(?:-[A-Za-z]+|\.(?:fdlibm|md|strongtalk|txt|v8))?"
+                                    r"|COPYING|COPYRIGHT|fmt\.license\.rst"
+                                    r"|BSD-3-Clause\.txt|GPL-2\.0-only\.txt", path.name):
+                    raise ValueError("expected Node license file")
+                selected[path] = None
+            elif lines.isdecimal() and int(lines) > 0:
+                selected[path] = int(lines)
+            else:
+                raise ValueError("invalid Node header length")
+    return selected
+
+
+def runtime_credits(arch):
+    prefix = "node-v26.15.0"
+    selected = node_selection()
+    files = selected_files("node-source.tar.xz", [f"{prefix}/{p}" for p in (*selected, "LICENSE")])
+    if files[f"{prefix}/LICENSE"] != Path("runtime/LICENSE").read_bytes():
+        raise ValueError("Node source license differs from runtime")
+    entries = {}
+    for path, end in selected.items():
+        label = f"{prefix} / {path}"
+        data = files[f"{prefix}/{path}"]
+        if end is not None:
+            lines = data.splitlines(keepends=True)
+            data = b"".join(lines[:end])
+            if end > len(lines) or not (complete_comment(data) or line_comments(data)):
+                raise ValueError("invalid Node attribution header")
+            label += f" lines 1-{end}"
+        entries[label] = data
+    for name in ("cpu_features.LICENSE", "fast_float.LICENSE-MIT", "dragonbox.LICENSE-Boost",
+                 "dragonbox.LICENSE-Apache2-LLVM"):
+        entries[f"{prefix} / V8 DEPS / {name}"] = Path(name).read_bytes()
+    entries.update(rust_credits(arch))
+    return entries
+
+
+def supplemental(kind, arch):
     entries = {"Mozilla Public License 2.0": Path("MPL-2.0.txt").read_bytes()}
+    entries.update(recipe_credits())
+    mit = Path("MIT.txt").read_bytes()
+    # Keep the individual credits, omitting the SPDX copyright placeholder.
+    label = "Alpine / MIT reference terms for MIT-designated components"
+    if kind == "caddy":
+        label += " including ca-certificates / c_rehash.c"
+    entries[label] = mit[mit.index(b"Permission is hereby granted"):]
     ranges = notice_ranges()
     for archive, names in (COMMON | EXTRA[kind]).items():
         for name, data in source_texts(archive, names, ranges.get(archive)).items():
@@ -289,8 +447,8 @@ def supplemental(kind):
         entries["Caddy file browser / Tabler Icons / LICENSE"] = Path("tabler.LICENSE").read_bytes()
         for name in ("LICENSE", "AUTHORS"):
             entries[f"Chroma / Pygments / {name}"] = Path(f"pygments.{name}").read_bytes()
-        mit = Path("llhttp.LICENSE").read_bytes()
-        entries["Alpine ca-certificates / c_rehash.c / MIT terms"] = mit[mit.index(b"Permission is hereby granted"):]
+    else:
+        entries.update(runtime_credits(arch))
     return render(entries)
 
 
@@ -298,12 +456,11 @@ def main(kind, arch):
     if kind == "caddy":
         check_embedded()
         entries = caddy_notices(arch)
-        expected = DIGESTS[kind][arch]
     elif kind in ("node", "runtime"):
         entries = node_notices() if kind == "node" else {}
-        expected = DIGESTS[kind]
     else:
         raise ValueError("unknown image")
+    expected = DIGESTS[kind] if kind == "node" else DIGESTS[kind][arch]
     entries["BusyBox 1.37.0 / LICENSE"] = source_texts("busybox-1.37.0.tar.bz2", "LICENSE")["LICENSE"]
     old = source_texts("openssl-3.5.9.tar.gz", "LICENSE.txt")["LICENSE.txt"]
     if old != source_texts("openssl-3.5.10.tar.gz", "LICENSE.txt")["LICENSE.txt"]:
@@ -312,7 +469,7 @@ def main(kind, arch):
     header = ((SRC / f"{kind}-changes.txt").read_bytes()
               + (SRC / "alpine-changes.txt").read_bytes()
               + (SRC / "alpine-sources.tsv").read_bytes())
-    extra = b"" if kind == "node" else supplemental(kind)
+    extra = b"" if kind == "node" else supplemental(kind, arch)
     write_checked(Path(kind) / "NOTICE.txt", header + render(entries) + extra, expected)
 
 

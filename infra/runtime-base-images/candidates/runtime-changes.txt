@@ -8,3 +8,9 @@ https://github.com/nodejs/node/tree/v26.15.0
 
 Only the private build environment includes the npm CLI and npx.
 The three GCC runtime libraries match the Node column of the source index.
+
+The additional credits cover Node.js source dependencies, V8 and the Rust
+standard library for this platform. The Rust library notice is reproduced
+as upstream HTML within this text file. Source credits include optional
+components and license alternatives. Inclusion does not establish linkage
+or select an alternative for redistribution.

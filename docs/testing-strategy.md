@@ -1095,8 +1095,12 @@ runs on native Linux AMD64 and ARM64 for affected pull requests. It tests
 the replacement archives and an isolated application stack without publishing.
 Compare the official and rebuilt Caddy flags and linked Go dependencies in
 addition to the Caddy module list. Verify the 358 embedded dependency files
-and the Alpine source archive digest. Check all three locked notices and the
-Node license as UID 1000 and again in the reconstructed archives. Compare
+and the Alpine source archive digest. Match Go source credits to the native
+build list. Verify the pinned Node executable, matching Rust release credits
+and Node dependency notices separately from the private npm builder.
+Check all three locked notices and the Node license as UID 1000 and again
+in the reconstructed archives. Match the Debian network data and Caddy
+distribution assets to the reviewed sources. Compare
 the original and reconstructed APK databases with the reviewed Alpine source
 index. Changes to Alpine inputs or the rebuild tooling also run
 [isolated download and package rebuilds](../infra/runtime-base-images/candidates/README.md#rebuild-alpine-packages)
