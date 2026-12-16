@@ -1103,6 +1103,15 @@ fixtures exercise the original policy on both sides of the deadline. Current
 scans reject all fixable HIGH/CRITICAL findings, all unexpected suppressions
 and unreviewed digests. Required package and target checks remain active.
 
+For the proposed temporary private pins, the [controller scan](image-risk-acceptance.md#private-controller-scan)
+keeps the same ARM64 evaluation in the private repository. Release CI and the
+weekly report independently verify a fresh, signed result for their own attempt.
+Run `node --test infra/tests/private-scan.test.mjs` for the offline two-repository
+fixture. It uses temporary keys and simulated Trivy and GitHub responses. It
+checks changed evidence, stale or forged signatures, missing credentials, strict
+inventory coverage, credential isolation and public report redaction. Live
+registry access and the operator relay still require a separate rehearsal.
+
 [Candidate verification](../infra/runtime-base-images/candidates/README.md)
 runs on native Linux AMD64 and ARM64 for affected pull requests. It tests
 the replacement archives and an isolated application stack without publishing.
@@ -1144,7 +1153,9 @@ enter the clean reload and receipt checks. The PR dry run cannot upload the arch
 the same dry run. Only the [private controller](../infra/runtime-base-images/candidates/README.md#private-ghcr-design)
 may transfer archives or write packages for an explicitly approved application
 commit. Verify private repository and package IDs, visibility, credential isolation
-and failures between writes. Reject missing repository metadata. For anonymous
+and failures between writes. Reject conflicting repository metadata and require
+a fresh owner review bound to the application SHA for an omitted link. Test
+both marker digests and nonzero Docker exits even with valid output. For anonymous
 pulls, require a token-free `401 UNAUTHORIZED` or `403 DENIED` response and
 reject mismatched status and error codes. Before adoption, use a separate
 read-only identity to pull both architectures by digest from a clean image store.

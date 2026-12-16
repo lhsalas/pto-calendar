@@ -7,10 +7,14 @@ on:
         description: Publish from the private controller for the approved application master commit
         type: boolean
         default: false
+      reviewed_links_sha:
+        description: After checking both package sources, inherited access and Actions grants, enter the full approved app SHA if REST omits the source
+        type: string
+        default: ''
 
 permissions: {}
 
-# Install only this file on master in the private controller. Never transfer
+# Install the reviewed workflow on master in the private controller. Never transfer
 # images through the application repository, including on manual runs.
 jobs:
   source:
@@ -19,7 +23,9 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/master' &&
       ((github.repository == 'lhsalas/pto-calendar' && inputs.publish == false) ||
-       (github.repository == 'lhsalas/pto-calendar-images' && github.event.repository.private == true))
+       (github.repository == 'lhsalas/pto-calendar-images' && github.event.repository.private == true &&
+        github.repository_id == '1498766540' &&
+        (inputs.publish == false || (github.actor_id == '26900968' && github.run_attempt == '1'))))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -127,6 +133,8 @@ jobs:
       needs.verify.result == 'success' &&
       github.repository == 'lhsalas/pto-calendar-images' &&
       github.event.repository.private == true &&
+      github.repository_id == '1498766540' &&
+      github.actor_id == '26900968' && github.run_attempt == '1' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/master' &&
       inputs.publish == true &&

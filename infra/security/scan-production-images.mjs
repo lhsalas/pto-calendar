@@ -12,6 +12,12 @@ import { IMAGE_PATTERN } from './production-images.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const output = resolve(process.env.IMAGE_SCAN_OUTPUT ?? resolve(root, 'security-reports'));
 const trivy = process.env.TRIVY_BIN ?? 'trivy';
+const statusToken = process.env.IMAGE_STATUS_TOKEN;
+const privateConfig = process.env.PRIVATE_DOCKER_CONFIG;
+delete process.env.IMAGE_STATUS_TOKEN;
+delete process.env.PRIVATE_DOCKER_CONFIG;
+const controller = process.env.GITHUB_REPOSITORY === 'lhsalas/pto-calendar-images';
+const isPrivate = (image) => image.includes('pto-calendar-private-');
 const policyPath = resolve(root, 'infra/security/image-risk-acceptances.json');
 const legacySource = resolve(root, '.trivyignore.yaml');
 const summary = {
@@ -66,15 +72,29 @@ assert.equal(
   'use a fresh report directory; never reuse stale evidence',
 );
 
-function run(command, args, log) {
+function run(command, args, log, authenticated = false) {
+  const env = { ...process.env };
+  if (controller) {
+    for (const name of [
+      'DOCKER_CONFIG',
+      'TRIVY_USERNAME',
+      'TRIVY_PASSWORD',
+      'TRIVY_REGISTRY_TOKEN',
+    ])
+      delete env[name];
+    if (authenticated) env.DOCKER_CONFIG = privateConfig;
+  }
   const result = spawnSync(command, args, {
+    env,
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
   });
   writeFileSync(
     log,
-    `${JSON.stringify({ command, args })}\n${result.stdout ?? ''}${result.stderr ?? ''}`,
+    authenticated
+      ? `Authenticated Trivy exit status: ${result.status}\n`
+      : `${JSON.stringify({ command, args })}\n${result.stdout ?? ''}${result.stderr ?? ''}`,
   );
   if (result.error) throw result.error;
   assert.equal(
@@ -97,6 +117,25 @@ try {
     .filter(Boolean);
   assert.ok(images.length > 0, 'empty image inventory');
   assert.equal(new Set(images).size, images.length, 'duplicate image inventory');
+  if (images.some(isPrivate)) {
+    const { inventoryHash, receiveScan } = await import('./private-scan.mjs');
+    if (!controller) {
+      // The application can read a signed result only. No registry fallback,
+      // including when the controller failed or a previous attempt passed.
+      try {
+        assert.ok(!privateConfig);
+        await receiveScan(images, output, statusToken);
+      } catch {
+        console.error('Missing or invalid signed private scan for this workflow attempt.');
+        process.exit(1);
+      }
+      process.exit(0);
+    }
+    assert.ok(privateConfig && !statusToken, 'private controller credentials required');
+    inventoryHash(images, JSON.parse(readFileSync(policyPath, 'utf8')));
+  } else {
+    assert.ok(!controller && !privateConfig, 'refusing an unrelated authenticated scan');
+  }
   for (const [index, image] of images.entries()) {
     const prefix = resolve(output, String(index).padStart(2, '0'));
     const evidence = {
@@ -124,6 +163,11 @@ try {
           '--severity',
           'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL',
           '--ignore-unfixed=false',
+          '--ignore-status',
+          '',
+          '--vex',
+          '',
+          '--skip-vex-repo-update',
           '--ignorefile',
           '',
           '--exit-code',
@@ -136,6 +180,7 @@ try {
           image,
         ],
         `${prefix}-scan.log`,
+        isPrivate(image),
       );
       // Reporting-only observation: collect validated positive warnings from
       // the strict raw report before conversion/policy. Observation alone does

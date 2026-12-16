@@ -337,8 +337,11 @@ jobs:
       )
     permissions:
       contents: read
+      statuses: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
@@ -348,6 +351,8 @@ jobs:
         with:
           version: v0.76.2
       - name: Scan the pinned production base images
+        env:
+          IMAGE_STATUS_TOKEN: ${{ github.token }}
         run: node infra/security/scan-production-images.mjs
       - name: Retain unfiltered image scans and accepted-risk evidence
         if: always()

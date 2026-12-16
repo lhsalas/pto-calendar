@@ -9,6 +9,9 @@ import {
   validateReviewedImageInventory,
 } from './image-risk-policy.mjs';
 import { IMAGE_PATTERN, productionImages } from './production-images.mjs';
+import { weeklyCount } from './private-scan.mjs';
+
+const hasPrivatePins = (images) => images.some((image) => image.includes('pto-calendar-private-'));
 
 const severities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO', 'UNKNOWN'];
 const npmLevels = new Map([
@@ -158,6 +161,7 @@ export function buildWeeklyReport({
   images,
   readImage,
   summary,
+  receipt,
   policy,
   lock,
   npmStatus,
@@ -168,7 +172,12 @@ export function buildWeeklyReport({
   assert.ok(images.length > 0 && images.every((image) => IMAGE_PATTERN.test(image)));
   assert.equal(new Set(images).size, images.length);
   assert.ok(Array.isArray(policy?.images));
-  const status = policyResult(summary, images, policy, today);
+  const privateScan = hasPrivatePins(images);
+  const privateFindings = privateScan ? weeklyCount(images, policy, receipt) : 0;
+  const status = privateScan
+    ? 'Passed (signed private scan)'
+    : policyResult(summary, images, policy, today);
+  const publicImages = privateScan ? [] : images;
   const publicPackages = npmPublicPackages(lock);
   const npmRows = [
     ...npmFindings(npm.production, 'npm production', publicPackages),
@@ -178,10 +187,10 @@ export function buildWeeklyReport({
     npmStatus,
     npmRows.some(([severity]) => ['HIGH', 'CRITICAL'].includes(severity)) ? '1' : '0',
   );
-  assert.equal(imageStatus, summary.passedPolicy ? '0' : '1');
+  assert.equal(imageStatus, privateScan || summary.passedPolicy ? '0' : '1');
   const rows = [
     ...npmRows,
-    ...images.flatMap((image, index) => {
+    ...publicImages.flatMap((image, index) => {
       const entries = policy.images.filter((entry) => entry.image === image);
       assert.equal(entries.length, 1, 'missing or duplicate reviewed image');
       return imageFindings(image, readImage(image, index), `Image ${index + 1}`, entries[0]);
@@ -200,10 +209,12 @@ export function buildWeeklyReport({
     `**Finding rows:** ${rows.length} (${totals})`,
     `**Existing image policy:** ${status}. This scheduled report does not certify a release.`,
     '',
-    'The container inventory is scanned on Linux ARM64. Rows show raw findings, including accepted and unfixed findings. npm reports one row per package per graph; the full graph includes production and development dependencies.',
+    privateScan
+      ? `The table covers npm only. The private controller reported ${privateFindings} Linux ARM64 image finding(s). Review the full results in the private repository.`
+      : 'The container inventory is scanned on Linux ARM64. Rows show raw findings, including accepted and unfixed findings. npm reports one row per package per graph; the full graph includes production and development dependencies.',
     'Only public advisory identifiers and package names already present in the repository are listed. For withheld details, recheck the affected image or package graph privately.',
     '',
-    ...images.map((image, index) => `- Image ${index + 1}: \`${image}\``),
+    ...publicImages.map((image, index) => `- Image ${index + 1}: \`${image}\``),
     '',
     '| Severity | Source | Advisory | Finding | Fix available |',
     '| --- | --- | --- | --- | --- |',
@@ -227,19 +238,27 @@ export function buildWeeklyReport({
       : intro +
         lines.slice(0, count).join('') +
         `\n${lines.length - count} more rows are in the complete sanitized report attached to this run.`;
-  return { count: rows.length, full, issue, scansPassed: npmStatus === '0' && imageStatus === '0' };
+  return {
+    count: rows.length + privateFindings,
+    full,
+    issue,
+    scansPassed: npmStatus === '0' && imageStatus === '0',
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     const [npmPath, imageDir, reportDir] = process.argv.slice(2);
     const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+    const images = productionImages();
     const { count, full, issue, scansPassed } = buildWeeklyReport({
       npm: readJson(npmPath),
-      images: productionImages(),
+      images,
       readImage: (_image, index) =>
         readJson(join(imageDir, `${String(index).padStart(2, '0')}-raw.json`)),
-      summary: readJson(join(imageDir, 'summary.json')),
+      ...(hasPrivatePins(images)
+        ? { receipt: readJson(join(imageDir, 'private-result.json')) }
+        : { summary: readJson(join(imageDir, 'summary.json')) }),
       policy: readJson(new URL('./image-risk-acceptances.json', import.meta.url)),
       lock: readJson(new URL('../../package-lock.json', import.meta.url)),
       npmStatus: process.env.NPM_AUDIT_STATUS,

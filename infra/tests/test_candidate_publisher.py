@@ -19,7 +19,7 @@ sys.path.insert(0, str(SRC))
 import handoff
 
 REV = "a" * 40
-CONTROLLER = {"id": 1234, "full_name": "lhsalas/pto-calendar-images", "private": True}
+CONTROLLER = {"id": 1498766540, "full_name": "lhsalas/pto-calendar-images", "private": True}
 DB = "2026-12-15T13:08:55.247745082Z"
 ARCHES = ("amd64", "arm64")
 
@@ -89,9 +89,29 @@ elif args[:2] == ["image", "inspect"]:
     arch = next(a for a in configs if config in configs[a].values())
     print(config, "linux/" + ("wrong" if fault == "loaded" else arch))
 elif args[0] == "login":
+    assert args == ["login", "ghcr.io", "--username", "lhsalas", "--password-stdin"]
+    config = Path(os.environ["DOCKER_CONFIG"]) / "config.json"
+    assert json.loads(config.read_text()) == {"auths": {"ghcr.io": {}}}
     assert sys.stdin.read().strip() == "fake"
+    if fault == "login":
+        sys.exit(1)
+    config.write_text("dummy-auth")
+    if fault in ("login-TERM", "login-PIPE"):
+        import signal
+        os.kill(os.getppid(), getattr(signal, "SIG" + fault.split("-")[1]))
 elif args[:3] == ["buildx", "imagetools", "inspect"]:
     ref = args[-1]
+    if ":bootstrap-access-" in ref:
+        expected = {
+            "ghcr.io/lhsalas/pto-calendar-private-caddy:bootstrap-access-49730135652":
+                "bc44a969d60e5ed9a6d4403ac6598ff70ba890038ca3eb0fe7193625f009682c",
+            "ghcr.io/lhsalas/pto-calendar-private-node:bootstrap-access-49731984603":
+                "dc0199a9a96e7b8324856bee4f2bac54fed4529b0af0c3741305c16882d66c97",
+        }
+        print("Digest: sha256:" + ("0" * 64 if fault == "marker" and "-node:" in ref else expected[ref]))
+        if fault == "marker-command":
+            sys.exit(1)
+        sys.exit()
     kind = "caddy" if "pto-calendar-private-caddy" in ref else "node"
     ids = {a: "sha256:" + c * 64 for a, c in zip(configs, "12" if kind == "caddy" else "34")}
     index = "sha256:" + ("5" if kind == "caddy" else "6") * 64
@@ -117,11 +137,12 @@ from pathlib import Path
 args = sys.argv[1:]
 url = args[-1]
 assert args[0] == "-q" and "GHCR_TOKEN" not in os.environ and "fake" not in str(args)
+assert "CONTROLLER_TOKEN" not in os.environ
 fault = os.environ.get("FAULT")
 trace = Path(os.environ["TRACE"])
 with trace.open("a") as out:
     print(url, file=out)
-repo = {"id": 1234, "full_name": "lhsalas/pto-calendar-images", "private": True}
+repo = {"id": 1498766540, "full_name": "lhsalas/pto-calendar-images", "private": True}
 if url.startswith("https://api.github.com/"):
     assert "Accept: application/vnd.github+json" in args and "X-GitHub-Api-Version: 2026-03-10" in args
     assert "@-" in args and sys.stdin.read() == "Authorization: Bearer fake\n"
@@ -133,8 +154,11 @@ if url.startswith("https://api.github.com/"):
     prefix = "https://api.github.com/users/lhsalas/packages/container/"
     name = url.removeprefix(prefix)
     assert name in ("pto-calendar-private-caddy", "pto-calendar-private-node")
-    package = dict(name=name, owner={"login": "lhsalas"}, visibility="private",
+    package = dict(name=name, id=18028925 if name.endswith("caddy") else 18029179,
+                   owner={"login": "lhsalas", "id": 26900968}, visibility="private",
                    package_type="container", repository=repo)
+    if fault == "both-omitted":
+        del package["repository"]
     if name.endswith("node"):
         if fault == "missing":
             raise SystemExit(22)
@@ -157,6 +181,10 @@ if url.startswith("https://api.github.com/"):
             repo["private"] = False
         if fault == "wrong-owner":
             package["owner"]["login"] = "other"
+        if fault == "wrong-owner-id":
+            package["owner"]["id"] += 1
+        if fault == "wrong-package-id":
+            package["id"] += 1
         if fault == "wrong-name":
             package["name"] = "pto-calendar-node"
         if fault == "wrong-type":
@@ -202,7 +230,8 @@ class PublisherTest(unittest.TestCase):
             "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/master",
             "GITHUB_REPOSITORY": CONTROLLER["full_name"], "GITHUB_SHA": "c" * 40,
             "GITHUB_REPOSITORY_ID": str(CONTROLLER["id"]), "GITHUB_EVENT_PATH": str(self.event),
-            "GITHUB_RUN_ID": "787", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_ACTOR": "fixture",
+            "GITHUB_RUN_ID": "787", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_ACTOR": "lhsalas",
+            "GITHUB_ACTOR_ID": "26900968", "GITHUB_TRIGGERING_ACTOR": "lhsalas",
             "GITHUB_STEP_SUMMARY": str(root / "summary"), "GITHUB_ACTIONS": "true",
             "PUBLISH": "true", "APPROVED_SHA": REV,
         }
@@ -217,7 +246,7 @@ class PublisherTest(unittest.TestCase):
             receipts = [archive(folder, kind, arch) for kind in handoff.KINDS]
             configs[arch] = {k: r[1] for k, r in zip(handoff.KINDS, receipts)}
             digest = handoff.seal(folder, arch, REV, receipts[0] + receipts[1])
-            self.folders[arch] = folder.rename(folder.parent / f"verified-2-{arch}-{digest}")
+            self.folders[arch] = folder.rename(folder.parent / f"verified-1-{arch}-{digest}")
         self.env["CONFIGS"] = json.dumps(configs)
 
     def phase(self, phase, success, **changes):
@@ -247,7 +276,7 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(trace.count("imagetools create"), 2)
         summary = (self.root / "summary").read_text()
         for kind, tag in [("caddy", "2.11.9-alpine"), ("node", "26.15.0-alpine3.24-runtime")]:
-            pin = f"ghcr.io/lhsalas/pto-calendar-private-{kind}:{tag}-{REV[:12]}-787-2"
+            pin = f"ghcr.io/lhsalas/pto-calendar-private-{kind}:{tag}-{REV[:12]}-787-1"
             self.assertIn(f"Verified {pin}@sha256:", summary)
             for arch in ARCHES:
                 self.assertIn(f"push {pin}-{arch}\n", trace)
@@ -258,6 +287,8 @@ class PublisherTest(unittest.TestCase):
             ("PUBLISH", "false"), ("APPROVED_SHA", ""), ("APPROVED_SHA", "b" * 40),
             ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/heads/other"),
             ("GITHUB_REPOSITORY", "other/pto-calendar"), ("GITHUB_RUN_ATTEMPT", "0"),
+            ("GITHUB_RUN_ATTEMPT", "2"), ("GITHUB_ACTOR_ID", "9"),
+            ("GITHUB_ACTOR", "other"), ("GITHUB_TRIGGERING_ACTOR", "other"),
             ("GITHUB_REPOSITORY", "lhsalas/pto-calendar"), ("GITHUB_REPOSITORY_ID", "99"),
             ("APPROVED_SHA", self.env["GITHUB_SHA"]),
         ]:
@@ -327,10 +358,88 @@ class PublisherTest(unittest.TestCase):
         self.assertNotIn("login", trace)
         self.assertNotIn("push ghcr.io/", trace)
 
+    def review_links(self, revision=REV, publish="true"):
+        self.event.write_text(json.dumps({
+            "repository": CONTROLLER, "sender": {"id": 26900968},
+            "inputs": {"publish": publish, "reviewed_links_sha": revision},
+        }))
+
+    def test_omitted_links_require_separate_current_owner_review(self):
+        self.phase("prepare", True)
+        self.review_links("b" * 40)
+        self.phase("push", False, FAULT="both-omitted")
+        self.review_links()
+        self.phase("push", False, FAULT="omitted", GITHUB_TRIGGERING_ACTOR="other")
+        self.phase("push", False, FAULT="omitted", GITHUB_ACTOR_ID="123")
+        self.assertNotIn("login", self.trace.read_text())
+        self.phase("push", False, FAULT="marker")
+        self.phase("push", False, FAULT="marker-command")
+        self.assertNotIn("push ghcr.io/", self.trace.read_text())
+        self.phase("push", True, FAULT="both-omitted")
+        self.assertEqual(self.trace.read_text().count("push ghcr.io/"), 4)
+
+    def test_scan_has_no_write_authority_and_review_cannot_be_replayed(self):
+        self.review_links()
+        def check(mode, attempt, fault):
+            return subprocess.run(["bash", SRC.parents[1] / "security/private-ghcr.sh", mode, "node"],
+                                  input="fake\n", text=True, capture_output=True,
+                                  env={**self.env, "FAULT": fault, "GITHUB_RUN_ATTEMPT": attempt})
+        for value in (False, "false", 1, "1", "yes", None):
+            self.review_links(publish=value)
+            self.assertNotEqual(check("publish", "1", "omitted").returncode, 0)
+        self.review_links(publish=True)
+        self.assertEqual(check("publish", "1", "omitted").returncode, 0)
+        self.assertNotEqual(check("publish", "2", "omitted").returncode, 0)
+        self.assertEqual(check("scan", "2", "omitted").returncode, 0)
+        for fault in ("public", "unlinked", "wrong-repo", "wrong-package-id", "anonymous"):
+            self.assertNotEqual(check("scan", "1", fault).returncode, 0)
+        self.assertNotIn("login", self.trace.read_text())
+
+    def test_publisher_login_interruption_cleans_credentials(self):
+        self.phase("prepare", True)
+        for fault in ("login-TERM", "login-PIPE"):
+            self.phase("push", False, FAULT=fault)
+            self.assertFalse(list(self.root.glob("ghcr.*")))
+            self.assertNotIn("push ghcr.io/", self.trace.read_text())
+
+    def test_private_scan_login_uses_only_stdin_and_cleans_up(self):
+        node = self.root / "bin/node"
+        node.write_text(f"#!{sys.executable} -I\n" + r"""
+import os, signal, sys
+from pathlib import Path
+env = os.environ
+assert len(sys.argv) == 2 and sys.argv[1].endswith("/scan-production-images.mjs")
+assert not {"GHCR_TOKEN", "DOCKER_CONFIG", "token"}.intersection(env)
+auth = Path(env["PRIVATE_DOCKER_CONFIG"])
+assert auth.parent == Path(env["RUNNER_TEMP"])
+assert (auth / "config.json").read_text() == "dummy-auth"
+assert env["IMAGE_SCAN_OUTPUT"] == str(auth.parent / "private-reports")
+assert auth.stat().st_mode & 0o077 == 0
+if env["FAULT"] in ("TERM", "PIPE"):
+    os.kill(os.getppid(), getattr(signal, "SIG" + env["FAULT"]))
+sys.exit(1 if env["FAULT"] == "scanner" else 0)
+""")
+        node.chmod(0o700)
+        for fault in ("public", "wrong-package-id", "changed", "login", "scanner", "PIPE", "TERM", "both-omitted"):
+            with self.subTest(fault=fault):
+                result = subprocess.run(["bash", SRC.parents[1] / "security/scan-private.sh"],
+                                        capture_output=True, text=True, env={
+                                            **self.env, "GHCR_TOKEN": "fake", "FAULT": fault})
+                self.assertEqual(result.returncode == 0, fault == "both-omitted", result.stderr)
+                self.assertFalse(list(self.root.glob("private-auth.*")))
+                self.assertNotIn("fake", result.stdout + result.stderr + self.trace.read_text())
+                if fault in ("public", "wrong-package-id", "changed"):
+                    self.assertNotIn("login", self.trace.read_text())
+                else:
+                    self.assertIn("login ghcr.io", self.trace.read_text())
+                self.trace.unlink()
+
     def test_both_private_packages_and_anonymous_denial_required_before_login(self):
         self.phase("prepare", True)
+        self.review_links()
         for fault in ("public", "internal", "missing", "malformed", "unlinked", "wrong-repo",
                       "recreated", "public-repo", "wrong-owner", "wrong-name", "wrong-type",
+                      "wrong-owner-id", "wrong-package-id",
                       "anonymous", "unknown", "offline", "outage", "proxy", "ambiguous",
                       "mismatched401", "mismatched403"):
             with self.subTest(fault=fault):
@@ -391,7 +500,7 @@ class PublisherTest(unittest.TestCase):
         path.write_text(json.dumps(receipt))
         folder = self.folders["arm64"]
         digest = handoff.sha256_file(path)
-        folder.rename(folder.parent / f"verified-2-arm64-{digest}")
+        folder.rename(folder.parent / f"verified-1-arm64-{digest}")
 
     def test_inconsistent_base_tag_stops_before_login(self):
         self.phase("prepare", True)

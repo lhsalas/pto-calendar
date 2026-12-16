@@ -71,8 +71,10 @@ Before adopting private images, verify each item below.
   only as `GHCR_PULL_TOKEN` in the [production environment](#production-environment).
   Keep it out of repository secrets, the checkout, Compose files, build
   arguments and logs. Never grant the public repository Actions package access.
-- Use a trusted private workflow for authenticated release scans. Keep tokens
-  and private images out of public pull requests and their caches and artifacts.
+- Follow the [private controller scan](image-risk-acceptance.md#private-controller-scan)
+  procedure for each new release attempt. Trivy uses the private workflow's
+  read-only job token. Keep `GHCR_PULL_TOKEN` exclusive to the protected
+  deployment and marker check. Public CI receives only a signed result.
 - On a clean host, verify fresh pulls by digest for the target and rollback
   versions before touching running services. Confirm the ARM64 build, Caddy
   pull and migrations work with the deployment identity. Verify anonymous

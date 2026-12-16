@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      statuses: read
     outputs:
       has-findings: ${{ steps.report.outputs.has_findings }}
       scans-passed: ${{ steps.report.outputs.scans_passed }}
@@ -50,6 +51,7 @@ jobs:
         id: images
         env:
           IMAGE_SCAN_OUTPUT: ${{ runner.temp }}/weekly-security/images
+          IMAGE_STATUS_TOKEN: ${{ github.token }}
         run: |
           status=0
           env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \

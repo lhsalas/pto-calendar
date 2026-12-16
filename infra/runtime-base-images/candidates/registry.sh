@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Manual master workflow only. The prepare phase has no registry credentials.
+set +x
 set -euo pipefail
 umask 077
 src=$(cd "$(dirname "$0")" && pwd)
+unset token
 token=${GHCR_TOKEN:-}
 unset GHCR_TOKEN
 bash "$src/private-controller.sh"
@@ -62,33 +64,10 @@ done
 export DOCKER_CONFIG
 DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/ghcr.XXXXXXXX")
 trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-# A missing or inaccessible package is never evidence of privacy. Require
-# both reserved names to be linked to this exact private controller, then
-# independently check the anonymous GHCR pull challenge without credentials.
+trap 'exit 1' HUP INT TERM PIPE
+printf '%s\n' '{"auths":{"ghcr.io":{}}}' > "$DOCKER_CONFIG/config.json"
 private_package() {
-  local name="pto-calendar-private-$1" status code
-  printf 'Authorization: Bearer %s\n' "$token" |
-    curl -q -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' \
-      -H 'X-GitHub-Api-Version: 2026-03-10' "https://api.github.com/users/lhsalas/packages/container/$name" |
-    jq -es --arg name "$name" --arg repo "$GITHUB_REPOSITORY" --arg id "$GITHUB_REPOSITORY_ID" '
-      length == 1 and (.[0] |
-        .name == $name and .owner.login == "lhsalas" and .package_type == "container" and
-        .visibility == "private" and
-        (if .repository == null then error("missing repository for " + $name) else
-          .repository.private == true and .repository.full_name == $repo and
-          (.repository.id | tostring) == $id end))' >/dev/null
-  status=$(curl -q -sS --max-time 30 --output "$DOCKER_CONFIG/challenge" --write-out '%{http_code}' \
-    "https://ghcr.io/token?service=ghcr.io&scope=repository:lhsalas/$name:pull")
-  # GHCR challenges an anonymous reader of a private package with 401.
-  # A 403 can also mean a missing name. Always require the metadata above.
-  case "$status" in
-    401) code=UNAUTHORIZED ;;
-    403) code=DENIED ;;
-    *) return 1 ;;
-  esac
-  jq -es --arg code "$code" 'length == 1 and (.[0] | .token == null and .access_token == null and
-    (.errors | type == "array" and length == 1 and .[0].code == $code))' \
-    "$DOCKER_CONFIG/challenge" >/dev/null
+  printf '%s\n' "$token" | bash "$src/../../security/private-ghcr.sh" publish "$1"
 }
 
 for kind in caddy node; do private_package "$kind"; done
@@ -97,10 +76,17 @@ printf '%s\n' "$token" | docker login ghcr.io --username "${GITHUB_ACTOR:?}" --p
 digest_of() {
   local result
   result=$(docker buildx imagetools inspect "$1" |
-    sed -nE 's/^Digest:[[:space:]]+(sha256:[0-9a-f]{64})$/\1/p')
+    sed -nE 's/^Digest:[[:space:]]+(sha256:[0-9a-f]{64})$/\1/p') || return 1
   [[ $result =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
   echo "$result"
 }
+
+# Prove continuity with both original private reservations before the first
+# write. These immutable markers prove access, never the current reader list.
+marker=$(digest_of ghcr.io/lhsalas/pto-calendar-private-caddy:bootstrap-access-49730135652)
+[[ $marker == sha256:bc44a969d60e5ed9a6d4403ac6598ff70ba890038ca3eb0fe7193625f009682c ]]
+marker=$(digest_of ghcr.io/lhsalas/pto-calendar-private-node:bootstrap-access-49731984603)
+[[ $marker == sha256:dc0199a9a96e7b8324856bee4f2bac54fed4529b0af0c3741305c16882d66c97 ]]
 
 for kind in caddy node; do
   image="ghcr.io/lhsalas/pto-calendar-private-$kind"

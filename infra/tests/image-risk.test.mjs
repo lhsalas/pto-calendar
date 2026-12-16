@@ -24,6 +24,7 @@ import {
   verifyRawInventory,
 } from '../security/image-risk-policy.mjs';
 import { productionImages } from '../security/production-images.mjs';
+import './private-scan.test.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const ciWorkflow = resolve(root, '.github/workflows/ci.yml');

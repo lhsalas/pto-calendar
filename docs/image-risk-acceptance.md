@@ -19,8 +19,9 @@ even when they receive no exceptions.
 The #326/#328 replacements use digest-pinned upstream bases and signed Alpine
 patches. The publication workflow verifies native AMD64 and ARM64 execution,
 zero blocking findings, and zero secrets in the archive and image config.
-Only the three approved packages are published; adoption also requires
-anonymous access by immutable digest and the unchanged ARM64 CI scan.
+Adoption of those public packages requires anonymous access by immutable
+digest and the ARM64 CI scan. The proposed temporary private packages have
+a separate verification path below. Production pins remain unchanged.
 
 | Production reference (full digest in the inventory) | Temporary matches | Legacy matches |
 | -------------------------------------------------- | ----------------: | -------------: |
@@ -43,6 +44,64 @@ Caddy is the public TLS
 endpoint. The x/net HTML advisory concerns HTML-parser complexity, not
 HTTP/2. Package presence or lack of a direct import does not establish
 whether an advisory is reachable.
+
+## Private controller scan
+
+**On hold.** Public pins still use the direct scan below. The
+[private workflow](../.github/workflows/private-image-scan.yml) has no
+application package grant, deployment credential or cross-repository write
+token. It can run only in `lhsalas/pto-calendar-images`. Using this path
+requires a separate decision on temporary image adoption and #247.
+
+Before activation, review the private controller's readers, writers, branch
+protections and installed workflow. Keep the controller private. Install the
+identical workflow from reviewed application `master`. Provision a dedicated
+Ed25519 signing key as `PRIVATE_SCAN_SIGNING_KEY` (private PEM) only in that
+restricted controller. Pin **only** its public SPKI PEM in
+`infra/security/private-scan.pub` with the approved digests and strict
+inventory. Review changes to that key like changes to the release gate.
+No key ships in this draft. The current design expects exactly the two
+reserved private runtime families and public Nginx and PostgreSQL. Review
+any additional builder inputs separately before adoption.
+
+For each future master push, release tag or scheduled scan with private pins,
+the owner must coordinate a fresh scan during the application's roughly
+20-minute wait. There is no automatic transfer between repositories.
+
+1. Verify the application run ID, attempt, event, ref and full SHA. Require
+   that SHA to be the reviewed current application `master`. Dispatch
+   **Verify private production images** on private `master` with `app_run_id`,
+   `app_attempt` and `app_sha`. Use a new dispatch for every retry.
+2. The controller checks the public [run attempt](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run-attempt)
+   before collecting evidence and again before signing. It checks both package
+   identities, visibility and anonymous denial, then uses `packages: read`
+   for the private pulls. Only the private repository retains the full reports
+   (30 days). A separate runner verifies the retained artifact by ID, repeats
+   the strict policy checks and rejects any secret, even at low severity.
+3. After both jobs succeed, download only `signed-scan-status` into an empty
+   local directory. Review `status.json` before relaying it. Expect exactly
+   `state` (success), `context` (`pto-private-arm64/<run>/<attempt>`),
+   `target_url` (the private report artifact), and `description` (version,
+   timestamp, finding count and signature). These four fields become public.
+   Never attach reports or logs. From an authorized operator account, submit
+   that file as a [commit status](https://docs.github.com/en/rest/commits/statuses#create-a-commit-status)
+   for the exact application SHA. For example, after separate approval,
+   run `gh api --method POST "repos/lhsalas/pto-calendar/statuses/$APP_SHA" --input status.json`.
+4. Check the **Security scan** job on that same attempt. CI verifies the
+   signature over the run, attempt, event, ref, workflow, SHA, inventory,
+   policy, Linux ARM64 platform, report URL, count and time. A missing or
+   invalid result fails the job. An older success cannot rescue a conflicting
+   latest status. Receipts expire after 30 minutes. A failed or missed scan
+   needs a new application attempt and a new controller dispatch. For example,
+   if Friday's weekly scan times out, rerun the full weekly workflow and request
+   a scan for attempt 2 of the same run ID. Attempt 1 evidence cannot be reused.
+
+Weekly reports verify their own receipt and show aggregate image counts only.
+Review individual findings privately. If the controller or key is compromised,
+stop accepting results, remove its secret and replace the pinned key under
+review. On return to compliant official images, remove private pins and the
+key together, verify the direct scan and retire the signing secret and workflow.
+Keep the separate deployment credential through the last private rollback window.
 
 ## Scan and review
 

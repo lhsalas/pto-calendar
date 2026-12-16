@@ -1,0 +1,141 @@
+name: Verify private production images
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_sha:
+        description: Reviewed full application master SHA for this scan
+        required: true
+        type: string
+      app_run_id:
+        description: In-progress application CI or weekly report run ID
+        required: true
+        type: string
+      app_attempt:
+        description: Current application run attempt number
+        required: true
+        type: string
+
+permissions: {}
+env:
+  APP_SHA: ${{ inputs.app_sha }}
+  APP_RUN_ID: ${{ inputs.app_run_id }}
+  APP_ATTEMPT: ${{ inputs.app_attempt }}
+
+# Install the identical file in the private controller only after review.
+# Neither checkout takes a branch, artifact or executable from the requesting run.
+jobs:
+  scan:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.run_attempt == '1' &&
+      github.repository == 'lhsalas/pto-calendar-images' && github.repository_id == '1498766540' &&
+      github.event.repository.private == true && github.ref == 'refs/heads/master' &&
+      github.actor_id == '26900968'
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      report-id: ${{ steps.reports.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: lhsalas/pto-calendar
+          ref: refs/heads/master
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: controller
+          persist-credentials: false
+      - name: Require reviewed application and controller sources
+        run: |
+          set -euo pipefail
+          [[ $APP_SHA =~ ^[0-9a-f]{40}$ && $(git rev-parse HEAD) == "$APP_SHA" ]]
+          [[ $(git -C controller rev-parse HEAD) == "$GITHUB_SHA" ]]
+          cmp .github/workflows/private-image-scan.yml controller/.github/workflows/private-image-scan.yml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.nvmrc'
+          package-manager-cache: false
+      - name: Verify the requesting run and the strict production inventory
+        env:
+          RUN_READ_TOKEN: ${{ github.token }}
+        run: node infra/security/private-scan.mjs preflight
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
+        with:
+          version: v0.76.2
+      - name: Collect ARM64 Trivy evidence
+        id: collect
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: bash infra/security/scan-private.sh
+      - name: Recheck visibility before retaining even failed scans
+        id: visibility
+        if: ${{ !cancelled() && (steps.collect.outcome == 'success' || steps.collect.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/lhsalas/pto-calendar-images |
+            jq -e '.id == 1498766540 and .private == true and .full_name == "lhsalas/pto-calendar-images"' >/dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: reports
+        if: ${{ !cancelled() && steps.visibility.outcome == 'success' }}
+        with:
+          name: private-arm64-reports
+          path: ${{ runner.temp }}/private-reports/
+          if-no-files-found: error
+          retention-days: 30
+
+  # Fresh runner, no registry access, no cross-repository write credential.
+  attest:
+    needs: scan
+    if: >-
+      needs.scan.result == 'success' && github.run_attempt == '1' &&
+      github.event_name == 'workflow_dispatch' && github.actor_id == '26900968' &&
+      github.repository == 'lhsalas/pto-calendar-images' && github.repository_id == '1498766540' &&
+      github.event.repository.private == true && github.ref == 'refs/heads/master'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: lhsalas/pto-calendar
+          ref: refs/heads/master
+          persist-credentials: false
+      - name: Recheck application master and controller privacy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_ID: ${{ needs.scan.outputs.report-id }}
+        run: |
+          set -euo pipefail
+          [[ $REPORT_ID =~ ^[1-9][0-9]*$ && $(git rev-parse HEAD) == "$APP_SHA" ]]
+          gh api repos/lhsalas/pto-calendar-images |
+            jq -e '.id == 1498766540 and .private == true and .full_name == "lhsalas/pto-calendar-images"' >/dev/null
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: '.nvmrc'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.scan.outputs.report-id }}
+          path: ${{ runner.temp }}/private-reports
+          merge-multiple: true
+      - name: Re-evaluate retained reports and sign one attempt
+        env:
+          RUN_READ_TOKEN: ${{ github.token }}
+          REPORT_ID: ${{ needs.scan.outputs.report-id }}
+          IMAGE_SCAN_OUTPUT: ${{ runner.temp }}/private-reports
+          SCAN_SIGNING_KEY: ${{ secrets.PRIVATE_SCAN_SIGNING_KEY }}
+        run: node infra/security/private-scan.mjs sign
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: signed-scan-status
+          path: ${{ runner.temp }}/status.json
+          if-no-files-found: error
+          retention-days: 1
