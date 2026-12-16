@@ -15,3 +15,22 @@ credits cover source comments and the Caddyfile and welcome page from
 https://github.com/caddyserver/dist/tree/33ae08ff08d168572df2956ed14fbc4949880d94
 Some credits cover other build configurations.
 See the Caddy Apache 2.0 license under github.com/caddyserver/caddy/v2.
+
+Embedded resources
+
+The Go fallback root certificates and constraints in
+golang.org/x/crypto/x509roots/fallback v0.0.0-20261030153154-30a33513ff6d
+match the data generated from Mozilla NSS certdata.txt (MPL 2.0).
+See ca-certificates-20261020.tar.bz2 in the Alpine source collection and
+golang.org/x/crypto v0.60.0, x509roots/gen_fallback_bundle.go.
+https://proxy.golang.org/golang.org/x/crypto/@v/v0.60.0.zip
+
+Smallstep Certificates v0.30.2 embeds AWS EC2 instance identity
+certificates, including historical records. The exact file is
+https://github.com/smallstep/certificates/blob/v0.30.2/authority/provisioner/aws_certificates.pem
+AWS publishes regional certificates and verification instructions at
+https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/regions-certs.html
+
+The Caddy file browser includes Tabler icons for Debian, PowerShell,
+Python, Finder and Go. Names and marks belong to their respective owners.
+Their inclusion does not imply endorsement of PTO Calendar.

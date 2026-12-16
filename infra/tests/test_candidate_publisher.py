@@ -22,7 +22,7 @@ DB = "2026-12-15T13:08:55.247745082Z"
 ARCHES = ("amd64", "arm64")
 
 
-def archive(folder, kind, arch, *, family=None, extra=(), base=None, user="1000:1000"):
+def archive(folder, kind, arch, *, family=None, extra=(), base=None, user="1000:1000", overrides=None):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as files:
         for name, link in extra:
@@ -41,7 +41,12 @@ def archive(folder, kind, arch, *, family=None, extra=(), base=None, user="1000:
         "os": "linux", "architecture": arch,
         "config": {"User": user if kind == "node" else "", "Labels": {
             "org.opencontainers.image.source": "https://github.com/lhsalas/pto-calendar",
+            "org.opencontainers.image.vendor": "PTO Calendar",
+            "org.opencontainers.image.revision": REV,
+            "io.pto-calendar.alpine-source-sha256": (handoff.HERE / "alpine.tar.sha256").read_text().strip(),
+            "io.pto-calendar.notices": "/usr/share/doc/pto-calendar/NOTICE.txt",
             "io.pto-calendar.family": family or ("node-runtime" if kind == "node" else kind),
+            **(overrides or {}),
         }},
         # The native archive verifier checks DiffIDs before creating a receipt.
         "rootfs": {"type": "layers", "diff_ids": ["sha256:" + (base or handoff.ALPINE_LAYER[arch])]},
@@ -218,6 +223,25 @@ class PublisherTest(unittest.TestCase):
         path.write_text(json.dumps(receipt))
         self.phase("push", False)
         self.assertNotIn("login", self.trace.read_text())
+
+    def test_reject_stale_distribution_identity_even_with_matching_checksums(self):
+        cases = [{"base": "b" * 64}, *({"overrides": {key: value}} for key, value in {
+            "org.opencontainers.image.vendor": "Upstream",
+            "org.opencontainers.image.licenses": "Apache-2.0",
+            "org.opencontainers.image.revision": "f" * 40,
+            "io.pto-calendar.alpine-source-sha256": "0" * 64,
+            "io.pto-calendar.notices": "/missing",
+        }.items())]
+        for kind in handoff.KINDS:
+            for i, options in enumerate(cases):
+                folder = self.root / f"stale-{kind}-{i}"
+                folder.mkdir()
+                values = []
+                for name in handoff.KINDS:
+                    values.extend(archive(folder, name, "amd64", **(options if kind == name else {})))
+                digest = handoff.seal(folder, "amd64", REV, values)
+                with self.subTest(kind=kind, options=options), self.assertRaisesRegex(ValueError, "invalid verification"):
+                    handoff.check(folder, "amd64", REV, digest)
 
     def test_reject_private_builder_even_with_matching_checksums(self):
         for i, options in enumerate([{"family": "node"}, {"base": "b" * 64},

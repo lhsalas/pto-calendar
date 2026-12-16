@@ -320,6 +320,7 @@ test('native proof is read-only and cannot publish or deploy', () => {
     'smoke.sh',
     'prepare-npm.sh',
     'test-npm.sh',
+    'test-library-replacement.sh',
     'test-npm-downloads.mjs',
   ]) {
     const script = read('infra/runtime-base-images/candidates/' + name);
@@ -362,6 +363,22 @@ test('both npm probes run as non-root without external networking', () => {
       /run --rm -i --network none --user 1000:1000 -e HOME=\/tmp "\$image"/,
     );
   }
+});
+
+test('native Caddy library replacement uses isolated non-root containers before export', () => {
+  const read = (name) =>
+    readFileSync(new URL('../runtime-base-images/candidates/' + name, import.meta.url), 'utf8');
+  const verify = read('verify.sh');
+  const probe = read('test-library-replacement.sh');
+  assert.match(verify, /bash "\$src\/test-library-replacement\.sh" "\$engine" "\$prefix"[\s\S]*save -o/);
+  const runs = probe.split('\n').filter((line) => line.includes('"$engine" run'));
+  assert.equal(runs.length, 2);
+  for (const run of runs) assert.match(run, /--network none --user 1000:1000/);
+  assert.match(runs[0], /"\$prefix:tools"/);
+  assert.match(runs[1], /"\$prefix:caddy"/);
+  assert.match(probe, /< libraries\.tar/);
+  for (const lib of ['libidn2-2.3.8', 'libunistring-1.4.2'])
+    assert.ok(probe.includes(`grep -Fx "loaded ${lib}" request`));
 });
 
 test('the publisher requires a manual master run and explicit approval for its commit', () => {

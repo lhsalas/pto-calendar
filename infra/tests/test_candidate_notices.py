@@ -100,6 +100,12 @@ class AlpineSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected local input"):
             alpine.recipe_inputs(path, row)
 
+    def test_source_collection_tracks_only_handoff_recipes(self):
+        self.assertEqual({path.name for path in alpine.COPIES}, {
+            "caddy.Dockerfile", "runtime.Dockerfile", "install-node-alpine-fixes.sh",
+            "alpine-sources.tsv", "ALPINE.md",
+        })
+
     def test_offline_check_rejects_changed_and_linked_files(self):
         path = Path("input")
         path.write_bytes(b"original")
@@ -386,6 +392,7 @@ class NoticeTests(unittest.TestCase):
             notices.main("node", "amd64")
             extra.assert_not_called()
             self.assertIn(b"Private builder", write.call_args.args[1])
+            self.assertNotIn(b"Alpine source recovery", write.call_args.args[1])
             self.assertEqual(write.call_args.args[2], notices.DIGESTS["node"])
             for arch in ("amd64", "arm64"):
                 notices.main("runtime", arch)
@@ -393,6 +400,7 @@ class NoticeTests(unittest.TestCase):
                 path, data, digest = write.call_args.args
                 self.assertEqual(path, Path("runtime/NOTICE.txt"))
                 self.assertIn(b"Runtime credit", data)
+                self.assertIn((SRC / "alpine.tar.sha256").read_bytes(), data)
                 self.assertNotIn(b"Private builder", data)
                 self.assertEqual(digest, notices.DIGESTS["runtime"][arch])
         self.assertNotEqual(notices.DIGESTS["runtime"]["amd64"], notices.DIGESTS["runtime"]["arm64"])

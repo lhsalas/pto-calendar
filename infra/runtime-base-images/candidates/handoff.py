@@ -46,7 +46,7 @@ def identity(arch, revision):
         "attempt": attempt,
         "platform": f"linux/{arch}",
         "checks": ["trivy-0.76.2-image", "merged-filesystem", "payload", "runtime", "stack",
-                   "npm-free-layers"],
+                   "npm-free-layers", "inherited-layers", "caddy-library-replacement"],
     }
 
 
@@ -120,9 +120,14 @@ def check(folder, arch, revision, digest):
             labels = settings["Labels"]
             require(labels["io.pto-calendar.family"] == ("node-runtime" if kind == "node" else kind))
             require(labels["org.opencontainers.image.source"] == "https://github.com/lhsalas/pto-calendar")
+            require(labels.get("org.opencontainers.image.vendor") == "PTO Calendar")
+            require(labels.get("org.opencontainers.image.licenses", "") == "")
+            require(labels.get("org.opencontainers.image.revision") == revision)
+            require(labels.get("io.pto-calendar.alpine-source-sha256") == receipt["alpineSourceSha256"])
+            require(labels.get("io.pto-calendar.notices") == "/usr/share/doc/pto-calendar/NOTICE.txt")
+            require(diff_ids[0] == ALPINE_LAYER[arch])
             if kind == "node":
                 require(settings.get("User") == "1000:1000")
-                require(diff_ids[0] == ALPINE_LAYER[arch])
                 runtime_layers(archive, layers, members)
                 print(f"Verified npm-free Node runtime across {len(layers)} layers on linux/{arch}")
     return images

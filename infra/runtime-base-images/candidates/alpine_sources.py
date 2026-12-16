@@ -15,7 +15,7 @@ INDEX = SRC / "alpine-sources.tsv"
 APORTS = "https://gitlab.alpinelinux.org/alpine/aports/-/archive"
 GIT_MIRROR = "https://github.com/alpinelinux/aports.git"
 MIRROR = "https://distfiles.alpinelinux.org/distfiles/v3.24"
-COPIES = (INDEX, SRC / "caddy.Dockerfile", SRC / "node.Dockerfile",
+COPIES = (INDEX, SRC / "caddy.Dockerfile", SRC / "runtime.Dockerfile",
           SRC.parent / "install-node-alpine-fixes.sh", SRC / "ALPINE.md")
 
 

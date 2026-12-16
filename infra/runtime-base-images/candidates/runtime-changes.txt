@@ -1,6 +1,10 @@
 PTO Calendar verification build of Node.js 26.15.0
 https://github.com/lhsalas/pto-calendar
 
+PTO Calendar maintains this image independently. Node.js is a trademark
+of the OpenJS Foundation. Use of the name identifies the upstream
+runtime and implies no endorsement.
+
 This runtime starts from Alpine 3.24.4. It includes the unmodified node
 executable from the official Node.js 26.15.0 Alpine 3.24 image. See
 /usr/local/LICENSE for Node.js and its bundled third-party notices.

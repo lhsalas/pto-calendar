@@ -53,7 +53,7 @@ cd "$work"
 prefix=localhost/pto-proof-$(basename "$work" | tr '[:upper:]' '[:lower:]')
 remove_images() {
   local tag
-  for tag in runtime-backend frontend backend builder runtime node caddy; do
+  for tag in tools runtime-backend frontend backend builder runtime node caddy; do
     "$engine" image rm "$prefix:$tag" >/dev/null 2>&1 || true
   done
 }
@@ -194,8 +194,21 @@ for kind in caddy node runtime; do
     sed "1cFROM $ref" "$recipe" > "$kind.Dockerfile"
     recipe="$kind.Dockerfile"
   fi
-  "$engine" build --pull=false --no-cache --file "$recipe" --tag "$image" "$kind"
+  "$engine" build --pull=false --no-cache --file "$recipe" --tag "$image" \
+    --label "org.opencontainers.image.revision=$revision" \
+    --label "org.opencontainers.image.documentation=https://github.com/lhsalas/pto-calendar/blob/$revision/infra/runtime-base-images/candidates/README.md" \
+    --label "io.pto-calendar.alpine-source-sha256=$source_sha" "$kind"
   [[ $("$engine" image inspect "$image" --format '{{.Os}}/{{.Architecture}}') == "linux/$arch" ]]
+  # Bind every inherited layer, including superseded binaries, to the pinned donor.
+  original=$("$engine" image inspect "$ref" --format '{{json .RootFS.Layers}}')
+  "$engine" image inspect "$image" --format '{{json .RootFS.Layers}}' |
+    jq -er --argjson base "$original" '
+      select(($base | type) == "array" and ($base | length) > 0
+        and all($base[]; test("^sha256:[a-f0-9]{64}$"))
+        and length > ($base | length) and .[:($base | length)] == $base)
+      | .[]' > "$kind-layers"
+  echo "$kind verified $(printf '%s' "$original" | jq length) inherited layers"
+  sed "s/^/$kind layer /" "$kind-layers"
   read_as_user=("$engine" run --rm --network none --user 1000:1000 --entrypoint /bin/cat "$image")
   "${read_as_user[@]}" /usr/share/doc/pto-calendar/NOTICE.txt | cmp "$kind/NOTICE.txt" -
   if [[ "$kind" == caddy ]]; then
@@ -213,6 +226,7 @@ for kind in caddy node runtime; do
         curl -fs --retry-connrefused --retry 4 --max-time 3 http://127.0.0.1:80/ | grep -qx bound
       '
     echo 'Caddy bound privileged port 80 as a non-root user'
+    bash "$src/test-library-replacement.sh" "$engine" "$prefix"
   else
     "${read_as_user[@]}" /usr/local/LICENSE | cmp node/LICENSE -
     actual=$("$engine" run --rm --network none "$image" node -p process.version)

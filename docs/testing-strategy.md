@@ -1102,7 +1102,12 @@ Check all three locked notices and the Node license as UID 1000 and again
 in the reconstructed archives. Match the Debian network data and Caddy
 distribution assets to the reviewed sources. Compare
 the original and reconstructed APK databases with the reviewed Alpine source
-index. Changes to Alpine inputs or the rebuild tooling also run
+index. Match every inherited layer to its pinned donor. Check the independent
+vendor, Git revision, notice path and Alpine archive digest in both saved
+configurations. On each native Caddy candidate, repeat an internationalized
+hostname request with the original libraries and with modified libidn2 and
+libunistring built offline. Verify both modified libraries actually load.
+Changes to Alpine inputs or the rebuild tooling also run
 [isolated download and package rebuilds](../infra/runtime-base-images/candidates/README.md#rebuild-alpine-packages)
 on both native architectures. Run `python3 -I -B infra/tests/test_alpine_packages.py`
 for the offline comparisons. On each platform require the [alternate builds](../infra/runtime-base-images/candidates/README.md#investigate-binary-differences)
