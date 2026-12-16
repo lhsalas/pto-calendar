@@ -309,7 +309,6 @@ native AMD64 (`ubuntu-24.04`) and native ARM64 (`ubuntu-24.04-arm`) with Docker.
 Only sanitized proof summaries are emitted; no raw reports or images are
 uploaded. This proof does not change image pins, authorize production use or
 publication, or close [#247](https://github.com/lhsalas/pto-calendar/issues/247).
-The existing publication workflow is unchanged.
 
 The candidate is always derived from the immutable child of the fixed BusyBox
 r31 predecessor index, so the r31 to r32 derivation inputs never move. Production
@@ -317,6 +316,21 @@ is validated separately: the pinned production reference must be the approved
 BusyBox r32 successor index adopted by
 [#348](https://github.com/lhsalas/pto-calendar/issues/348), and any other
 reference is rejected.
+
+[The PostgreSQL proof](verify-busybox.sh) also rebuilds gosu 1.20 with the
+signed Alpine Go 1.26.12-r0 package. The pinned predecessor embeds Go 1.26.11.
+The builder uses the same child digest and the checksum-locked
+[upstream recipe](../postgres-image/Dockerfile). It verifies the revision,
+modules and all six inherited notice files before copying just the binary and
+build metadata into the runtime. The Go version label and image description
+change. The other inherited labels and runtime settings must match. Verify
+the compiler in the running binary, build metadata, Trivy inventory and both
+native handoff receipts. Old receipts fail before registry login.
+
+Use `kind=postgres` and `source=busybox-r32` for a future approved dry run.
+The candidate keeps the predecessors' layers, including the old gosu bytes
+under the replacement. The raw and merged filesystem checks cover the active
+runtime. No release, pin update or deployment follows from passing this proof.
 
 The supplemental filesystem scan uses Umoci to merge layers from the verified
 image archive, so container initialization cannot replace inherited files.

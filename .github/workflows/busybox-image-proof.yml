@@ -6,6 +6,8 @@ on:
       - '.github/workflows/busybox-image-proof.yml'
       - '.github/workflows/production-base-images.yml'
       - 'infra/runtime-base-images/verify-busybox.sh'
+      - 'infra/postgres-image/Dockerfile'
+      - 'infra/postgres-image/validate.sh'
       - 'infra/runtime-base-images/archive_scan_rootfs.py'
       - 'infra/runtime-base-images/test_archive_scan_rootfs.py'
       - 'infra/tests/production-base-images-workflow.test.mjs'
@@ -150,7 +152,7 @@ jobs:
             .image.tag == $tag and .image.archive == "image.tar" and .image.archiveSha256 == $sha and
             .versions[$kind] == $version and .versions.openssl == "3.5.10-r0" and
             ($kind != "postgres" or (.versions.libxml2 == "2.13.9-r5" and
-              .versions.gosu == "1.20" and .versions.go == "go1.26.11")) and
+              .versions.gosu == "1.20" and .versions.go == "go1.26.12")) and
             .scan.tool == "trivy" and .scan.version == "0.76.2" and
             .scan.ignoreFile == false and .scan.ignoreUnfixed == false and .scan.allSeverities == true and
             .scan.scanners == ["vuln", "secret"] and .scan.blockingFixableHighCritical == 0 and

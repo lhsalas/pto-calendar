@@ -15,8 +15,17 @@ It upgrades only the signed Alpine `libxml2 2.13.9-r5` package and the matching
 `libcrypto3`/`libssl3 3.5.10-r0` OpenSSL pair, and rebuilds
 upstream `gosu 1.20` from commit
 `29b939aa5bd4dc588af765b8248f6e39150d2565` with signed Alpine
-`go 1.26.11-r0`. It preserves the base entrypoint, PostgreSQL user/group,
+`go 1.26.12-r0`. It preserves the base entrypoint, PostgreSQL user/group,
 `PGDATA`, directory permissions, and `su-exec -> gosu` behavior.
+
+For [#392](https://github.com/lhsalas/pto-calendar/issues/392), use the
+[BusyBox r32 proof](../runtime-base-images/README.md#busybox-candidate-proof-verification-only)
+for the release candidate. It reuses this Dockerfile's reviewed gosu build
+instructions on the immutable project predecessor and verifies the signed r32
+update in the same build. This directory's standalone upstream build does
+not include that update. It remains subject to the full scan and cannot
+serve as an intermediate release. A Dockerfile change requires reviewing
+the extracted instructions and updating `GOSU_RECIPE_SHA` in the proof.
 
 ## Interface
 
@@ -103,7 +112,7 @@ The exact success shape is:
     "krb5Libs": "1.22.3-r0",
     "libxslt": "1.1.43-r4",
     "gosu": "1.20",
-    "go": "go1.26.11"
+    "go": "go1.26.12"
   },
   "scan": {
     "tool": "trivy",
@@ -156,8 +165,8 @@ The script fails closed unless all of the following pass:
   `libxml2 2.13.9-r5` and `libcrypto3`/`libssl3 3.5.10-r0` (old versions
   absent), the expected krb5/libxslt versions, and an `/etc/apk/world`
   identical to the base (targeted upgrades do not add world pins).
-- The gosu binary reports `1.20 (go1.26.11 on linux/<arch>; gc)`. Its full Go
-  build metadata file contains Go 1.26.11, `vcs.revision=29b939...`,
+- The gosu binary reports `1.20 (go1.26.12 on linux/<arch>; gc)`. Its full Go
+  build metadata file contains Go 1.26.12, `vcs.revision=29b939...`,
   `vcs.modified=false`, the pinned module versions, and `CGO_ENABLED=0`.
 - The signed libxml2, libcrypto3 and libssl3 provenance APKs pass
   `apk verify` offline, match the architecture-specific APK SHA-256 values,
@@ -208,7 +217,7 @@ The script fails closed unless all of the following pass:
   documented as identity evidence only; the image uses the source build, not
   the release binary. VCS/build metadata is retained in
   `/usr/share/postgres-image/gosu-buildinfo.txt`. No `.git` is copied.
-- **Go**: signed Alpine v3.24 community `go=1.26.11-r0`; builder-only. Modules
+- **Go**: signed Alpine v3.24 community `go=1.26.12-r0`; builder-only. Modules
   are checked with `go mod download`/`go mod verify`; the binary retains full
   module/build metadata.
 - **Licenses**: `gosu` is **Apache-2.0**, not MIT. Its LICENSE and `main.go`

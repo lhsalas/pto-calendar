@@ -21,7 +21,7 @@ ENV GOSU_VERSION=1.20 \
     GOTOOLCHAIN=local \
     CGO_ENABLED=0
 
-RUN apk add --no-cache go=1.26.11-r0 git
+RUN apk add --no-cache go=1.26.12-r0 git
 
 RUN git clone --depth 1 --branch "${GOSU_VERSION}" \
         https://github.com/tianon/gosu.git /src/gosu \
@@ -35,7 +35,7 @@ RUN go version \
  && go build -v -trimpath -ldflags '-d -w' -buildvcs=true \
         -o /out/gosu github.com/tianon/gosu \
  && go version -m /out/gosu > /out/gosu-buildinfo.txt \
- && grep -Fq "go1.26.11" /out/gosu-buildinfo.txt \
+ && grep -Fq "go1.26.12" /out/gosu-buildinfo.txt \
  && grep -Fq "vcs.revision=${GOSU_COMMIT}" /out/gosu-buildinfo.txt \
  && grep -Fq "vcs.modified=false" /out/gosu-buildinfo.txt \
  && /out/gosu --version
@@ -45,14 +45,14 @@ FROM docker.io/library/postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e7
 LABEL org.opencontainers.image.base.name="docker.io/library/postgres:16-alpine" \
       org.opencontainers.image.base.digest="sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d" \
       org.opencontainers.image.title="PTO Calendar PostgreSQL 16" \
-      org.opencontainers.image.description="PostgreSQL 16.16 Alpine 3.24.4 with signed upstream libxml2 2.13.9-r5, OpenSSL 3.5.10-r0 and gosu 1.20 rebuilt from exact source with Go 1.26.11" \
+      org.opencontainers.image.description="PostgreSQL 16.16 Alpine 3.24.4 with signed upstream libxml2 2.13.9-r5, OpenSSL 3.5.10-r0 and gosu 1.20 rebuilt from exact source with Go 1.26.12" \
       org.opencontainers.image.source="https://github.com/lhsalas/pto-calendar" \
       io.pto.postgres-image.base="postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d" \
       io.pto.postgres-image.libxml2="2.13.9-r5" \
       io.pto.postgres-image.openssl="3.5.10-r0" \
       io.pto.postgres-image.gosu.version="1.20" \
       io.pto.postgres-image.gosu.commit="29b939aa5bd4dc588af765b8248f6e39150d2565" \
-      io.pto.postgres-image.go.version="go1.26.11"
+      io.pto.postgres-image.go.version="go1.26.12"
 
 # Upgrade only the three vulnerable base packages, all from the base's signed
 # Alpine v3.24 repositories. The exact assertions fail closed if the repository

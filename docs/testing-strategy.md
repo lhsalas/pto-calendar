@@ -1154,6 +1154,14 @@ Run `node --test infra/tests/candidate-images.test.mjs`,
 checks, including archive tampering, stale attempts and simulated registry responses.
 The production scan still evaluates the current pinned images independently.
 
+The [PostgreSQL candidate](../infra/runtime-base-images/README.md#busybox-candidate-proof-verification-only)
+checks the signed BusyBox r32 updates and gosu 1.20 rebuilt with Go 1.26.12
+on native AMD64 and ARM64. Verify the same source revision, module inventory,
+compiler, inherited notices and privilege switching. Restore a disposable
+predecessor dump into the rebuilt server and compare rows and XML behavior.
+Run `node --test infra/tests/production-base-images-workflow.test.mjs`
+to check both pre-login gates against current and stale compiler receipts.
+
 The dated [#248 Node review](node-security-review-2026-11-15.md) documents the
 retired Node 24.22.3 acceptance; none of its tuples transfers to a new image.
 Final CI refreshes advisory data and rejects unexpected blocking findings.

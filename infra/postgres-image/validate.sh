@@ -23,7 +23,7 @@ readonly LIBSXLT_VERSION="1.1.43-r4"
 readonly OPENSSL_VERSION="3.5.10-r0"
 readonly GOSU_VERSION="1.20"
 readonly GOSU_COMMIT="29b939aa5bd4dc588af765b8248f6e39150d2565"
-readonly GO_VERSION="go1.26.11"
+readonly GO_VERSION="go1.26.12"
 readonly TRIVY_VERSION="0.76.2"
 readonly X86_64_TRIVY_SHA="6a972c69606c7b3ea4c6bdcc6fc9332ea9ad38381624310c1e85cc77345909f3"
 readonly ARM64_TRIVY_SHA="7844c3851b28470b6d7f0975fa0b3262c5b2272c9a54a91f522801bb8926f51f"
@@ -174,7 +174,7 @@ esac
 grep -Fq "libxml2=2.13.9-r5" "$DOCKERFILE" || fail "Dockerfile must assert libxml2=2.13.9-r5"
 grep -Fq "libcrypto3=3.5.10-r0" "$DOCKERFILE" || fail "Dockerfile must assert libcrypto3=3.5.10-r0"
 grep -Fq "libssl3=3.5.10-r0" "$DOCKERFILE" || fail "Dockerfile must assert libssl3=3.5.10-r0"
-grep -Fq "go=1.26.11-r0" "$DOCKERFILE" || fail "Dockerfile must pin go=1.26.11-r0"
+grep -Fq "go=1.26.12-r0" "$DOCKERFILE" || fail "Dockerfile must pin go=1.26.12-r0"
 grep -Fq "$GOSU_COMMIT" "$DOCKERFILE" || fail "Dockerfile must pin gosu commit $GOSU_COMMIT"
 grep -Fq "apk verify" "$DOCKERFILE" || fail "Dockerfile must verify the signed libxml2 APK"
 if grep -Fq -- "--allow-untrusted" "$DOCKERFILE"; then
@@ -308,7 +308,7 @@ grep -Fq 'The Go Authors' /usr/share/licenses/pto-postgres/golang-x-sys-BSD-3-Cl
 test -s /usr/share/licenses/pto-postgres/golang-x-sys-PATENTS.txt
 
 test -s /usr/share/postgres-image/gosu-buildinfo.txt
-grep -Fq 'go1.26.11' /usr/share/postgres-image/gosu-buildinfo.txt
+grep -Fq 'go1.26.12' /usr/share/postgres-image/gosu-buildinfo.txt
 grep -Fq "vcs.revision=$EXPECTED_GOSU_COMMIT" /usr/share/postgres-image/gosu-buildinfo.txt
 grep -Fq 'vcs.modified=false' /usr/share/postgres-image/gosu-buildinfo.txt
 grep -Eq 'dep[[:space:]]+github.com/moby/sys/user[[:space:]]+v0\.4\.1' /usr/share/postgres-image/gosu-buildinfo.txt

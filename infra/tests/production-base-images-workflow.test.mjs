@@ -10,6 +10,7 @@
 // any job can be scheduled.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,6 +21,131 @@ import { parse } from 'yaml';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const workflowPath = join(repoRoot, '.github', 'workflows', 'production-base-images.yml');
 const workflow = parse(readFileSync(workflowPath, 'utf8'));
+
+const proof = parse(
+  readFileSync(join(repoRoot, '.github/workflows/busybox-image-proof.yml'), 'utf8'),
+);
+const verifier = readFileSync(
+  join(repoRoot, 'infra/runtime-base-images/verify-busybox.sh'),
+  'utf8',
+);
+
+test('the PostgreSQL rebuild uses the reviewed compiler and exact pinned recipe', () => {
+  const recipe = readFileSync(join(repoRoot, 'infra/postgres-image/Dockerfile'), 'utf8');
+  const digest = createHash('sha256').update(recipe).digest('hex');
+  assert.ok(verifier.includes(`readonly GOSU_RECIPE_SHA="${digest}"`));
+  assert.match(recipe, /RUN apk add --no-cache go=1\.26\.12-r0 git\n/);
+  assert.match(recipe, /GOSU_COMMIT=29b939aa5bd4dc588af765b8248f6e39150d2565/);
+  assert.ok(proof.on.pull_request.paths.includes('infra/postgres-image/Dockerfile'));
+  const baseCheck = verifier.indexOf('\nassert_candidate_dockerfile\n');
+  const recipeCheck = verifier.indexOf('sha256sum < "$recipe"');
+  const builder = verifier.indexOf("printf 'FROM %s AS gosu-builder");
+  assert.ok(baseCheck >= 0 && baseCheck < recipeCheck && recipeCheck < builder);
+  const licenses = Array.from(
+    recipe.matchAll(/\/usr\/share\/licenses\/pto-postgres\/([\w.-]+\.txt)$/gm),
+    (m) => m[1],
+  );
+  assert.equal(licenses.length, 6);
+  assert.deepEqual(
+    Array.from(verifier.matchAll(/^\s*cmp \S+ "\$notices\/([^"]+)";/gm), (m) => m[1]),
+    licenses,
+  );
+  assert.match(verifier, /COPY --from=gosu-builder \/payload\/ \//);
+  assert.match(verifier, /gosu postgres id -u/);
+  assert.match(verifier, /su-exec nobody id -u/);
+});
+
+test('the saved gosu inventory rejects stale Go, revision drift, missing and extra packages', () => {
+  const filter = verifier.match(
+    /report_jq -e '(\s*\[\.Results\[\] \| select\(\.Target == "usr\/local\/bin\/gosu"\)[^']+)'/,
+  );
+  assert.ok(filter);
+  const packages = [
+    { Name: 'github.com/tianon/gosu', Version: 'v0.0.0-20261025094355-29b939aa5bd4' },
+    { Name: 'github.com/moby/sys/user', Version: 'v0.4.1' },
+    { Name: 'golang.org/x/sys', Version: 'v0.1.0' },
+    { Name: 'stdlib', Version: 'v1.26.12' },
+  ];
+  const run = (Packages) =>
+    spawnSync('jq', ['-e', filter[1]], {
+      input: JSON.stringify({
+        Results: [{ Target: 'usr/local/bin/gosu', Packages }],
+      }),
+    }).status;
+  assert.equal(run(packages), 0);
+  assert.equal(run(packages.with(3, { Name: 'stdlib', Version: 'v1.26.11' })), 1);
+  assert.equal(run(packages.with(0, { ...packages[0], Version: 'v1.19.0' })), 1);
+  assert.equal(run(packages.slice(1)), 1);
+  assert.equal(run([...packages, packages[0]]), 1);
+});
+
+for (const [name, job] of [
+  ['native PR proof', proof.jobs.verify],
+  ['publisher', workflow.jobs.publish],
+]) {
+  test(`${name} rejects the previous PostgreSQL compiler receipt before loading the archive`, () => {
+    const step = job.steps.find((s) => s.run?.includes('.versions.go'));
+    const filter = step?.run.match(/--arg version "\$version" '([^']+)' verification\.json/);
+    assert.ok(filter);
+    assert.ok(step.run.indexOf(filter[0]) < step.run.indexOf('docker load'));
+    for (const arch of ['amd64', 'arm64']) {
+      const tag = `pto-postgres-verified:${arch}`;
+      const sha = 'c'.repeat(64);
+      const run = (go) =>
+        spawnSync(
+          'jq',
+          [
+            '-e',
+            '--arg',
+            'arch',
+            arch,
+            '--arg',
+            'tag',
+            tag,
+            '--arg',
+            'sha',
+            sha,
+            '--arg',
+            'kind',
+            'postgres',
+            '--arg',
+            'version',
+            '16.16',
+            filter[1],
+          ],
+          {
+            input: JSON.stringify({
+              status: 'passed',
+              nativeArchitecture: { verified: true, arch, platform: `linux/${arch}` },
+              image: { tag, archive: 'image.tar', archiveSha256: sha },
+              versions: {
+                postgres: '16.16',
+                openssl: '3.5.10-r0',
+                libxml2: '2.13.9-r5',
+                gosu: '1.20',
+                go,
+              },
+              scan: {
+                tool: 'trivy',
+                version: '0.76.2',
+                ignoreFile: false,
+                ignoreUnfixed: false,
+                allSeverities: true,
+                scanners: ['vuln', 'secret'],
+                blockingFixableHighCritical: 0,
+                imageConfigSecrets: true,
+                secretFindings: 0,
+              },
+              policy: { secretFindingsBlockingAtAnySeverity: true },
+            }),
+          },
+        ).status;
+      assert.equal(run('go1.26.12'), 0);
+      assert.equal(run('go1.26.11'), 1);
+      assert.equal(run(undefined), 1);
+    }
+  });
+}
 
 function runPlan(kind, source) {
   const scratch = mkdtempSync(join(tmpdir(), 'pto-plan-'));
