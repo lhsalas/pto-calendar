@@ -46,6 +46,7 @@ jobs:
       tag_ref: ${{ steps.gate.outputs.tag_ref }}
       target_sha: ${{ steps.gate.outputs.target_sha }}
       gate_attempt: ${{ steps.gate.outputs.gate_attempt }}
+      private_images: ${{ steps.gate.outputs.private_images }}
     steps:
       - name: Verify CI succeeded for this commit
         id: gate
@@ -70,7 +71,8 @@ jobs:
             // policy must be object-identical to the trusted default-branch
             // workflow snapshot, so a mismatched CI or scanner revision can
             // never supply release evidence. Nothing from the release commit is
-            // executed; only immutable Git object ids are compared.
+            // executed. After CI validation the gate reads the three image
+            // source blobs as data to select private pulls.
             class GateError extends Error {}
 
             const CANONICAL_OWNER = 'lhsalas';
@@ -106,7 +108,7 @@ jobs:
               'Scan the pinned production base images',
               'Require conclusive scan routing',
             ];
-            // The unchanged host script only accepts [A-Za-z0-9._/-] and
+            // The host script only accepts [A-Za-z0-9._/-] and
             // rejects '..', so a tag carrying build metadata or a doubled dot
             // could never reach a valid host deploy. That syntax is rejected
             // here instead of broadening the host script.
@@ -224,8 +226,38 @@ jobs:
               reject(`The tag ${tagRef} does not resolve to a commit.`);
             }
 
-            // Immutable snapshot comparison. Only Git object ids are read; no
-            // release file is downloaded, imported or executed.
+            // CI validates the complete production inventory. Only literal pins
+            // for these two packages can request credentials on the VM.
+            async function privateImages(entries) {
+              const pins = new Set();
+              for (const path of ['backend/Dockerfile', 'frontend/Dockerfile', 'docker-compose.prod.yml']) {
+                const entry = entries.get(path);
+                if (entry?.type !== 'blob' || entry.mode !== '100644') {
+                  reject(`Missing or invalid image source '${path}'.`);
+                }
+                const { data } = await github.rest.git.getBlob({ owner, repo, file_sha: entry.sha });
+                if (data?.sha !== entry.sha || data.encoding !== 'base64' || typeof data.content !== 'string') {
+                  reject(`Invalid image source response for '${path}'.`);
+                }
+                const bytes = Buffer.from(data.content, 'base64');
+                if (!bytes.length || bytes.length !== data.size || bytes.toString('base64') !== data.content.replace(/\n/g, '')) {
+                  reject(`Incomplete image source '${path}'.`);
+                }
+                for (const line of bytes.toString('utf8').split('\n')) {
+                  const text = line.replace(/#.*/, '').trim();
+                  if (!text.includes('ghcr.io/lhsalas/pto-calendar-private-')) continue;
+                  const ref = path.endsWith('.yml')
+                    ? /^image:\s+(['"]?)([^'"\s]+)\1$/.exec(text)?.[2]
+                    : /^FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+\S+)?$/i.exec(text)?.[1];
+                  if (!ref || !/^ghcr\.io\/lhsalas\/pto-calendar-private-(caddy|node):[a-z0-9][a-z0-9._-]{0,127}@sha256:[0-9a-f]{64}$/.test(ref)) {
+                    reject(`Unsupported private image reference in '${path}'.`);
+                  }
+                  pins.add(ref);
+                }
+              }
+              return [...pins].sort().join(' ') || 'public';
+            }
+
             async function readSnapshotObjects(commitSha, label) {
               const commitResponse = await github.rest.git.getCommit({
                 owner,
@@ -284,7 +316,7 @@ jobs:
                 }
                 objects.set(spec.path, entry.sha);
               }
-              return objects;
+              return { objects, entries };
             }
 
             async function verifyTrustedSnapshot(trustedSha, releaseSha) {
@@ -294,8 +326,8 @@ jobs:
               );
               const release = await readSnapshotObjects(releaseSha, `The release commit ${releaseSha}`);
               for (const spec of SNAPSHOT_OBJECTS) {
-                const expected = trusted.get(spec.path);
-                const actual = release.get(spec.path);
+                const expected = trusted.objects.get(spec.path);
+                const actual = release.objects.get(spec.path);
                 if (expected === null && actual === null) continue;
                 if (expected === null) {
                   reject(`The release adds '${spec.path}', which is absent from the trusted default-branch snapshot.`);
@@ -309,6 +341,7 @@ jobs:
                   );
                 }
               }
+              return release.entries;
             }
 
             // #247 must be the canonical issue, closed as completed by a
@@ -752,7 +785,7 @@ jobs:
 
               const tagRef = `refs/tags/${shortTag}`;
               const targetSha = await resolveTagCommit(tagRef, shortTag);
-              await verifyTrustedSnapshot(workflowSha, targetSha);
+              const releaseEntries = await verifyTrustedSnapshot(workflowSha, targetSha);
               const closedAt = await verifyFindingClosed();
               const workflow = await readCiWorkflow();
               const select =
@@ -769,6 +802,7 @@ jobs:
                 );
               }
               assertAttemptJobs(await readAttemptJobs(selected), selected, targetSha);
+              const pins = await privateImages(releaseEntries);
 
               // Every race is re-checked immediately before the accepted
               // outputs are released: a newer run, a moved tag or a reopened
@@ -784,6 +818,7 @@ jobs:
                 reject(`Issue #${FINDING_ISSUE.number} changed while the release gate was running.`);
               }
 
+              core.setOutput('private_images', pins);
               core.setOutput('accepted', 'true');
               core.setOutput('tag_ref', tagRef);
               core.setOutput('target_sha', targetSha);
@@ -813,11 +848,32 @@ jobs:
         env:
           TARGET_REF: ${{ needs.verify.outputs.tag_ref }}
           TARGET_SHA: ${{ needs.verify.outputs.target_sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          PRIVATE_IMAGES: ${{ needs.verify.outputs.private_images }}
+          GHCR_PULL_TOKEN: ${{ startsWith(needs.verify.outputs.private_images, 'ghcr.io/') && secrets.GHCR_PULL_TOKEN || '' }}
           OCI_SSH_HOST: ${{ secrets.OCI_SSH_HOST }}
           OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
           OCI_SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_PRIVATE_KEY }}
         run: |
+          set +x
           set -euo pipefail
+          unset pull_token
+          pull_token=${GHCR_PULL_TOKEN:-}
+          unset GHCR_PULL_TOKEN
+          if [[ -z "$PRIVATE_IMAGES" || ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Missing image decision or invalid workflow commit."
+            exit 1
+          fi
+          pin='ghcr\.io/lhsalas/pto-calendar-private-(caddy|node):[a-z0-9][a-z0-9._-]{0,127}@sha256:[0-9a-f]{64}'
+          if [[ "$PRIVATE_IMAGES" == public ]]; then
+            pull_token=''
+          elif [[ ! "$PRIVATE_IMAGES" =~ ^$pin(\ $pin)*$ ]]; then
+            echo "::error::Invalid private image list."
+            exit 1
+          elif [[ ! "$pull_token" =~ ^[a-zA-Z0-9_]+$ ]]; then
+            echo "::error::A GHCR pull token is required for this release."
+            exit 1
+          fi
           if [[ ! "${TARGET_REF}" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ || "${TARGET_REF}" == *..* ]]; then
             echo "::error::The verified target ref is not a canonical release tag ref."
             exit 1
@@ -843,8 +899,25 @@ jobs:
           eval "$(ssh-agent -s)"
           trap 'ssh-agent -k >/dev/null' EXIT
           printf '%s\n' "${OCI_SSH_PRIVATE_KEY}" | tr -d '\r' | ssh-add -
-          printf -v REMOTE_COMMAND '/opt/pto-calendar/infra/deploy/deploy.sh %q %q' "${TARGET_REF}" "${TARGET_SHA}"
-          ssh \
+          # The VM checkout can predate authentication support. Run the
+          # reviewed script from the workflow commit, even for rollback.
+          # Keep stdin exclusively for deploy.sh, including on fetch errors.
+          bootstrap='
+            set -euo pipefail
+            export INSTALL_DIR=/opt/pto-calendar
+            cd "$INSTALL_DIR"
+            git fetch --quiet --no-tags origin refs/heads/master </dev/null
+            [[ "$(git rev-parse --verify FETCH_HEAD </dev/null)" == "$1" ]] || {
+              echo "Production workflow is no longer current." >&2
+              exit 1
+            }
+            script=$(git cat-file blob "$1:infra/deploy/deploy.sh" </dev/null)
+            [[ -n "$script" ]]
+            exec bash -c "$script" /opt/pto-calendar/infra/deploy/deploy.sh "$2" "$3" "$4"
+          '
+          printf -v REMOTE_COMMAND 'bash -c %q bootstrap %q %q %q %q' \
+            "$bootstrap" "$WORKFLOW_SHA" "$TARGET_REF" "$TARGET_SHA" "$PRIVATE_IMAGES"
+          printf '%s\n' "$pull_token" | ssh -T \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="${HOME}/.ssh/known_hosts" \

@@ -1039,8 +1039,8 @@ assertions.
 
 Production stays closed: #247 natively blocks #269, and the approved OCI
 automation switch remains `false` (including for older workflow revisions).
-The unchanged automatic deploy workflow checks the upstream CI conclusion,
-not the individual security job. Before any re-enable, verify the #247 fix
+The release gate checks the exact security job and its required steps.
+Before any re-enable, verify the #247 fix
 and independently confirm all checks on the exact release tag, ref and SHA,
 including successful execution of both audits and the image scan. Old,
 absent, skipped, failed or non-tag results do not count. Re-enabling also
@@ -1049,10 +1049,17 @@ direct-host recovery or production action is authorized during this hold.
 
 ### 10.5 Secrets
 - `DATABASE_URL` for the Postgres service container (set per job, never from repo secrets).
-- OCI deployment uses `OCI_HOST`,
-  `OCI_DEPLOY_USER`, `OCI_PRODUCTION_DEPLOY_ENABLED`, `OCI_KNOWN_HOSTS`,
-  `OCI_SSH_HOST`, and `OCI_SSH_PRIVATE_KEY` from repository configuration. The
-  job uses the `production` environment and has no OIDC permission.
+- OCI deployment uses `OCI_HOST`, `OCI_DEPLOY_USER`, `OCI_PRODUCTION_DEPLOY_ENABLED`,
+  `OCI_KNOWN_HOSTS`, `OCI_SSH_HOST` and `OCI_SSH_PRIVATE_KEY`. Only the approved
+  `production` deployment step for private pins receives `GHCR_PULL_TOKEN`.
+  The read-only verifier receives no secrets. The deploy job has no token permissions.
+- `npm run deploy:scripts:check` tests the release blob responses and executes
+  the actual SSH step and trusted deployment script with a local Git origin,
+  fake SSH, fake Docker and a synthetic token. It checks the old checkout,
+  stale workflow, moved tag, missing credentials, denied pull, failed build,
+  broken pipe and cleanup before startup. It checks checkout restoration before
+  migrations, public rollback and two-argument recovery. These tests do not prove
+  live package access or authorize a deployment.
 - `OCI_DB_PASSWORD`, `OCI_SESSION_SECRET`, `OCI_RATE_LIMIT_REDIS_URL`, and
   `OCI_BACKUP_ENCRYPTION_KEY` remain recovery copies in GitHub, not workflow
   inputs. The application and daily backup timer read the VM's protected `.env`.

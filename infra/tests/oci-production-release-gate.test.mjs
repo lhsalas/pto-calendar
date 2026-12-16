@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import './oci-private-pulls.test.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const deployWorkflowPath = resolve(root, '.github/workflows/deploy-oci.yml');
@@ -219,10 +220,18 @@ function makeIssue(overrides = {}) {
 
 const blob = (path, sha) => ({ path, mode: '100644', type: 'blob', sha });
 const tree = (path, sha) => ({ path, mode: '040000', type: 'tree', sha });
+const BACKEND = '1'.repeat(40);
+const FRONTEND = '2'.repeat(40);
+const COMPOSE = '3'.repeat(40);
+const privateNode = 'ghcr.io/lhsalas/pto-calendar-private-node:26-runtime@sha256:' + '4'.repeat(64);
+const privateCaddy = 'ghcr.io/lhsalas/pto-calendar-private-caddy:2.11.9@sha256:' + '5'.repeat(64);
 
 function makeTreeEntries(extra = []) {
   return [
     blob('.github/workflows/ci.yml', CI_BLOB),
+    blob('backend/Dockerfile', BACKEND),
+    blob('frontend/Dockerfile', FRONTEND),
+    blob('docker-compose.prod.yml', COMPOSE),
     blob('.nvmrc', NVMRC_BLOB),
     blob('.trivyignore.yaml', TRIVY_BLOB),
     tree('infra/security', SECURITY_TREE),
@@ -255,6 +264,11 @@ function makeState() {
     jobs: makeJobs(),
     trustedTree: makeTreeEntries(),
     releaseTree: makeTreeEntries(),
+    sources: {
+      [BACKEND]: 'FROM node:26-alpine@sha256:' + '1'.repeat(64),
+      [FRONTEND]: 'FROM ghcr.io/lhsalas/pto-calendar-nginx:1@sha256:' + '2'.repeat(64),
+      [COMPOSE]: '    image: caddy:2-alpine@sha256:' + '3'.repeat(64),
+    },
     failures: {},
     responders: {},
   };
@@ -270,6 +284,15 @@ function makeGithub(state, requests) {
     'repos.get': () => state.repository,
     'git.getRef': () => state.tagRef,
     'git.getTag': ({ tag_sha }) => state.tagObjects[tag_sha] ?? null,
+    'git.getBlob': ({ file_sha }) => {
+      const bytes = Buffer.from(state.sources[file_sha]);
+      return {
+        sha: file_sha,
+        size: bytes.length,
+        encoding: 'base64',
+        content: bytes.toString('base64') + '\n',
+      };
+    },
     'git.getCommit': ({ commit_sha }) => {
       if (commit_sha === TRUSTED_SHA) return { sha: TRUSTED_SHA, tree: { sha: TRUSTED_TREE } };
       if (commit_sha === COMMIT) return { sha: COMMIT, tree: { sha: RELEASE_TREE } };
@@ -303,6 +326,7 @@ function makeGithub(state, requests) {
       git: {
         getRef: (params) => call('git.getRef', params, respond('git.getRef')),
         getTag: (params) => call('git.getTag', params, respond('git.getTag')),
+        getBlob: (params) => call('git.getBlob', params, respond('git.getBlob')),
         getCommit: (params) => call('git.getCommit', params, respond('git.getCommit')),
         getTree: (params) => call('git.getTree', params, respond('git.getTree')),
       },
@@ -382,12 +406,13 @@ const automatic = (state, overrides = {}, options = {}) =>
 const manual = (state, dispatchRef = TAG, options = {}) =>
   runGate(state, { eventName: 'workflow_dispatch', dispatchRef, ...options });
 
-function assertAccepted(result) {
+function assertAccepted(result, private_images = 'public') {
   assert.deepEqual(result.failures, []);
   assert.deepEqual(result.outputs, {
     accepted: 'true',
     tag_ref: TAG_REF,
     target_sha: COMMIT,
+    private_images,
     gate_attempt: '1',
   });
 }
@@ -397,6 +422,7 @@ function assertRejected(result, pattern) {
   assert.equal(result.outputs.accepted, undefined, 'a rejected gate must not accept');
   assert.equal(result.outputs.tag_ref, undefined);
   assert.equal(result.outputs.target_sha, undefined);
+  assert.equal(result.outputs.private_images, undefined);
   if (pattern) assert.match(result.failures[0], pattern);
 }
 
@@ -574,6 +600,76 @@ test('the deploy workflow keeps its existing production guards', () => {
 });
 
 // ------------------------------------------------------------ acceptance ----
+
+test('private pulls use the release blobs and only the two approved digest-pinned packages', async () => {
+  const state = makeState();
+  state.trustedTree = state.trustedTree.map((entry) =>
+    entry.sha === BACKEND ? blob(entry.path, 'd'.repeat(40)) : entry,
+  );
+  state.sources[BACKEND] = `FROM ${privateNode} AS runtime\nFROM ${privateNode} AS other`;
+  state.sources[COMPOSE] = `    image: '${privateCaddy}' # pinned`;
+  const result = await automatic(state);
+  assertAccepted(result, `${privateCaddy} ${privateNode}`);
+  assert.deepEqual(
+    result.requests
+      .filter(({ endpoint }) => endpoint === 'git.getBlob')
+      .map(({ params }) => params.file_sha),
+    [BACKEND, FRONTEND, COMPOSE],
+  );
+  state.sources[COMPOSE] = `image: caddy:2-alpine@sha256:${'4'.repeat(64)} # ${privateCaddy}`;
+  assertAccepted(await manual(state), privateNode);
+  const frontend = makeState();
+  frontend.sources[FRONTEND] = `FROM --platform=linux/arm64 ${privateNode} AS build`;
+  assertAccepted(await manual(frontend), privateNode);
+  for (const line of [`image: ${privateCaddy}`, `image: "${privateCaddy}"`]) {
+    frontend.sources[COMPOSE] = line;
+    assertAccepted(await manual(frontend), `${privateCaddy} ${privateNode}`);
+  }
+});
+
+test('incomplete or untrusted image sources fail before any credential decision', async () => {
+  const state = makeState();
+  state.releaseTree = state.releaseTree.filter(({ sha }) => sha !== COMPOSE);
+  assertRejected(await manual(state), /invalid image source/);
+  const symlink = makeState();
+  symlink.releaseTree.find(({ sha }) => sha === FRONTEND).mode = '120000';
+  assertRejected(await manual(symlink), /invalid image source 'frontend\/Dockerfile'/);
+  for (const bad of [
+    { size: 0, content: '' },
+    { sha: '9'.repeat(40) },
+    { encoding: 'utf8' },
+    { size: 19 },
+    { content: 'aA==!' },
+  ]) {
+    const fixture = makeState();
+    fixture.responders['git.getBlob'] = ({ file_sha }) => ({
+      sha: file_sha,
+      encoding: 'base64',
+      size: 1,
+      content: 'aA==',
+      ...bad,
+    });
+    assertRejected(await manual(fixture), /[Ii]mage source/);
+  }
+  for (const ref of [
+    privateNode.split('@')[0],
+    privateNode.replace('-node:', '-other:'),
+    privateNode + ' extra',
+  ]) {
+    const fixture = makeState();
+    fixture.sources[BACKEND] = `FROM ${ref}`;
+    assertRejected(await manual(fixture), /Unsupported private image/);
+  }
+  for (const line of [
+    `image: "${privateCaddy}'`,
+    `image: ${privateCaddy} extra`,
+    `build: ${privateCaddy}`,
+  ]) {
+    const fixture = makeState();
+    fixture.sources[COMPOSE] = line;
+    assertRejected(await manual(fixture), /Unsupported private image/);
+  }
+});
 
 test('automatic route accepts an annotated release-tag push run', async () => {
   const result = await automatic(makeState());
@@ -835,10 +931,7 @@ for (const [label, path, replacement] of [
     state.releaseTree = makeTreeEntries().map((entry) =>
       entry.path === path ? replacement : entry,
     );
-    assertRejected(
-      await manual(state),
-      new RegExp(`'${RegExp.escape(path)}' object .* differs`),
-    );
+    assertRejected(await manual(state), new RegExp(`'${RegExp.escape(path)}' object .* differs`));
   });
 }
 
@@ -1773,6 +1866,7 @@ test('the gate emits the validated deploy attempt with every outcome', async () 
   const accepted = await manual(makeState(), TAG, { deployAttempt: '3' });
   assert.deepEqual(accepted.outputs, {
     accepted: 'true',
+    private_images: 'public',
     tag_ref: TAG_REF,
     target_sha: COMMIT,
     gate_attempt: '3',
@@ -1795,6 +1889,7 @@ for (const endpoint of [
   'git.getTag',
   'git.getCommit',
   'git.getTree',
+  'git.getBlob',
   'issues.get',
   'actions.getWorkflow',
   'actions.listWorkflowRuns',

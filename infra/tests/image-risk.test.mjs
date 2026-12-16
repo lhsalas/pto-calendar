@@ -381,6 +381,9 @@ test('a route failure still fails the named Security scan after successful scann
     snapshotEntry('.nvmrc', '100644', 'blob', 'f'.repeat(40)),
     snapshotEntry('.trivyignore.yaml', '100644', 'blob', '0'.repeat(40)),
     snapshotEntry('infra/security', '040000', 'tree', '1'.repeat(40)),
+    snapshotEntry('backend/Dockerfile', '100644', 'blob', '2'.repeat(40)),
+    snapshotEntry('frontend/Dockerfile', '100644', 'blob', '3'.repeat(40)),
+    snapshotEntry('docker-compose.prod.yml', '100644', 'blob', '4'.repeat(40)),
   ];
   const verifyRelease = async (routeResult) => {
     const scanResult = runStatus(routeResult, 'false') === 0 ? 'success' : 'failure';
@@ -440,6 +443,18 @@ test('a route failure still fails the named Security scan after successful scann
               return { data: { ref: `refs/tags/${TAG}`, object: { type: 'commit', sha } } };
             },
             getTag: async () => assert.fail('the fixture uses a lightweight tag'),
+            getBlob: async ({ file_sha }) => {
+              const source = treeEntries.find((entry) => entry.sha === file_sha);
+              const bytes = readFileSync(resolve(root, source.path));
+              return {
+                data: {
+                  sha: file_sha,
+                  encoding: 'base64',
+                  size: bytes.length,
+                  content: bytes.toString('base64'),
+                },
+              };
+            },
             getCommit: async ({ commit_sha }) => {
               assert.ok(commit_sha === trustedSha || commit_sha === sha, commit_sha);
               return {

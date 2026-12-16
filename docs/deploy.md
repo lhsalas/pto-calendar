@@ -62,13 +62,15 @@ exact release source and image pins.
 ### Private candidate images
 
 The [private GHCR publisher](../infra/runtime-base-images/candidates/README.md#private-ghcr-design)
-is on hold. The current production pins and deployment process are unchanged.
+is on hold. Production still uses the existing pins.
 Before adopting private images, verify each item below.
 
-- Give the deployment account on the VM read-only access to both packages. Use
-  a dedicated account, an expiring [classic token with `read:packages`](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
-  and a credential helper for the user running Compose. Keep credentials out
-  of the checkout, Compose files, build arguments and logs.
+- Use a separate, expiring [classic token](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+  for `lhsalas` with only `read:packages`. It can read other packages accessible
+  to that account. GHCR does not support fine-grained personal tokens. Save it
+  only as `GHCR_PULL_TOKEN` in the [production environment](#production-environment).
+  Keep it out of repository secrets, the checkout, Compose files, build
+  arguments and logs. Never grant the public repository Actions package access.
 - Use a trusted private workflow for authenticated release scans. Keep tokens
   and private images out of public pull requests and their caches and artifacts.
 - On a clean host, verify fresh pulls by digest for the target and rollback
@@ -270,16 +272,17 @@ configured `v*.*.*` tag trigger for a revision that contains the guard. With
 older revisions (for example `82cfc73`, which could skip the job) or tags
 outside the trigger.
 
-Configure these production repository values:
+Configure the repository variables and production secrets below.
 
 | Variable or secret | Type | Purpose |
 |---|---|---|
-| `OCI_PRODUCTION_DEPLOY_ENABLED` | variable | Explicit OCI deployment switch |
+| `OCI_PRODUCTION_DEPLOY_ENABLED` | variable | Keep `false` during the hold |
 | `OCI_HOST` | variable | OCI public hostname (used by HTTP smoke tests and Caddy/CORS) |
 | `OCI_DEPLOY_USER` | variable | Usually `deploy`; set to `ubuntu` for the first-time setup.sh run |
 | `OCI_KNOWN_HOSTS` | secret | Pinned SSH host key entry |
 | `OCI_SSH_HOST` | secret | OCI reserved public IP used to open the SSH connection |
 | `OCI_SSH_PRIVATE_KEY` | secret | Dedicated deploy key (private) |
+| `GHCR_PULL_TOKEN` | production environment secret | Required only for verified private Caddy or Node pins |
 
 `OCI_HOST` and `OCI_SSH_HOST` are intentionally separate: the production
 hostname points at the reserved IP via DNS and is reachable on ports 80 and
@@ -289,23 +292,53 @@ TLS termination path simple and avoids depending on DNS for the deploy.
 There is no direct tag-push trigger in `deploy-oci.yml`: ordinary `master` or
 PR CI completion is not a release.
 
-**Separate blocker for any future re-enable (not covered by this workflow).**
-The gate refuses to run from anything but the canonical default-branch
-revision of `deploy-oci.yml`, and it binds the accepted outputs to the current
-deploy attempt. That does **not** by itself protect against historical workflow
-revisions that are still dispatchable, nor against a stale privileged rerun of
-an older revision, and the `production` environment currently has no
-independently enforced branch policy or protection that excludes them. This
-document does not claim that every historical revision of the workflow is
-gated. `OCI_PRODUCTION_DEPLOY_ENABLED` remains `false`; before any *future,
-separately authorized* re-enable, an independently enforced control that
-excludes historical dispatch and stale privileged reruns must be in place. No
-repository, environment or protection setting is changed by this verification
-work.
+### Production environment
+
+In **Settings → Environments → production**, allow only the `master` branch,
+require approval from `lhsalas` and disable administrator bypass. The sole
+reviewer may approve a run they started. Review the workflow commit, verified
+tag, SHA and CI attempt before approval. Reject historical runs, unexpected
+workflows and any request during the hold. A branch filter alone cannot
+identify a rerun from an older commit on the same branch.
+
+Environment rules protect environment secrets. Before re-enabling production,
+move the three SSH secrets to this environment from a trusted copy, verify the
+new credentials and retire the repository copies. Until then, workflows outside
+the environment may still request repository credentials. Confirm the trusted
+branch and historical workflow controls independently before lifting the hold.
+
+The read-only gate reads the release's two Dockerfiles and Compose file as
+data. After all release checks pass, it outputs the exact digest-pinned private
+references or `public`. Only the approved SSH step for private pins receives
+the registry token. The runner sends it on standard input over pinned SSH.
+The VM fetches `master` and runs `infra/deploy/deploy.sh` from the matching
+workflow commit, even when its working tree still contains an older script.
+If `master` moved during approval, start over with fresh verification.
+
+As `deploy`, the script verifies the tag and SHA, logs into GHCR with
+`--password-stdin` and pulls the approved ARM64 digests before changing
+the checkout or services. It checks out the exact commit, pulls missing
+service images and builds the remaining images. A preparation failure
+restores the prior checkout and leaves services running.
+
+Authentication uses a private directory under `/dev/shm`. The script removes
+it after the build, on preparation errors and on handled signals. Check for
+abandoned `pto-ghcr.*` directories after forced termination. Compose starts
+with `--no-build --pull never` after credential removal. Once startup begins,
+migrations can change the schema, so a failure leaves the new revision checked
+out for diagnosis. A public-only release or rollback needs no registry token.
+
+To rotate, update the environment secret, verify fresh pulls of both target
+and rollback digests in an approved test, then revoke the old token. After
+the last private rollback window, remove the secret and revoke the token.
+This support does not authorize publishing images or enabling deployments.
+
+### Manual recovery
 
 Do not fall back to direct-host recovery on the VM if verification fails.
-After the hold is lifted, obtain separate authorization for recovery and use
-the verified release ref and expected commit SHA:
+After the hold is lifted, obtain separate authorization for recovery. Use
+the approved workflow for private pins. For public-only releases, use the
+verified release ref and expected commit SHA:
 
 ```bash
 ssh deploy@<reserved-public-ip>
@@ -589,9 +622,9 @@ Remove only these obsolete **repository variables**:
 - `GCP_RATE_LIMIT_REDIS_URL_SECRET`, `GCP_REGION`
 - `GCP_RUNTIME_SERVICE_ACCOUNT`, `GCP_SESSION_SECRET_SECRET`
 
-Retain all six OCI workflow inputs from section 3 and all four recovery secrets
-from section 2. Re-inventory names only: expect seven repository secrets and
-three variables unless unrelated entries were added. Preserve environment
-settings and unrelated configuration. Deleting GitHub entries does not revoke
+Retain the OCI workflow inputs from section 3 and all four recovery secrets
+from section 2. Check names in the repository and production environment
+separately. Preserve the production rules, any active private pull token and
+unrelated configuration. Deleting GitHub entries does not revoke
 Google IAM, delete cloud secrets/archives, or alter the Firebase redirect;
 cloud teardown requires a separate approved task.

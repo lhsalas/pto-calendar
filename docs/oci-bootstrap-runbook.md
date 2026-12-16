@@ -92,21 +92,25 @@ Lower TTL after cutover if the old value was higher.
 
 | Variable | Value |
 |---|---|
-| `OCI_PRODUCTION_DEPLOY_ENABLED` | `true` |
+| `OCI_PRODUCTION_DEPLOY_ENABLED` | `false` until the owner separately authorizes deployment after the #247 release checks |
 | `OCI_HOST` | `pto-calendar.lhsalas.com` |
 | `OCI_DEPLOY_USER` | the SSH user, e.g. `deploy` |
 
-### Secrets (Settings -> Secrets and variables -> Actions -> Secrets)
+### Production secrets (Settings → Environments → production)
+
+Apply the [production environment rules](deploy.md#production-environment)
+before storing credentials. Keep recovery copies separate from workflow inputs.
 
 | Secret | Source |
 |---|---|
 | `OCI_KNOWN_HOSTS` | pinned key for the reserved IP, collected with `ssh-keyscan -H <reserved-public-ip>` and independently verified |
 | `OCI_SSH_HOST` | reserved public IP used for the SSH connection |
 | `OCI_SSH_PRIVATE_KEY` | the deploy key's private key (no passphrase) |
+| `GHCR_PULL_TOKEN` | For private pins only, an expiring classic token for `lhsalas` with only `read:packages` |
 
 Verify the SSH host key fingerprint through a trusted console before pinning
 `OCI_KNOWN_HOSTS`. SSH connects to `OCI_SSH_HOST`, not the public HTTPS hostname.
-The workflow reads only these three secrets and three variables. Keep
+The initial VM setup requires public base images. Keep
 `OCI_DB_PASSWORD`, `OCI_SESSION_SECRET`, `OCI_RATE_LIMIT_REDIS_URL`, and
 `OCI_BACKUP_ENCRYPTION_KEY` as recovery copies, with matching values in an
 external password vault; the application reads its VM-local protected `.env`.
