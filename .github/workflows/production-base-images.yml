@@ -21,15 +21,16 @@ on:
       source:
         description: >-
           Candidate source. 'upstream' rebuilds from the pinned official image
-          (validate.sh). 'busybox-r32' derives the candidate from the immutable child
+          (validate.sh). 'busybox-pinned' derives the candidate from the immutable child
           of the verified BusyBox r31 predecessor index and upgrades the signed
-          Alpine busybox family to 1.37.0-r32. For PostgreSQL it also rebuilds
-          gosu with Go 1.26.12. The adopted r32 production anchor is checked separately.
-          'busybox-r32' supports nginx and postgres only.
+          Alpine BusyBox family using architecture-specific pins. For PostgreSQL it rebuilds
+          gosu with Go 1.26.12 and verifies signed krb5-libs 1.22.4-r0.
+          The adopted r32 production anchor is checked separately.
+          'busybox-pinned' supports nginx and postgres. Publication requires r34 on both platforms.
         type: choice
         options:
           - upstream
-          - busybox-r32
+          - busybox-pinned
         default: upstream
 
 permissions: {}
@@ -67,14 +68,18 @@ jobs:
             *) echo "::error::unsupported kind: $KIND"; exit 1 ;;
           esac
           case "$SOURCE" in
-            upstream|busybox-r32) ;;
+            upstream|busybox-pinned) ;;
             *) echo "::error::unsupported source: $SOURCE"; exit 1 ;;
           esac
-          if [ "$SOURCE" = 'busybox-r32' ]; then
+          if [ "$PUBLISH" = true ] && [ "$SOURCE" = upstream ] && [[ "$KIND" == postgres || "$KIND" == all ]]; then
+            echo "::error::PostgreSQL requires the signed BusyBox update before publication"
+            exit 1
+          fi
+          if [ "$SOURCE" = 'busybox-pinned' ]; then
             for kind in "${kinds[@]}"; do
               case "$kind" in
                 nginx|postgres) ;;
-                *) echo "::error::source busybox-r32 supports nginx and postgres only; requested: $kind"; exit 1 ;;
+                *) echo "::error::source busybox-pinned supports nginx and postgres only; requested: $kind"; exit 1 ;;
               esac
             done
           fi
@@ -152,7 +157,7 @@ jobs:
           printf '%s  %s\n' "$TRIVY_SHA" "$TRIVY_ASSET" | sha256sum --check --strict
           tar -xzf "$TRIVY_ASSET" trivy
       - name: Install checksum-verified Umoci 0.6.0
-        if: ${{ inputs.source == 'busybox-r32' }}
+        if: ${{ inputs.source == 'busybox-pinned' }}
         shell: bash
         env:
           ARCH: ${{ matrix.arch }}
@@ -182,8 +187,8 @@ jobs:
             nginx|node) bash infra/runtime-base-images/validate.sh "$KIND" "$ARCH" "$RUNNER_TEMP/verified" ;;
             *) exit 1 ;;
           esac
-      - name: Verify the pinned-image BusyBox r32 candidate and export the tested archive
-        if: ${{ inputs.source == 'busybox-r32' }}
+      - name: Verify the pinned-image BusyBox candidate and export the tested archive
+        if: ${{ inputs.source == 'busybox-pinned' }}
         shell: bash
         env:
           ARCH: ${{ matrix.arch }}
@@ -236,6 +241,7 @@ jobs:
       - name: Verify archives before obtaining registry credentials
         id: archives
         env:
+          SOURCE: ${{ inputs.source }}
           KIND: ${{ matrix.kind }}
         shell: bash
         run: |
@@ -257,13 +263,17 @@ jobs:
             [[ $(cat SHA256SUMS) == "$checksum" ]]
             archive_sha=${checksum%% *}
             verified="pto-$KIND-verified:$arch"
-            jq -e --arg arch "$arch" --arg tag "$verified" --arg sha "$archive_sha" --arg kind "$KIND" --arg version "$version" '
+            jq -e --arg arch "$arch" --arg tag "$verified" --arg sha "$archive_sha" --arg kind "$KIND" --arg source "$SOURCE" --arg version "$version" '
               .status == "passed" and .nativeArchitecture.verified == true and
               .nativeArchitecture.arch == $arch and .nativeArchitecture.platform == ("linux/" + $arch) and
               .image.tag == $tag and .image.archive == "image.tar" and .image.archiveSha256 == $sha and
+              (($source == "upstream" and $kind != "postgres") or
+                ($source == "busybox-pinned" and .source.kind == "busybox-r34" and
+                 .versions.busybox == "1.37.0-r34" and .source.busyboxTo == .versions.busybox and
+                 .scan.mergedFilesystemSecretFindings == 0 and .scan.mergedFilesystemSecretScan.archiveDerived == true)) and
               .versions[$kind] == $version and .versions.openssl == "3.5.10-r0" and
               ($kind != "postgres" or (.versions.libxml2 == "2.13.9-r5" and
-                .versions.gosu == "1.20" and .versions.go == "go1.26.12")) and
+                .versions.krb5Libs == "1.22.4-r0" and .versions.gosu == "1.20" and .versions.go == "go1.26.12")) and
               .scan.tool == "trivy" and .scan.version == "0.76.2" and
               .scan.ignoreFile == false and .scan.ignoreUnfixed == false and .scan.allSeverities == true and
               .scan.scanners == ["vuln", "secret"] and .scan.blockingFixableHighCritical == 0 and

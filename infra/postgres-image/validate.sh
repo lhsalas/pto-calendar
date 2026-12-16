@@ -18,7 +18,7 @@ readonly BASE_REF="docker.io/library/postgres:16-alpine@sha256:${BASE_INDEX_SHA}
 readonly ALPINE_VERSION="3.24.4"
 readonly POSTGRES_VERSION="16.16"
 readonly LIBXML2_VERSION="2.13.9-r5"
-readonly KRB5_VERSION="1.22.3-r0"
+readonly KRB5_VERSION="1.22.4-r0"
 readonly LIBSXLT_VERSION="1.1.43-r4"
 readonly OPENSSL_VERSION="3.5.10-r0"
 readonly GOSU_VERSION="1.20"
@@ -159,12 +159,16 @@ case "$PLATFORM" in
     LIBXML2_PAYLOAD_SHA="$X86_64_PAYLOAD_SHA"
     LIBCRYPTO3_APK_SHA="$X86_64_LIBCRYPTO3_APK_SHA"
     LIBSSL3_APK_SHA="$X86_64_LIBSSL3_APK_SHA"
+    KRB5_APK_SHA="c5a1ead1ac402f4afe3974f4d10c2de3d29bd48c04bfb62501202c88dccc1b37"
+    KRB5_PAYLOAD_SHA="92a291ad6f775e4418e2b06c9c61e04be37289757e2aa46b1906c97cc8e8f485"
     ;;
   arm64)
     LIBXML2_APK_SHA="$ARM64_APK_SHA"
     LIBXML2_PAYLOAD_SHA="$ARM64_PAYLOAD_SHA"
     LIBCRYPTO3_APK_SHA="$ARM64_LIBCRYPTO3_APK_SHA"
     LIBSSL3_APK_SHA="$ARM64_LIBSSL3_APK_SHA"
+    KRB5_APK_SHA="7f2a9e3f392569faa3c74fe97d4349cc69052e1036c4a0b39d528431e027425d"
+    KRB5_PAYLOAD_SHA="80c985e3917a233e649fb135a615f55377bb7d739d76f07177e847ed1df031da"
     ;;
 esac
 
@@ -174,6 +178,8 @@ esac
 grep -Fq "libxml2=2.13.9-r5" "$DOCKERFILE" || fail "Dockerfile must assert libxml2=2.13.9-r5"
 grep -Fq "libcrypto3=3.5.10-r0" "$DOCKERFILE" || fail "Dockerfile must assert libcrypto3=3.5.10-r0"
 grep -Fq "libssl3=3.5.10-r0" "$DOCKERFILE" || fail "Dockerfile must assert libssl3=3.5.10-r0"
+grep -Fq "krb5-libs=$KRB5_VERSION" "$DOCKERFILE" || fail "Dockerfile must assert krb5-libs=$KRB5_VERSION"
+grep -Fq "apk verify krb5-libs-$KRB5_VERSION.apk" "$DOCKERFILE" || fail "Dockerfile must verify the signed Kerberos APK"
 grep -Fq "go=1.26.12-r0" "$DOCKERFILE" || fail "Dockerfile must pin go=1.26.12-r0"
 grep -Fq "$GOSU_COMMIT" "$DOCKERFILE" || fail "Dockerfile must pin gosu commit $GOSU_COMMIT"
 grep -Fq "apk verify" "$DOCKERFILE" || fail "Dockerfile must verify the signed libxml2 APK"
@@ -254,6 +260,9 @@ docker run --rm -i --network none --platform "linux/$PLATFORM" \
   -e EXPECTED_PAYLOAD_SHA="$LIBXML2_PAYLOAD_SHA" \
   -e EXPECTED_LIBCRYPTO3_APK_SHA="$LIBCRYPTO3_APK_SHA" \
   -e EXPECTED_LIBSSL3_APK_SHA="$LIBSSL3_APK_SHA" \
+  -e EXPECTED_KRB5="$KRB5_VERSION" \
+  -e EXPECTED_KRB5_APK_SHA="$KRB5_APK_SHA" \
+  -e EXPECTED_KRB5_PAYLOAD_SHA="$KRB5_PAYLOAD_SHA" \
   "$IMAGE_TAG" -eu <<'STATIC_CHECK'
 test "$(cat /etc/alpine-release)" = "$EXPECTED_ALPINE"
 postgres --version | grep -Fq "PostgreSQL) $EXPECTED_POSTGRES"
@@ -272,7 +281,7 @@ if apk --no-network info -e "libssl3=3.5.9-r0" >/dev/null 2>&1; then
   echo "old libssl3 still installed" >&2
   exit 1
 fi
-apk --no-network info -e "krb5-libs=1.22.3-r0" >/dev/null 2>&1
+apk --no-network info -e "krb5-libs=$EXPECTED_KRB5" >/dev/null 2>&1
 apk --no-network info -e "libxslt=1.1.43-r4" >/dev/null 2>&1
 test "$(apk --no-network info 2>/dev/null | wc -l)" -eq 45
 apk --no-network info -v 2>/dev/null | grep -Fqx 'libxml2-2.13.9-r5'
@@ -327,7 +336,12 @@ apk verify /usr/share/postgres-image/provenance/libssl3-3.5.10-r0.apk >/dev/null
   test "$(sha256sum libxml2-2.13.9-r5.apk | awk '{print $1}')" = "$EXPECTED_APK_SHA"
   test "$(sha256sum libcrypto3-3.5.10-r0.apk | awk '{print $1}')" = "$EXPECTED_LIBCRYPTO3_APK_SHA"
   test "$(sha256sum libssl3-3.5.10-r0.apk | awk '{print $1}')" = "$EXPECTED_LIBSSL3_APK_SHA"
+  apk verify "krb5-libs-$EXPECTED_KRB5.apk" >/dev/null
+  test "$(sha256sum "krb5-libs-$EXPECTED_KRB5.apk" | awk '{print $1}')" = "$EXPECTED_KRB5_APK_SHA"
 )
+test "$(sha256sum /usr/lib/libkrb5.so.3.3 | awk '{print $1}')" = "$EXPECTED_KRB5_PAYLOAD_SHA"
+test -s /usr/share/licenses/pto-postgres/krb5-NOTICE.txt
+test -s /usr/share/licenses/pto-postgres/krb5-GSSAPI-LICENSE.txt
 test "$(sha256sum /usr/lib/libxml2.so.2.13.9 | awk '{print $1}')" = "$EXPECTED_PAYLOAD_SHA"
 
 test ! -e /src

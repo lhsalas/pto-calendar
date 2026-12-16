@@ -11,18 +11,19 @@ The image is built from the exact Docker Official multi-arch index:
 postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
 ```
 
-It upgrades only the signed Alpine `libxml2 2.13.9-r5` package and the matching
-`libcrypto3`/`libssl3 3.5.10-r0` OpenSSL pair, and rebuilds
+It upgrades the signed Alpine `libxml2 2.13.9-r5`, `krb5-libs 1.22.4-r0` and
+`libcrypto3`/`libssl3 3.5.10-r0` packages. It rebuilds
 upstream `gosu 1.20` from commit
 `29b939aa5bd4dc588af765b8248f6e39150d2565` with signed Alpine
 `go 1.26.12-r0`. It preserves the base entrypoint, PostgreSQL user/group,
 `PGDATA`, directory permissions, and `su-exec -> gosu` behavior.
 
 For [#392](https://github.com/lhsalas/pto-calendar/issues/392), use the
-[BusyBox r32 proof](../runtime-base-images/README.md#busybox-candidate-proof-verification-only)
+[BusyBox proof](../runtime-base-images/README.md#busybox-candidate-proof-verification-only)
 for the release candidate. It reuses this Dockerfile's reviewed gosu build
-instructions on the immutable project predecessor and verifies the signed r32
-update in the same build. This directory's standalone upstream build does
+and Kerberos instructions on the immutable project predecessor and verifies
+the signed BusyBox update in the same build. The publisher requires r34 on
+both platforms. The ARM64 r32 rehearsal cannot qualify. This directory's standalone upstream build does
 not include that update. It remains subject to the full scan and cannot
 serve as an intermediate release. A Dockerfile change requires reviewing
 the extracted instructions and updating `GOSU_RECIPE_SHA` in the proof.
@@ -109,7 +110,7 @@ The exact success shape is:
     "postgres": "16.16",
     "libxml2": "2.13.9-r5",
     "openssl": "3.5.10-r0",
-    "krb5Libs": "1.22.3-r0",
+    "krb5Libs": "1.22.4-r0",
     "libxslt": "1.1.43-r4",
     "gosu": "1.20",
     "go": "go1.26.12"
@@ -156,21 +157,25 @@ The script fails closed unless all of the following pass:
   `libxml2 2.13.9-r2`, `libcrypto3`/`libssl3 3.5.9-r0`, `krb5-libs 1.22.3-r0`, `libxslt 1.1.43-r4`, and gosu
   `1.20` built with Go `1.24.6`.
 - The Dockerfile contains two exact pinned `FROM` lines, exact libxml2,
-  libcrypto3/libssl3 and Go pins, the exact gosu commit, `apk verify`, no
+  libcrypto3/libssl3, Kerberos and Go pins, the exact gosu commit, `apk verify`, no
   `--allow-untrusted`, no `ADD`, and no context `COPY`.
 - The built image is native architecture and carries the expected base,
   libxml2, OpenSSL, gosu, Go and
   `org.opencontainers.image.source=https://github.com/lhsalas/pto-calendar`.
 - The final image has Alpine/PostgreSQL versions, exactly 45 packages,
   `libxml2 2.13.9-r5` and `libcrypto3`/`libssl3 3.5.10-r0` (old versions
-  absent), the expected krb5/libxslt versions, and an `/etc/apk/world`
+  absent), `krb5-libs 1.22.4-r0`, unchanged libxslt, and an `/etc/apk/world`
   identical to the base (targeted upgrades do not add world pins).
 - The gosu binary reports `1.20 (go1.26.12 on linux/<arch>; gc)`. Its full Go
   build metadata file contains Go 1.26.12, `vcs.revision=29b939...`,
   `vcs.modified=false`, the pinned module versions, and `CGO_ENABLED=0`.
-- The signed libxml2, libcrypto3 and libssl3 provenance APKs pass
+- The signed libxml2, libcrypto3, libssl3 and krb5-libs provenance APKs pass
   `apk verify` offline, match the architecture-specific APK SHA-256 values,
-  and the installed `/usr/lib/libxml2.so.2.13.9` matches its payload hash.
+  and the installed libxml2 and libkrb5 libraries match their payload hashes.
+  The builder extracts NOTICE and the GSSAPI license from the checksum-pinned
+  [MIT source archive](https://web.mit.edu/kerberos/krb5-1.22/) used by the
+  [Alpine recipe](https://github.com/alpinelinux/aports/blob/7b9e5436b766118ff171909b4f3be78d4feb58ab/main/krb5/APKBUILD).
+  The runtime checks both files under `/usr/share/licenses/pto-postgres`.
 - The gosu Apache-2.0 license, Go Authors BSD text/patent grant from the signed
   Alpine toolchain, and the two statically linked module licenses are present
   and readable. No Go toolchain/source, `/src`, `/go`, or `.git` directory is in
@@ -204,7 +209,7 @@ The script fails closed unless all of the following pass:
 - **Base**: immutable Docker Official multi-arch index; the native Docker
   engine selects its own child. No architecture-specific child substitution,
   tag fallback, or emulation.
-- **libxml2/OpenSSL**: only `libxml2`, `libcrypto3` and `libssl3` are upgraded
+- Alpine upgrades cover `libxml2`, `libcrypto3`, `libssl3` and `krb5-libs`
   through the base's signed Alpine v3.24 repositories; no `--allow-untrusted`,
   no extra repository, no arbitrary `apk upgrade`. The exact packages are
   downloaded into the image's provenance directory and verified with
@@ -231,13 +236,14 @@ The script fails closed unless all of the following pass:
   credentials are copied or referenced. Public upstream URLs, signed packages,
   public licenses, and the built binary are the only inputs.
 
-Exact signed Alpine v3.24 OpenSSL 3.5.10-r0 APK SHA-256 values
+Exact signed Alpine v3.24 OpenSSL and Kerberos APK SHA-256 values
 (verified in both official architecture indexes and with `apk verify`):
 
 | APK                        | amd64                                                              | arm64                                                              |
 | -------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
 | `libcrypto3-3.5.10-r0.apk` | `4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817` | `98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2` |
 | `libssl3-3.5.10-r0.apk`    | `f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4` | `48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4` |
+| `krb5-libs-1.22.4-r0.apk`  | `c5a1ead1ac402f4afe3974f4d10c2de3d29bd48c04bfb62501202c88dccc1b37` | `7f2a9e3f392569faa3c74fe97d4349cc69052e1036c4a0b39d528431e027425d` |
 
 ## Fresh-advisory fail-safe
 

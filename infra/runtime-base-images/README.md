@@ -311,14 +311,17 @@ uploaded. This proof does not change image pins, authorize production use or
 publication, or close [#247](https://github.com/lhsalas/pto-calendar/issues/247).
 
 The candidate is always derived from the immutable child of the fixed BusyBox
-r31 predecessor index, so the r31 to r32 derivation inputs never move. Production
+r31 predecessor index, so the derivation inputs never move. Production
 is validated separately: the pinned production reference must be the approved
 BusyBox r32 successor index adopted by
 [#348](https://github.com/lhsalas/pto-calendar/issues/348), and any other
 reference is rejected.
 
 [The PostgreSQL proof](verify-busybox.sh) also rebuilds gosu 1.20 with the
-signed Alpine Go 1.26.12-r0 package. The pinned predecessor embeds Go 1.26.11.
+signed Alpine Go 1.26.12-r0 package. It upgrades krb5-libs from 1.22.3-r0 to
+1.22.4-r0 with a signature and SHA-256 check before offline installation.
+The library and two MIT Kerberos notice files are checked again in the merged
+archive. The pinned predecessor embeds Go 1.26.11.
 The builder uses the same child digest and the checksum-locked
 [upstream recipe](../postgres-image/Dockerfile). It verifies the revision,
 modules and all six inherited notice files before copying just the binary and
@@ -327,7 +330,12 @@ change. The other inherited labels and runtime settings must match. Verify
 the compiler in the running binary, build metadata, Trivy inventory and both
 native handoff receipts. Old receipts fail before registry login.
 
-Use `kind=postgres` and `source=busybox-r32` for a future approved dry run.
+Use `kind=postgres` and `source=busybox-pinned` for a future approved dry run.
+The AMD64 rehearsal uses Alpine BusyBox r34. ARM64 still uses the signed r32
+packages while Alpine's v3.24 ARM64 index lags. The publisher requires r34
+on both architectures. Verify the ARM64 packages and pin their hashes before
+repeating both native checks. PostgreSQL cannot publish via `source=upstream`,
+including through `kind=all`.
 The candidate keeps the predecessors' layers, including the old gosu bytes
 under the replacement. The raw and merged filesystem checks cover the active
 runtime. No release, pin update or deployment follows from passing this proof.
@@ -370,10 +378,10 @@ TRIVY_BIN=/absolute/path/to/verified/trivy CONTAINER_ENGINE=podman \
 
 Local AMD64 results do not substitute for either native ARM64 job.
 
-## BusyBox r32 publisher hand-off (opt-in)
+## BusyBox publisher hand-off (opt-in)
 
 [#346](https://github.com/lhsalas/pto-calendar/issues/346) lets the verified
-BusyBox r32 candidate reach the controlled publisher without changing the
+BusyBox candidate reach the controlled publisher without changing the
 verification-only pull-request proof. The hand-off is **off by default**: with
 `PTO_BUSYBOX_EXPORT_DIR` unset, `verify-busybox.sh` behaves exactly as before
 and disposes the tested archive with its scratch directory.
@@ -464,10 +472,10 @@ master-only, `workflow_dispatch`-only and `inputs.publish` guards, and its
 `production-base-images.yml` accepts two new dispatch inputs:
 
 - `kind` — `all` (default, previous behaviour), `postgres`, `nginx` or `node`
-- `source` — `upstream` (default, `validate.sh`) or `busybox-r32`
+- `source` — `upstream` (default, `validate.sh`) or `busybox-pinned`
   (`verify-busybox.sh` with the hand-off enabled)
 
-`busybox-r32` supports `nginx` and `postgres` only; requesting `node` with it
+`busybox-pinned` supports `nginx` and `postgres` only; requesting `node` with it
 fails the plan job. This lets the Nginx and PostgreSQL families be verified and
 handed off while the Node candidate remains blocked in
 [#247](https://github.com/lhsalas/pto-calendar/issues/247).

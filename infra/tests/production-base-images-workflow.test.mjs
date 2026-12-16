@@ -51,6 +51,14 @@ test('the PostgreSQL rebuild uses the reviewed compiler and exact pinned recipe'
     licenses,
   );
   assert.match(verifier, /COPY --from=gosu-builder \/payload\/ \//);
+  const update = recipe
+    .split('# BEGIN verified Kerberos update\n')[1]
+    .split('# END verified Kerberos update')[0];
+  const check = update.indexOf('apk verify krb5-libs-1.22.4-r0.apk');
+  assert.ok(check > update.indexOf('sha256sum -c -') && check > 0);
+  assert.ok(update.indexOf('apk --no-network add --upgrade ./krb5-libs-1.22.4-r0.apk') > check);
+  assert.match(update, /libkrb5\.so\.3\.3 \| cmp - \/usr\/lib\/libkrb5\.so\.3\.3/);
+  assert.match(verifier, /scan_pkg_version krb5-libs/);
   assert.match(verifier, /gosu postgres id -u/);
   assert.match(verifier, /su-exec nobody id -u/);
 });
@@ -83,7 +91,7 @@ for (const [name, job] of [
   ['native PR proof', proof.jobs.verify],
   ['publisher', workflow.jobs.publish],
 ]) {
-  test(`${name} rejects the previous PostgreSQL compiler receipt before loading the archive`, () => {
+  test(`${name} rejects stale PostgreSQL receipts before loading the archive`, () => {
     const step = job.steps.find((s) => s.run?.includes('.versions.go'));
     const filter = step?.run.match(/--arg version "\$version" '([^']+)' verification\.json/);
     assert.ok(filter);
@@ -91,7 +99,8 @@ for (const [name, job] of [
     for (const arch of ['amd64', 'arm64']) {
       const tag = `pto-postgres-verified:${arch}`;
       const sha = 'c'.repeat(64);
-      const run = (go) =>
+      const pin = job === proof.jobs.verify && arch === 'arm64' ? 'r32' : 'r34';
+      const run = (go, versions = {}, source = {}, scan = {}, route = 'busybox-pinned') =>
         spawnSync(
           'jq',
           [
@@ -111,6 +120,9 @@ for (const [name, job] of [
             '--arg',
             'version',
             '16.16',
+            '--arg',
+            'source',
+            route,
             filter[1],
           ],
           {
@@ -118,12 +130,16 @@ for (const [name, job] of [
               status: 'passed',
               nativeArchitecture: { verified: true, arch, platform: `linux/${arch}` },
               image: { tag, archive: 'image.tar', archiveSha256: sha },
+              source: { kind: 'busybox-' + pin, busyboxTo: '1.37.0-' + pin, ...source },
               versions: {
+                busybox: '1.37.0-' + pin,
+                krb5Libs: '1.22.4-r0',
                 postgres: '16.16',
                 openssl: '3.5.10-r0',
                 libxml2: '2.13.9-r5',
                 gosu: '1.20',
                 go,
+                ...versions,
               },
               scan: {
                 tool: 'trivy',
@@ -135,6 +151,9 @@ for (const [name, job] of [
                 blockingFixableHighCritical: 0,
                 imageConfigSecrets: true,
                 secretFindings: 0,
+                mergedFilesystemSecretFindings: 0,
+                mergedFilesystemSecretScan: { archiveDerived: true },
+                ...scan,
               },
               policy: { secretFindingsBlockingAtAnySeverity: true },
             }),
@@ -143,11 +162,30 @@ for (const [name, job] of [
       assert.equal(run('go1.26.12'), 0);
       assert.equal(run('go1.26.11'), 1);
       assert.equal(run(undefined), 1);
+      for (const krb5Libs of [undefined, '1.22.3-r0']) {
+        assert.equal(run('go1.26.12', { krb5Libs }), 1);
+      }
+      assert.equal(run('go1.26.12', { busybox: '1.37.0-r31' }), 1);
+      assert.equal(run('go1.26.12', {}, { kind: 'upstream' }), 1);
+      assert.equal(run('go1.26.12', {}, { busyboxTo: undefined }), 1);
+      assert.equal(run('go1.26.12', {}, {}, { mergedFilesystemSecretFindings: 1 }), 1);
+      assert.equal(run('go1.26.12', {}, {}, { mergedFilesystemSecretScan: undefined }), 1);
+      if (job === workflow.jobs.publish) {
+        assert.equal(run('go1.26.12', {}, {}, {}, 'upstream'), 1);
+        assert.equal(
+          run(
+            'go1.26.12',
+            { busybox: '1.37.0-r32' },
+            { kind: 'busybox-r32', busyboxTo: '1.37.0-r32' },
+          ),
+          1,
+        );
+      }
     }
   });
 }
 
-function runPlan(kind, source) {
+function runPlan(kind, source, publish = 'false') {
   const scratch = mkdtempSync(join(tmpdir(), 'pto-plan-'));
   const output = join(scratch, 'github-output');
   const summary = join(scratch, 'github-summary');
@@ -160,7 +198,7 @@ function runPlan(kind, source) {
         ...process.env,
         KIND: kind,
         SOURCE: source,
-        PUBLISH: 'false',
+        PUBLISH: publish,
         GITHUB_OUTPUT: output,
         GITHUB_STEP_SUMMARY: summary,
       },
@@ -285,10 +323,18 @@ test('the default upstream all selection plans three families on both architectu
   }
 });
 
-test('each supported busybox-r32 family plans exactly its own two architectures', () => {
+test('upstream PostgreSQL is verification-only even when selected through all', () => {
+  for (const kind of ['all', 'postgres']) {
+    assert.notEqual(runPlan(kind, 'upstream', 'true').status, 0);
+    assert.equal(runPlan(kind, 'upstream').status, 0);
+  }
+  assert.equal(runPlan('nginx', 'upstream', 'true').status, 0);
+});
+
+test('each supported busybox-pinned family plans exactly its own two architectures', () => {
   for (const kind of ['nginx', 'postgres']) {
-    const { status, verifyMatrix, publishMatrix } = runPlan(kind, 'busybox-r32');
-    assert.equal(status, 0, `${kind} busybox-r32 must plan`);
+    const { status, verifyMatrix, publishMatrix } = runPlan(kind, 'busybox-pinned');
+    assert.equal(status, 0, `${kind} busybox-pinned must plan`);
     assert.equal(verifyMatrix.length, 2);
     assert.deepEqual(verifyMatrix.map((entry) => entry.arch).sort(), ['amd64', 'arm64']);
     assert.ok(verifyMatrix.every((entry) => entry.kind === kind));
@@ -307,11 +353,11 @@ test('each single upstream family plans exactly its own two architectures', () =
 
 test('unsupported selections fail closed without emitting a matrix', () => {
   const rejected = [
-    ['all', 'busybox-r32'],
-    ['node', 'busybox-r32'],
+    ['all', 'busybox-pinned'],
+    ['node', 'busybox-pinned'],
     ['bogus', 'upstream'],
     ['all', 'bogus'],
-    ['bogus', 'busybox-r32'],
+    ['bogus', 'busybox-pinned'],
   ];
   for (const [kind, source] of rejected) {
     const { status, verifyMatrix, publishMatrix } = runPlan(kind, source);
@@ -325,19 +371,19 @@ test('unsupported selections fail closed without emitting a matrix', () => {
   }
 });
 
-test('the busybox-r32 verify step enables the hand-off and stays non-publishing', () => {
+test('the busybox-pinned verify step enables the hand-off and stays non-publishing', () => {
   const step = workflow.jobs.verify.steps.find(
     (candidate) =>
       typeof candidate.run === 'string' && candidate.run.includes('PTO_BUSYBOX_EXPORT_DIR'),
   );
-  assert.ok(step, 'the busybox-r32 verify step must exist');
+  assert.ok(step, 'the busybox-pinned verify step must exist');
   assert.match(step.run, /export PTO_BUSYBOX_EXPORT_DIR="\$RUNNER_TEMP\/verified"/);
   assert.match(step.run, /export CONTAINER_ENGINE=docker/);
   assert.match(step.run, /bash infra\/runtime-base-images\/verify-busybox\.sh "\$KIND" "\$ARCH"/);
   for (const forbidden of ['docker login', 'docker push', 'imagetools create', 'ghcr.io']) {
     assert.ok(
       !step.run.includes(forbidden),
-      `the busybox-r32 verify step must not contain ${forbidden}`,
+      `the busybox-pinned verify step must not contain ${forbidden}`,
     );
   }
 });

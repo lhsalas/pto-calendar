@@ -23,6 +23,14 @@ ENV GOSU_VERSION=1.20 \
 
 RUN apk add --no-cache go=1.26.12-r0 git
 
+# Preserve the notices from the exact source tarball used by Alpine.
+RUN set -eu; \
+    wget -O /tmp/krb5.tgz https://web.mit.edu/kerberos/dist/krb5/1.22/krb5-1.22.4.tar.gz; \
+    echo '969021454c4bf0c0498dfe39741df95162df00245bffb60e48686f3ff49df63456639071b61e87fa8880aff706d63f21826cd71e51070b885152e985afce00e5  /tmp/krb5.tgz' | sha512sum -c -; \
+    mkdir -p /out/krb5; \
+    tar -xzOf /tmp/krb5.tgz krb5-1.22.4/NOTICE > /out/krb5/krb5-NOTICE.txt; \
+    tar -xzOf /tmp/krb5.tgz krb5-1.22.4/src/lib/gssapi/LICENSE > /out/krb5/krb5-GSSAPI-LICENSE.txt
+
 RUN git clone --depth 1 --branch "${GOSU_VERSION}" \
         https://github.com/tianon/gosu.git /src/gosu \
  && test "$(git -C /src/gosu rev-parse HEAD)" = "${GOSU_COMMIT}" \
@@ -54,7 +62,7 @@ LABEL org.opencontainers.image.base.name="docker.io/library/postgres:16-alpine" 
       io.pto.postgres-image.gosu.commit="29b939aa5bd4dc588af765b8248f6e39150d2565" \
       io.pto.postgres-image.go.version="go1.26.12"
 
-# Upgrade only the three vulnerable base packages, all from the base's signed
+# Upgrade libxml2 and OpenSSL first, all from the base's signed
 # Alpine v3.24 repositories. The exact assertions fail closed if the repository
 # no longer resolves the intended revisions. The APKs are retained in the
 # provenance directory so validate.sh can re-verify their signatures offline.
@@ -79,6 +87,33 @@ RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 \
 RUN install -d -m 0755 \
         /usr/share/licenses/pto-postgres \
         /usr/share/postgres-image
+
+# BEGIN verified Kerberos update
+# The BusyBox proof reuses this block on its pinned PostgreSQL predecessor.
+COPY --from=gosu-builder /out/krb5/ /usr/share/licenses/pto-postgres/
+RUN set -eu; \
+    cd /usr/share/licenses/pto-postgres; \
+    echo 'a11085f3471c71bead67a61038d45cb60b306434ccaaaeef2f59ffb4b474077e  krb5-NOTICE.txt' | sha256sum -c -; \
+    echo 'c4ab82b506f53b97e7bf7ee2b71152da792e0d5578da4089ed17b4dd8798aedf  krb5-GSSAPI-LICENSE.txt' | sha256sum -c -; \
+    cd /usr/share/postgres-image/provenance; \
+    case "$(apk --print-arch)" in \
+      x86_64) hash=c5a1ead1ac402f4afe3974f4d10c2de3d29bd48c04bfb62501202c88dccc1b37 ;; \
+      aarch64) hash=7f2a9e3f392569faa3c74fe97d4349cc69052e1036c4a0b39d528431e027425d ;; \
+      *) exit 1 ;; \
+    esac; \
+    apk --no-network info -e 'krb5-libs=1.22.3-r0' >/dev/null; \
+    apk fetch --no-cache -o . krb5-libs; \
+    echo "$hash  krb5-libs-1.22.4-r0.apk" | sha256sum -c -; \
+    apk verify krb5-libs-1.22.4-r0.apk; \
+    cp /etc/apk/world /tmp/world.krb5; \
+    apk --no-network add --upgrade ./krb5-libs-1.22.4-r0.apk; \
+    cat /tmp/world.krb5 > /etc/apk/world; \
+    rm /tmp/world.krb5; \
+    apk --no-network add --simulate; \
+    apk --no-network info -e 'krb5-libs=1.22.4-r0' >/dev/null; \
+    tar -xzOf krb5-libs-1.22.4-r0.apk usr/lib/libkrb5.so.3.3 | cmp - /usr/lib/libkrb5.so.3.3; \
+    sha256sum krb5-libs-1.22.4-r0.apk >> packages.sha256
+# END verified Kerberos update
 
 # Binary and complete Go build metadata; no source tree or .git directory is
 # copied into the final image.
