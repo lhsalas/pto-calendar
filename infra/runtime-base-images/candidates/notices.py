@@ -14,13 +14,13 @@ SRC = Path(__file__).resolve().parent
 # Reconcile the inventories and review the actual text before changing these.
 DIGESTS = {
     "caddy": {
-        "amd64": "379fc69d5f405e6ceed5434565ddb769dbb8f897f8b73c9a7f11de62cc9b0906",
-        "arm64": "37a565b00ac72620314dcf601f1742e06f9d595bb1a749cf9e08ba031629c7ae",
+        "amd64": "b76cb5d3cc80a61e6ae4c8554492bb731fd28307d905b341cf87b8065ff713f9",
+        "arm64": "9e176c0c084774487349aca7d6d35af156bf29e8450d9ac94951e87a41374408",
     },
     "node": "986dd2344967133bd483d5f2edfd9143472344e609e85a370a86d42f73c62cd4",
     "runtime": {
-        "amd64": "7abb27b2a79a81de8549a820e076387bb02de0ce27c655383a413502aa15a579",
-        "arm64": "44631e73ff2de5f08f354cf6222a5f931f12b3e5221b3cd32da81649bd3ddb21",
+        "amd64": "c3944ae1b61701840ddb05f17c5f920cbcce577a026b1a27725fc91407588d71",
+        "arm64": "bd7eaf63651e6feee44c453b5e7fb26fe0e3504947d2396efd3212bcfea480b3",
     },
 }
 EMBEDDED = "5d68ae63d4a11275842a158c8b32644592d7c0334d27d3db1ea81ce62a417a8f"

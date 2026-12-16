@@ -3,7 +3,7 @@ LABEL org.opencontainers.image.description="PTO Node.js runtime without npm"
 LABEL org.opencontainers.image.vendor="PTO Calendar" org.opencontainers.image.title="PTO Calendar runtime with Node.js" \
       org.opencontainers.image.url="https://github.com/lhsalas/pto-calendar" \
       io.pto-calendar.notices="/usr/share/doc/pto-calendar/NOTICE.txt"
-LABEL org.opencontainers.image.source="https://github.com/lhsalas/pto-calendar" io.pto-calendar.family="node-runtime"
+LABEL org.opencontainers.image.source="https://github.com/lhsalas/pto-calendar-images" io.pto-calendar.family="node-runtime"
 RUN --mount=type=bind,source=install-node-alpine-fixes.sh,target=/tmp/fixes.sh \
     sh /tmp/fixes.sh && apk add --no-cache libatomic=15.2.0-r5 libgcc=15.2.0-r5 libstdc++=15.2.0-r5 \
     && addgroup -g 1000 node && adduser -D -u 1000 -G node node

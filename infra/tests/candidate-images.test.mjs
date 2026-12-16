@@ -311,6 +311,7 @@ test('native proof is read-only and cannot publish or deploy', () => {
     assert.match(line[1], /^actions\/(checkout|setup-node)@[a-f0-9]{40}$/);
   for (const name of [
     'verify.sh',
+    'private-controller.sh',
     'accept.sh',
     'handoff.py',
     'runtime.Dockerfile',
@@ -370,7 +371,10 @@ test('native Caddy library replacement uses isolated non-root containers before 
     readFileSync(new URL('../runtime-base-images/candidates/' + name, import.meta.url), 'utf8');
   const verify = read('verify.sh');
   const probe = read('test-library-replacement.sh');
-  assert.match(verify, /bash "\$src\/test-library-replacement\.sh" "\$engine" "\$prefix"[\s\S]*save -o/);
+  assert.match(
+    verify,
+    /bash "\$src\/test-library-replacement\.sh" "\$engine" "\$prefix"[\s\S]*save -o/,
+  );
   const runs = probe.split('\n').filter((line) => line.includes('"$engine" run'));
   assert.equal(runs.length, 2);
   for (const run of runs) assert.match(run, /--network none --user 1000:1000/);
@@ -381,7 +385,7 @@ test('native Caddy library replacement uses isolated non-root containers before 
     assert.ok(probe.includes(`grep -Fx "loaded ${lib}" request`));
 });
 
-test('the publisher requires a manual master run and explicit approval for its commit', () => {
+test('only the private controller can transfer approved archives and obtain package write access', () => {
   const workflow = readFileSync(
     new URL('../../.github/workflows/candidate-publisher.yml', import.meta.url),
     'utf8',
@@ -395,26 +399,58 @@ test('the publisher requires a manual master run and explicit approval for its c
   );
   for (const match of workflow.matchAll(/uses: (\S+)/g))
     assert.match(match[1], /^actions\/[\w-]+@[a-f0-9]{40}$/);
-  const [verify, publish] = workflow.split('\n  publish:\n');
-  for (const job of [verify, publish]) {
-    assert.match(job, /github\.repository == 'lhsalas\/pto-calendar'/);
+  const [source, rest] = workflow.split('\n  verify:\n');
+  const [verify, publish] = rest.split('\n  publish:\n');
+  assert.match(source, /github\.repository == 'lhsalas\/pto-calendar' && inputs\.publish == false/);
+  assert.match(
+    source,
+    /repository: lhsalas\/pto-calendar\s+ref: refs\/heads\/master\s+persist-credentials: false/,
+  );
+  assert.match(source, /path: controller\s+persist-credentials: false/);
+  assert.doesNotMatch(source, /needs\.source/);
+  assert.match(source, /cmp "\$workflow" "controller\/\$workflow"/);
+  assert.match(source, /\[\[ \$PUBLISH == false \|\| \$revision == "\$APPROVED_SHA" \]\]/);
+  assert.match(source, /\[\[ \$PUBLISH == false && \$revision == "\$GITHUB_SHA" \]\]/);
+  assert.match(verify, /needs: source/);
+  assert.match(verify, /false\) mode=--dry-run/);
+  assert.match(verify, /true\) \[\[ "\$APPROVED_SHA" == "\$SOURCE_SHA" \]\]; mode=--stage/);
+  for (const job of [source, verify]) {
+    assert.match(job, /permissions:\s+contents: read/);
+    assert.doesNotMatch(job, /: write|GHCR_TOKEN|registry\.sh/);
+  }
+  for (const job of [source, publish]) {
     assert.match(job, /github\.event_name == 'workflow_dispatch'/);
     assert.match(job, /github\.ref == 'refs\/heads\/master'/);
+  }
+  for (const job of [verify, publish]) {
     assert.match(
       job,
-      /inputs\.publish == true &&\s+vars\.CANDIDATE_PUBLICATION_SHA == github\.sha/,
+      /repository: lhsalas\/pto-calendar\s+ref: \$\{\{ needs\.source\.outputs\.revision \}\}\s+persist-credentials: false/,
     );
-    assert.match(job, /persist-credentials: false/);
   }
-  assert.doesNotMatch(verify, /: write|github\.token|registry\.sh/);
-  assert.match(verify, /false\) mode=--dry-run/);
-  assert.match(verify, /true\) \[\[ "\$APPROVED_SHA" == "\$GITHUB_SHA" \]\]; mode=--stage/);
-  assert.match(verify, /steps\.proof\.outputs\.digest/);
+  const upload = verify.slice(verify.indexOf('- name: Transfer verified archives'));
+  for (const block of [source, upload, publish]) {
+    assert.match(
+      block,
+      /github\.repository == 'lhsalas\/pto-calendar-images' &&\s+github\.event\.repository\.private == true/,
+    );
+  }
+  for (const job of [upload, publish]) {
+    assert.match(
+      job,
+      /inputs\.publish == true &&\s+vars\.CANDIDATE_PUBLICATION_SHA == needs\.source\.outputs\.revision/,
+    );
+  }
+  assert.equal(workflow.match(/uses: actions\/upload-artifact@/g)?.length, 1);
+  assert.match(verify, /private-controller\.sh --transfer[\s\S]+uses: actions\/upload-artifact@/);
+  assert.match(upload, /steps\.proof\.outputs\.digest/);
   assert.deepEqual(
-    Array.from(verify.matchAll(/steps\.proof\.outputs\.path \}\}\/(\S+)/g), (m) => m[1]),
+    Array.from(upload.matchAll(/steps\.proof\.outputs\.path \}\}\/(\S+)/g), (m) => m[1]),
     ['caddy.tar', 'node.tar', 'verification.json'],
   );
-  assert.match(publish, /needs: verify\s+if: >-\s+needs\.verify\.result == 'success'/);
+  assert.match(upload, /retention-days: 1/);
+  assert.match(publish, /needs: \[source, verify\]\s+if: >-\s+needs\.verify\.result == 'success'/);
+  assert.match(publish, /permissions:\s+contents: read\s+packages: write/);
   assert.match(publish, /registry\.sh prepare[\s\S]+GHCR_TOKEN:[\s\S]+registry\.sh push/);
   assert.equal(publish.match(/github\.token/g)?.length, 1);
 });

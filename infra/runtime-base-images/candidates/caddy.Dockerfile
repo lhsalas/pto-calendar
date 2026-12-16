@@ -3,7 +3,7 @@ LABEL org.opencontainers.image.description="PTO verification candidate with stan
 LABEL org.opencontainers.image.vendor="PTO Calendar" org.opencontainers.image.title="PTO Calendar proxy with Caddy" \
       org.opencontainers.image.url="https://github.com/lhsalas/pto-calendar" \
       org.opencontainers.image.licenses="" io.pto-calendar.notices="/usr/share/doc/pto-calendar/NOTICE.txt"
-LABEL org.opencontainers.image.source="https://github.com/lhsalas/pto-calendar" io.pto-calendar.family="caddy"
+LABEL org.opencontainers.image.source="https://github.com/lhsalas/pto-calendar-images" io.pto-calendar.family="caddy"
 RUN --mount=type=bind,source=install-node-alpine-fixes.sh,target=/tmp/fixes.sh sh /tmp/fixes.sh
 COPY caddy /usr/bin/caddy
 COPY NOTICE.txt /usr/share/doc/pto-calendar/NOTICE.txt

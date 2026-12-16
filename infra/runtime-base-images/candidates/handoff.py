@@ -119,7 +119,8 @@ def check(folder, arch, revision, digest):
             settings = json.loads(raw)["config"]
             labels = settings["Labels"]
             require(labels["io.pto-calendar.family"] == ("node-runtime" if kind == "node" else kind))
-            require(labels["org.opencontainers.image.source"] == "https://github.com/lhsalas/pto-calendar")
+            require(labels["org.opencontainers.image.source"] == "https://github.com/lhsalas/pto-calendar-images")
+            require(labels["org.opencontainers.image.url"] == "https://github.com/lhsalas/pto-calendar")
             require(labels.get("org.opencontainers.image.vendor") == "PTO Calendar")
             require(labels.get("org.opencontainers.image.licenses", "") == "")
             require(labels.get("org.opencontainers.image.revision") == revision)

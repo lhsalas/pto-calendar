@@ -5,13 +5,16 @@ umask 077
 src=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$src/../../.." && pwd)
 revision=$(git -C "$repo" rev-parse HEAD)
-[[ $revision == "${GITHUB_SHA:-$revision}" && $# -le 2 ]] || exit 2
+[[ $# -le 2 ]] || exit 2
+if [[ ${GITHUB_REPOSITORY:-} == lhsalas/pto-calendar-images ]]; then
+  [[ $revision == "${SOURCE_SHA:?}" ]] || exit 2
+else
+  [[ $revision == "${GITHUB_SHA:-$revision}" ]] || exit 2
+fi
 case "${2:---dry-run}" in
   --dry-run) stage=false ;;
   --stage)
-    [[ ${GITHUB_ACTIONS:-} == true && ${PUBLISH:-} == true &&
-       ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/master &&
-       ${GITHUB_REPOSITORY:-} == lhsalas/pto-calendar && ${APPROVED_SHA:-} == "$revision" ]] || exit 2
+    bash "$src/private-controller.sh"
     stage=true ;;
   *) exit 2 ;;
 esac

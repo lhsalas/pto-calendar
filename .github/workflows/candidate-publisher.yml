@@ -1,22 +1,62 @@
-name: Prepare Caddy and Node 26 images
+name: Prepare private Caddy and Node 26 images
 
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish both verified image indexes for the explicitly approved master commit
+        description: Publish from the private controller for the approved application master commit
         type: boolean
         default: false
 
 permissions: {}
 
+# Install only this file on master in the private controller. Never transfer
+# images through the application repository, including on manual runs.
 jobs:
+  source:
+    name: Bind the run to the application master commit
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/master' &&
+      ((github.repository == 'lhsalas/pto-calendar' && inputs.publish == false) ||
+       (github.repository == 'lhsalas/pto-calendar-images' && github.event.repository.private == true))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: lhsalas/pto-calendar
+          ref: refs/heads/master
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.repository == 'lhsalas/pto-calendar-images'
+        with:
+          path: controller
+          persist-credentials: false
+      - name: Check the source and the installed workflow before running project code
+        id: source
+        shell: bash
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          APPROVED_SHA: ${{ vars.CANDIDATE_PUBLICATION_SHA }}
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          if [[ $GITHUB_REPOSITORY == lhsalas/pto-calendar-images ]]; then
+            workflow=.github/workflows/candidate-publisher.yml
+            cmp "$workflow" "controller/$workflow"
+            [[ $PUBLISH == false || $revision == "$APPROVED_SHA" ]]
+          else
+            [[ $PUBLISH == false && $revision == "$GITHUB_SHA" ]]
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
   verify:
     name: Verify native archives (${{ matrix.arch }})
-    if: >-
-      github.repository == 'lhsalas/pto-calendar' &&
-      github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/master'
+    needs: source
     permissions:
       contents: read
     strategy:
@@ -28,10 +68,12 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          repository: lhsalas/pto-calendar
+          ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -41,19 +83,32 @@ jobs:
         id: proof
         shell: bash
         env:
+          SOURCE_SHA: ${{ needs.source.outputs.revision }}
           ARCH: ${{ matrix.arch }}
           PUBLISH: ${{ inputs.publish }}
           APPROVED_SHA: ${{ vars.CANDIDATE_PUBLICATION_SHA }}
         run: |
           set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$SOURCE_SHA" ]]
           case "$PUBLISH" in
             false) mode=--dry-run ;;
-            true) [[ "$APPROVED_SHA" == "$GITHUB_SHA" ]]; mode=--stage ;;
+            true) [[ "$APPROVED_SHA" == "$SOURCE_SHA" ]]; mode=--stage ;;
             *) exit 2 ;;
           esac
           bash infra/runtime-base-images/candidates/verify.sh "$ARCH" "$mode"
-      - name: Transfer only the two tested archives and verification record
-        if: inputs.publish == true && vars.CANDIDATE_PUBLICATION_SHA == github.sha
+      - name: Recheck private repository visibility before transfer
+        if: inputs.publish == true
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          APPROVED_SHA: ${{ vars.CANDIDATE_PUBLICATION_SHA }}
+          CONTROLLER_TOKEN: ${{ github.token }}
+        run: bash infra/runtime-base-images/candidates/private-controller.sh --transfer
+      - name: Transfer verified archives only within the private controller
+        if: >-
+          github.repository == 'lhsalas/pto-calendar-images' &&
+          github.event.repository.private == true &&
+          inputs.publish == true &&
+          vars.CANDIDATE_PUBLICATION_SHA == needs.source.outputs.revision
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: verified-${{ github.run_attempt }}-${{ matrix.arch }}-${{ steps.proof.outputs.digest }}
@@ -67,14 +122,15 @@ jobs:
 
   publish:
     name: Publish verified Caddy and Node 26 indexes
-    needs: verify
+    needs: [source, verify]
     if: >-
       needs.verify.result == 'success' &&
-      github.repository == 'lhsalas/pto-calendar' &&
+      github.repository == 'lhsalas/pto-calendar-images' &&
+      github.event.repository.private == true &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/master' &&
       inputs.publish == true &&
-      vars.CANDIDATE_PUBLICATION_SHA == github.sha
+      vars.CANDIDATE_PUBLICATION_SHA == needs.source.outputs.revision
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -86,7 +142,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          repository: lhsalas/pto-calendar
+          ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
+      - name: Confirm approved source before handling artifacts
+        run: '[[ $(git rev-parse HEAD) == "$APPROVED_SHA" ]]'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: verified-${{ github.run_attempt }}-*

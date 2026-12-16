@@ -59,6 +59,24 @@ The custom base-image publisher verifies native AMD64 and ARM64 before upload.
 Production release verification requires a successful security scan for the
 exact release source and image pins.
 
+### Private candidate images
+
+The [private GHCR publisher](../infra/runtime-base-images/candidates/README.md#private-ghcr-design)
+is on hold. The current production pins and deployment process are unchanged.
+Before adopting private images, verify each item below.
+
+- Give the deployment account on the VM read-only access to both packages. Use
+  a dedicated account, an expiring [classic token with `read:packages`](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+  and a credential helper for the user running Compose. Keep credentials out
+  of the checkout, Compose files, build arguments and logs.
+- Use a trusted private workflow for authenticated release scans. Keep tokens
+  and private images out of public pull requests and their caches and artifacts.
+- On a clean host, verify fresh pulls by digest for the target and rollback
+  versions before touching running services. Confirm the ARM64 build, Caddy
+  pull and migrations work with the deployment identity. Verify anonymous
+  and expired credentials fail and that a pull failure leaves the app running.
+  Rehearse rotation and rollback while the old images remain accessible.
+
 ### Compute and storage
 
 - Shape: `VM.Standard.A1.Flex`, preferably 2 OCPUs and 12 GB RAM.

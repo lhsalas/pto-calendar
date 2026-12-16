@@ -1114,7 +1114,7 @@ for the offline comparisons. On each platform require the [alternate builds](../
 of BusyBox r31, apk, libapk, curl and libcurl to match their installed payloads.
 For libzstd, replay the compiler profile, compare dynamic interfaces and run
 cross-decoding and truncated-frame checks. Inspect reported hash differences and verify
-anonymous access at the actual distribution location before release. The
+recipient access to the matching sources before redistribution. The
 [redistribution review](../infra/runtime-base-images/candidates/README.md#license-files-and-remaining-review)
 remains open even when these checks pass.
 The private Node builder runs npm pack, clean installs, npx and diff without external
@@ -1128,7 +1128,11 @@ check every layer for npm paths including whiteouts, and reject unexpected
 language packages in either runtime scan. Only Caddy and the npm-free runtime
 enter the clean reload and receipt checks. The PR dry run cannot upload the archives. The separate
 [manual workflow](../.github/workflows/candidate-publisher.yml) defaults to
-the same dry run. Its registry path requires explicit approval for the commit.
+the same dry run. Only the [private controller](../infra/runtime-base-images/candidates/README.md#private-ghcr-design)
+may transfer archives or write packages for an explicitly approved application
+commit. Verify private repository and package IDs, visibility, anonymous denial,
+credential isolation and failures between writes. Before adoption, use a separate
+read-only identity to pull both architectures by digest from a clean image store.
 Run `node --test infra/tests/candidate-images.test.mjs`,
 `python3 -I -B infra/tests/test_candidate_notices.py` and
 `python3 -I -B infra/tests/test_candidate_publisher.py` for the daemon-free

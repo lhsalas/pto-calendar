@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +19,7 @@ sys.path.insert(0, str(SRC))
 import handoff
 
 REV = "a" * 40
+CONTROLLER = {"id": 1234, "full_name": "lhsalas/pto-calendar-images", "private": True}
 DB = "2026-12-15T13:08:55.247745082Z"
 ARCHES = ("amd64", "arm64")
 
@@ -40,7 +42,8 @@ def archive(folder, kind, arch, *, family=None, extra=(), base=None, user="1000:
     config = json.dumps({
         "os": "linux", "architecture": arch,
         "config": {"User": user if kind == "node" else "", "Labels": {
-            "org.opencontainers.image.source": "https://github.com/lhsalas/pto-calendar",
+            "org.opencontainers.image.source": "https://github.com/lhsalas/pto-calendar-images",
+            "org.opencontainers.image.url": "https://github.com/lhsalas/pto-calendar",
             "org.opencontainers.image.vendor": "PTO Calendar",
             "org.opencontainers.image.revision": REV,
             "io.pto-calendar.alpine-source-sha256": (handoff.HERE / "alpine.tar.sha256").read_text().strip(),
@@ -69,6 +72,7 @@ from pathlib import Path
 args = sys.argv[1:]
 with open(os.environ["TRACE"], "a") as out:
     print(*args, file=out)
+assert "GHCR_TOKEN" not in os.environ
 configs = json.loads(os.environ["CONFIGS"])
 fault = os.environ.get("FAULT")
 def loaded(config):
@@ -88,7 +92,7 @@ elif args[0] == "login":
     assert sys.stdin.read().strip() == "fake"
 elif args[:3] == ["buildx", "imagetools", "inspect"]:
     ref = args[-1]
-    kind = "caddy" if "pto-calendar-caddy" in ref else "node"
+    kind = "caddy" if "pto-calendar-private-caddy" in ref else "node"
     ids = {a: "sha256:" + c * 64 for a, c in zip(configs, "12" if kind == "caddy" else "34")}
     index = "sha256:" + ("5" if kind == "caddy" else "6") * 64
     if "--raw" not in args:
@@ -106,6 +110,71 @@ elif args[:3] != ["buildx", "imagetools", "create"] and args[0] not in ("tag", "
 """
 
 
+# Never use a real HTTP client. Authenticate the metadata requests only.
+FAKE_CURL = r"""
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+url = args[-1]
+assert args[0] == "-q" and "GHCR_TOKEN" not in os.environ and "fake" not in str(args)
+fault = os.environ.get("FAULT")
+trace = Path(os.environ["TRACE"])
+with trace.open("a") as out:
+    print(url, file=out)
+repo = {"id": 1234, "full_name": "lhsalas/pto-calendar-images", "private": True}
+if url.startswith("https://api.github.com/"):
+    assert "Accept: application/vnd.github+json" in args and "X-GitHub-Api-Version: 2026-03-10" in args
+    assert "@-" in args and sys.stdin.read() == "Authorization: Bearer fake\n"
+    if url == "https://api.github.com/repos/lhsalas/pto-calendar-images":
+        if fault == "changed":
+            repo["private"] = False
+        print(json.dumps(repo))
+        sys.exit()
+    prefix = "https://api.github.com/users/lhsalas/packages/container/"
+    name = url.removeprefix(prefix)
+    assert name in ("pto-calendar-private-caddy", "pto-calendar-private-node")
+    package = dict(name=name, owner={"login": "lhsalas"}, visibility="private",
+                   package_type="container", repository=repo)
+    if name.endswith("node"):
+        if fault == "missing":
+            raise SystemExit(22)
+        if fault == "malformed":
+            print("{")
+            sys.exit()
+        if fault in ("public", "internal"):
+            package["visibility"] = fault
+        if fault == "late" and "imagetools create" in trace.read_text():
+            package["visibility"] = "public"
+        if fault == "unlinked":
+            package["repository"] = None
+        if fault == "wrong-repo":
+            repo["full_name"] = "lhsalas/pto-calendar"
+        if fault == "recreated":
+            repo["id"] += 1
+        if fault == "public-repo":
+            repo["private"] = False
+        if fault == "wrong-owner":
+            package["owner"]["login"] = "other"
+        if fault == "wrong-name":
+            package["name"] = "pto-calendar-node"
+        if fault == "wrong-type":
+            package["package_type"] = "npm"
+    print(json.dumps(package))
+else:
+    assert url.startswith("https://ghcr.io/token?service=ghcr.io&scope=repository:lhsalas/pto-calendar-private-")
+    assert url.endswith(("node:pull", "caddy:pull")) and "@-" not in args
+    reply = {"errors": [{"code": "DENIED"}]}
+    if fault in ("anonymous", "ambiguous"):
+        reply["token"] = "public"
+    if fault == "proxy":
+        reply = {"errors": [{"code": "OTHER"}]}
+    if fault == "offline":
+        raise SystemExit(28)
+    Path(args[args.index("--output") + 1]).write_text(json.dumps(reply))
+    print({"anonymous": "200", "unknown": "404", "outage": "503"}.get(fault, "403"))
+"""
+
+
 class PublisherTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -114,15 +183,20 @@ class PublisherTest(unittest.TestCase):
         self.trace = root / "trace"
         tools = root / "bin"
         tools.mkdir()
-        for name in ("bash", "cp", "dirname", "jq", "mkdir", "mktemp", "python3", "rm", "sed"):
+        for name in ("bash", "cat", "cmp", "cp", "dirname", "jq", "mkdir", "mktemp", "python3", "rm", "sed", "sha256sum"):
             (tools / name).symlink_to(shutil.which(name))
-        docker = tools / "docker"
-        docker.write_text(f"#!{sys.executable} -I\n" + FAKE_DOCKER)
-        docker.chmod(0o700)
+        for name, program in (("docker", FAKE_DOCKER), ("curl", FAKE_CURL),
+                              ("git", f"print('{REV}')")):
+            tool = tools / name
+            tool.write_text(f"#!{sys.executable} -I\n" + program)
+            tool.chmod(0o700)
+        self.event = root / "event"
+        self.event.write_text(json.dumps({"repository": CONTROLLER}))
         self.env = {
             "PATH": str(tools), "RUNNER_TEMP": str(root), "TRACE": str(self.trace),
             "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/master",
-            "GITHUB_REPOSITORY": "lhsalas/pto-calendar", "GITHUB_SHA": REV,
+            "GITHUB_REPOSITORY": CONTROLLER["full_name"], "GITHUB_SHA": "c" * 40,
+            "GITHUB_REPOSITORY_ID": str(CONTROLLER["id"]), "GITHUB_EVENT_PATH": str(self.event),
             "GITHUB_RUN_ID": "787", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_ACTOR": "fixture",
             "GITHUB_STEP_SUMMARY": str(root / "summary"), "GITHUB_ACTIONS": "true",
             "PUBLISH": "true", "APPROVED_SHA": REV,
@@ -155,13 +229,19 @@ class PublisherTest(unittest.TestCase):
         before = self.trace.read_text()
         self.assertEqual(before.count("load --input"), 4)
         self.assertNotIn("login", before)
+        self.assertNotIn("https://", before)
         self.phase("push", True)
         trace = self.trace.read_text()
         self.assertEqual(trace.count("push ghcr.io/"), 4)
+        self.assertNotIn("fake", trace)
+        self.assertFalse(list(self.root.glob("ghcr.*")))
+        self.assertEqual(trace.split("login ghcr.io")[0].count("https://ghcr.io/token?"), 2)
+        for kind in handoff.KINDS:
+            self.assertEqual(trace.count(f"/packages/container/pto-calendar-private-{kind}\n"), 5)
         self.assertEqual(trace.count("imagetools create"), 2)
         summary = (self.root / "summary").read_text()
         for kind, tag in [("caddy", "2.11.9-alpine"), ("node", "26.15.0-alpine3.24-runtime")]:
-            pin = f"ghcr.io/lhsalas/pto-calendar-{kind}:{tag}-{REV[:12]}-787-2"
+            pin = f"ghcr.io/lhsalas/pto-calendar-private-{kind}:{tag}-{REV[:12]}-787-2"
             self.assertIn(f"Verified {pin}@sha256:", summary)
             for arch in ARCHES:
                 self.assertIn(f"push {pin}-{arch}\n", trace)
@@ -172,10 +252,81 @@ class PublisherTest(unittest.TestCase):
             ("PUBLISH", "false"), ("APPROVED_SHA", ""), ("APPROVED_SHA", "b" * 40),
             ("GITHUB_EVENT_NAME", "pull_request"), ("GITHUB_REF", "refs/heads/other"),
             ("GITHUB_REPOSITORY", "other/pto-calendar"), ("GITHUB_RUN_ATTEMPT", "0"),
+            ("GITHUB_REPOSITORY", "lhsalas/pto-calendar"), ("GITHUB_REPOSITORY_ID", "99"),
+            ("APPROVED_SHA", self.env["GITHUB_SHA"]),
         ]:
             for phase in ("prepare", "push"):
                 self.phase(phase, False, **{key: value})
         self.assertFalse(self.trace.exists())
+
+    def test_only_private_controller_can_transfer_or_load(self):
+        def transfer(expected, fault=""):
+            result = subprocess.run(["bash", SRC / "private-controller.sh", "--transfer"],
+                                    env={**self.env, "CONTROLLER_TOKEN": "fake", "FAULT": fault},
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode == 0, expected, result.stderr)
+            self.assertNotIn("fake", result.stderr + result.stdout)
+
+        transfer(True)
+        transfer(False, "changed")
+        self.trace.unlink()
+        for repo in ({}, {**CONTROLLER, "private": False}, {**CONTROLLER, "id": 88},
+                     {**CONTROLLER, "full_name": "lhsalas/pto-calendar"}):
+            self.event.write_text(json.dumps({"repository": repo}))
+            transfer(False)
+            self.phase("prepare", False)
+        self.assertFalse(self.trace.exists())
+
+    def test_master_gate_binds_both_checkouts_before_building(self):
+        workflow = Path(".github/workflows/candidate-publisher.yml")
+        source = (SRC.parents[2] / workflow).read_text()
+        script = textwrap.dedent(source.split("        run: |\n", 1)[1].split("\n  verify:", 1)[0])
+        installed = self.root / "controller" / workflow
+        for path in (self.root / workflow, installed):
+            path.parent.mkdir(parents=True)
+            path.write_text(source)
+
+        def gate(expected, **changes):
+            output = self.root / "output"
+            output.write_text("")
+            env = {**self.env, "GITHUB_OUTPUT": str(output), **changes}
+            result = subprocess.run(["bash", "-c", script], cwd=self.root, env=env,
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode == 0, expected, result.stderr)
+            self.assertEqual(output.read_text(), f"revision={REV}\n" if expected else "")
+
+        gate(True)
+        gate(False, APPROVED_SHA="")
+        gate(False, APPROVED_SHA=self.env["GITHUB_SHA"])
+        gate(True, PUBLISH="false", APPROVED_SHA="")
+        installed.write_text("stale workflow")
+        gate(False)
+        public = {"GITHUB_REPOSITORY": "lhsalas/pto-calendar", "GITHUB_SHA": REV}
+        gate(False, **public)
+        gate(True, PUBLISH="false", **public)
+        gate(False, PUBLISH="false", GITHUB_REPOSITORY="lhsalas/pto-calendar")
+
+    def test_both_private_packages_and_anonymous_denial_required_before_login(self):
+        self.phase("prepare", True)
+        for fault in ("public", "internal", "missing", "malformed", "unlinked", "wrong-repo",
+                      "recreated", "public-repo", "wrong-owner", "wrong-name", "wrong-type",
+                      "anonymous", "unknown", "offline", "outage", "proxy", "ambiguous"):
+            with self.subTest(fault=fault):
+                self.phase("push", False, FAULT=fault)
+                trace = self.trace.read_text()
+                self.assertIn("/packages/container/pto-calendar-private-caddy", trace)
+                self.assertNotIn("login", trace)
+                self.assertNotIn("push ghcr.io/", trace)
+                self.assertFalse(list(self.root.glob("ghcr.*")))
+                self.trace.unlink()
+
+    def test_visibility_change_stops_remaining_writes_and_reporting(self):
+        self.phase("prepare", True)
+        self.phase("push", False, FAULT="late")
+        trace = self.trace.read_text()
+        self.assertEqual(trace.count("imagetools create"), 1)
+        self.assertNotIn("push ghcr.io/lhsalas/pto-calendar-private-node", trace)
+        self.assertFalse((self.root / "summary").exists())
 
     def test_changed_archive_fails_before_load(self):
         (self.folders["amd64"] / "node.tar").write_bytes(b"different")
@@ -205,13 +356,28 @@ class PublisherTest(unittest.TestCase):
         self.assertIn("load --input", self.trace.read_text())
         self.assertNotIn("login", self.trace.read_text())
 
+    def test_changed_working_receipt_stops_before_credentials(self):
+        self.phase("prepare", True)
+        path = self.root / "checked-candidates" / "arm64.json"
+        path.write_bytes(path.read_bytes() + b"\n")
+        self.phase("push", False)
+        self.assertNotIn("https://", self.trace.read_text())
+        self.assertNotIn("login", self.trace.read_text())
+
+    def rebind_receipt(self, path, receipt):
+        # Exercise the base checks past the working receipt hash check.
+        path.write_text(json.dumps(receipt))
+        folder = self.folders["arm64"]
+        digest = handoff.sha256_file(path)
+        folder.rename(folder.parent / f"verified-2-arm64-{digest}")
+
     def test_inconsistent_base_tag_stops_before_login(self):
         self.phase("prepare", True)
         path = self.root / "checked-candidates" / "arm64.json"
         receipt = json.loads(path.read_text())
         image = receipt["images"]["node"]
         image["base"] = image["base"].replace("26.15.0", "26.15.1")
-        path.write_text(json.dumps(receipt))
+        self.rebind_receipt(path, receipt)
         self.phase("push", False)
         self.assertNotIn("login", self.trace.read_text())
 
@@ -220,13 +386,15 @@ class PublisherTest(unittest.TestCase):
         path = self.root / "checked-candidates" / "arm64.json"
         receipt = json.loads(path.read_text())
         receipt["images"]["node"]["runtimeBase"] = receipt["images"]["node"]["base"]
-        path.write_text(json.dumps(receipt))
+        self.rebind_receipt(path, receipt)
         self.phase("push", False)
         self.assertNotIn("login", self.trace.read_text())
 
     def test_reject_stale_distribution_identity_even_with_matching_checksums(self):
         cases = [{"base": "b" * 64}, *({"overrides": {key: value}} for key, value in {
             "org.opencontainers.image.vendor": "Upstream",
+            "org.opencontainers.image.source": "https://github.com/lhsalas/pto-calendar",
+            "org.opencontainers.image.url": "https://github.com/other/application",
             "org.opencontainers.image.licenses": "Apache-2.0",
             "org.opencontainers.image.revision": "f" * 40,
             "io.pto-calendar.alpine-source-sha256": "0" * 64,

@@ -3,30 +3,31 @@
 set -euo pipefail
 umask 077
 src=$(cd "$(dirname "$0")" && pwd)
-[[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == lhsalas/pto-calendar &&
-   ${GITHUB_REF:-} == refs/heads/master &&
-   ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${PUBLISH:-} == true &&
-   ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ && ${APPROVED_SHA:-} == "$GITHUB_SHA" &&
-   ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]*$ && ${GITHUB_RUN_ATTEMPT:-} =~ ^[1-9][0-9]*$ ]] || exit 2
-
-state="${RUNNER_TEMP:?}/checked-candidates"
-if [[ ${1:-} == prepare ]]; then
-  mkdir "$state"
-  # run-attempt in the artifact name prevents mixing archives on a partial rerun.
-  for arch in amd64 arm64; do
-    prefix="$RUNNER_TEMP/candidates/verified-$GITHUB_RUN_ATTEMPT-$arch-"
-    dirs=("$prefix"*)
-    [[ ${#dirs[@]} == 1 && -d ${dirs[0]} ]]
-    digest=${dirs[0]#"$prefix"}
-    [[ $digest =~ ^[0-9a-f]{64}$ ]]
-    bash "$src/accept.sh" docker "${dirs[0]}" "$arch" "$GITHUB_SHA" "$digest"
-    cp "${dirs[0]}/verification.json" "$state/$arch.json"
-  done
-  exit 0
-fi
-[[ ${1:-} == push ]] || exit 2
-token=${GHCR_TOKEN:?}
+token=${GHCR_TOKEN:-}
 unset GHCR_TOKEN
+bash "$src/private-controller.sh"
+state="${RUNNER_TEMP:?}/checked-candidates"
+case "${1:-}" in
+  prepare) [[ -z $token ]]; mkdir "$state" ;;
+  push) [[ -n $token ]] ;;
+  *) exit 2 ;;
+esac
+# Bind the working receipts to this attempt's original artifact names even
+# when the second step starts with an already populated Docker daemon.
+for arch in amd64 arm64; do
+  prefix="$RUNNER_TEMP/candidates/verified-$GITHUB_RUN_ATTEMPT-$arch-"
+  dirs=("$prefix"*)
+  [[ ${#dirs[@]} == 1 && -d ${dirs[0]} && ! -L ${dirs[0]} ]]
+  digest=${dirs[0]#"$prefix"}
+  [[ $digest =~ ^[0-9a-f]{64}$ ]]
+  if [[ $1 == prepare ]]; then
+    bash "$src/accept.sh" docker "${dirs[0]}" "$arch" "$APPROVED_SHA" "$digest"
+    cp "${dirs[0]}/verification.json" "$state/$arch.json"
+  fi
+  actual=$(sha256sum < "$state/$arch.json")
+  [[ ${actual%% *} == "$digest" ]]
+done
+if [[ $1 == prepare ]]; then exit 0; fi
 
 # Only tag by the verified config IDs, never by mutable archive tags.
 declare -A ids tags
@@ -44,11 +45,11 @@ for kind in caddy node; do
     fi
     if [[ $arch == amd64 ]]; then
       first=$base
-      tags[$kind]="$base_tag-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      tags[$kind]="$base_tag-${APPROVED_SHA:0:12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
     else
       [[ $first == "$base" ]]
     fi
-    id=$(jq -er --arg kind "$kind" --arg rev "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+    id=$(jq -er --arg kind "$kind" --arg rev "$APPROVED_SHA" --arg run "$GITHUB_RUN_ID" \
       --arg attempt "$GITHUB_RUN_ATTEMPT" --arg platform "linux/$arch" '
       select(.revision == $rev and .run == $run and .attempt == $attempt and .platform == $platform)
       | .images[$kind].config' "$state/$arch.json")
@@ -61,8 +62,29 @@ done
 export DOCKER_CONFIG
 DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/ghcr.XXXXXXXX")
 trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+# A missing or inaccessible package is never evidence of privacy. Require
+# both reserved names to be linked to this exact private controller, then
+# independently check the anonymous GHCR pull challenge without credentials.
+private_package() {
+  local name="pto-calendar-private-$1" status
+  printf 'Authorization: Bearer %s\n' "$token" |
+    curl -q -fsS --max-time 30 -H @- -H 'Accept: application/vnd.github+json' \
+      -H 'X-GitHub-Api-Version: 2026-03-10' "https://api.github.com/users/lhsalas/packages/container/$name" |
+    jq -es --arg name "$name" --arg repo "$GITHUB_REPOSITORY" --arg id "$GITHUB_REPOSITORY_ID" '
+      length == 1 and (.[0] |
+        .name == $name and .owner.login == "lhsalas" and .package_type == "container" and
+        .visibility == "private" and .repository.private == true and
+        .repository.full_name == $repo and (.repository.id | tostring) == $id)' >/dev/null
+  status=$(curl -q -sS --max-time 30 --output "$DOCKER_CONFIG/challenge" --write-out '%{http_code}' \
+    "https://ghcr.io/token?service=ghcr.io&scope=repository:lhsalas/$name:pull")
+  [[ $status == 403 ]]
+  jq -es 'length == 1 and (.[0] | .token == null and .access_token == null and
+    (.errors | type == "array" and length == 1 and .[0].code == "DENIED"))' \
+    "$DOCKER_CONFIG/challenge" >/dev/null
+}
+
+for kind in caddy node; do private_package "$kind"; done
 printf '%s\n' "$token" | docker login ghcr.io --username "${GITHUB_ACTOR:?}" --password-stdin
-unset token
 
 digest_of() {
   local result
@@ -73,12 +95,13 @@ digest_of() {
 }
 
 for kind in caddy node; do
-  image="ghcr.io/lhsalas/pto-calendar-$kind"
+  image="ghcr.io/lhsalas/pto-calendar-private-$kind"
   tag=${tags[$kind]}
   declare -A children=()
   for arch in amd64 arm64; do
     id=${ids[$kind,$arch]}
     docker tag "$id" "$image:$tag-$arch"
+    private_package "$kind"
     docker push "$image:$tag-$arch"
     child=$(digest_of "$image:$tag-$arch")
     docker buildx imagetools inspect --raw "$image@$child" |
@@ -87,6 +110,7 @@ for kind in caddy node; do
     children[$arch]=$child
   done
   [[ ${children[amd64]} != "${children[arm64]}" ]]
+  private_package "$kind"
   docker buildx imagetools create --tag "$image:$tag" \
     "$image@${children[amd64]}" "$image@${children[arm64]}"
   index=$(digest_of "$image:$tag")
@@ -95,6 +119,9 @@ for kind in caddy node; do
       .schemaVersion == 2 and (.manifests | type == "array" and length == 2) and
       any(.manifests[]; .digest == $amd and .platform.os == "linux" and .platform.architecture == "amd64") and
       any(.manifests[]; .digest == $arm and .platform.os == "linux" and .platform.architecture == "arm64")' >/dev/null
+  private_package "$kind"
   printf 'Verified %s:%s@%s\nAMD64 %s\nARM64 %s\n' "$image" "$tag" "$index" \
-    "${children[amd64]}" "${children[arm64]}" >> "$GITHUB_STEP_SUMMARY"
+    "${children[amd64]}" "${children[arm64]}" >> "$DOCKER_CONFIG/summary"
 done
+unset token
+cat "$DOCKER_CONFIG/summary" >> "$GITHUB_STEP_SUMMARY"
