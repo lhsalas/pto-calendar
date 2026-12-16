@@ -41,6 +41,9 @@ mkdir empty
   -f "$repo/infra/runtime-base-images/candidates/runtime-backend.Dockerfile" empty
 
 # Start each path with a separate empty database, volumes and network.
+builder=builder
+frontend=frontend
+bootstrap=(npx --offline tsx backend/prisma/bootstrap.ts)
 exercise() (
   local backend=$1
   shift
@@ -62,7 +65,7 @@ exercise() (
   "$engine" run --rm --network "$net" "${envs[@]}" "$prefix:$backend" "$@" migrate deploy --config=backend/prisma.config.ts
   # The bootstrap prints a setup link. Discard it and verify the row via SQL.
   "$engine" run --rm --network "$net" "${envs[@]}" -e LEAD_EMAIL=probe@example.com \
-    "$prefix:builder" npx --offline tsx backend/prisma/bootstrap.ts >/dev/null 2>&1
+    "$prefix:$builder" "${bootstrap[@]}" >/dev/null 2>&1
   "$engine" exec "$db" createdb -U pto pto_restore_test
   "$engine" exec "$db" pg_dump -U pto pto_test | \
     "$engine" exec -i "$db" psql -Xq -v ON_ERROR_STOP=1 -U pto pto_restore_test >/dev/null
@@ -70,7 +73,7 @@ exercise() (
     "select count(*) from users where email='probe@example.com' and setup_token_hash is not null") == 1 ]]
 
   start --network-alias backend "${envs[@]}" "$prefix:$backend"
-  start --network-alias nginx "$prefix:frontend"
+  start --network-alias nginx "$prefix:$frontend"
   "$engine" exec "${containers[2]}" nginx -t
   start -e HOST=localhost -e ACME_EMAIL=ops@example.com \
     -v "$work/Caddyfile:/etc/caddy/Caddyfile:ro,Z" "$prefix:caddy"
@@ -98,3 +101,42 @@ exercise() (
 )
 exercise backend npx --offline prisma
 exercise runtime-backend node node_modules/prisma/build/index.js
+
+if [[ -n ${ADOPTION_DATABASE_SOURCE:-} ]]; then
+  src="$repo/infra/runtime-base-images/candidates"
+  # Copy the same tracked application inputs as the first two exercises.
+  node "$src/adoption.mjs" --local "$prefix" adoption
+  tar -C app --exclude=./backend/Dockerfile --exclude=./frontend/Dockerfile -cf - . | (umask 022; tar -C adoption -xf -)
+  mkdir -p adoption/infra/runtime-base-images/candidates
+  cp "$src"/{npm.sha256,prepare-npm.sh} adoption/infra/runtime-base-images/candidates/
+  cp Caddyfile adoption/
+  postgres="$prefix:postgres"
+  builder=adopted-builder
+  frontend=adopted-frontend
+  # Resolve configuration only. Use the isolated network above, no host ports.
+  : > empty.env
+  DB_PASSWORD=fixture SESSION_SECRET=fixture CORS_ORIGIN=https://localhost HOST=localhost \
+    ACME_EMAIL=ops@example.com RATE_LIMIT_REDIS_URL=rediss://example.invalid \
+    docker compose --env-file "$work/empty.env" --profile bootstrap -f adoption/docker-compose.prod.yml config --format json > stack.json
+  jq -e --arg pg "$postgres" --arg edge "$prefix:caddy" '
+    .services.db.image == $pg and .services.caddy.image == $edge and
+    .services.bootstrap.build.target == "build" and
+    .services.bootstrap.command == ["npx","--offline","tsx","backend/prisma/bootstrap.ts"] and
+    .services.migrate.command == ["node","node_modules/prisma/build/index.js","migrate","deploy","--config=backend/prisma.config.ts"]' stack.json >/dev/null
+  mapfile -t bootstrap < <(jq -r '.services.bootstrap.command[]' stack.json)
+  mapfile -t migrate < <(jq -r '.services.migrate.command[0:2][]' stack.json)
+  docker build --pull=false -t "$prefix:$builder" -f adoption/backend/Dockerfile --target build adoption
+  # Match every npm file in the reconstructed build stage to the scanned tree.
+  docker run --rm --network none "$prefix:$builder" sh -eo pipefail -c \
+    'cd /usr/local/lib/node_modules/npm && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum' |
+    cmp - expected.sha256
+  for component in frontend backend; do
+    docker build --pull=false -t "$prefix:adopted-$component" -f "adoption/$component/Dockerfile" adoption
+  done
+  docker run --rm --network none "$prefix:adopted-backend" sh -ec '
+    test "$(id -u)" = 1000
+    for cmd in npm npx corepack yarn; do if command -v "$cmd"; then exit 1; fi; done
+    files=$(find /app \( -path "*/node_modules/npm" -o -path "*/@npmcli/agent" -o -name proxy-agent-negotiate \))
+    test -z "$files"'
+  exercise adopted-backend "${migrate[@]}"
+fi

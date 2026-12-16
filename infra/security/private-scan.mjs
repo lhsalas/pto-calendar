@@ -57,6 +57,10 @@ const markerDigests = new Set([
   '3372ea1764d2581fda4fe3c4a88c3c1b668750cc5f5e8471b0d0d06242fbcd6f',
 ]);
 
+export function isMarkerDigest(digest) {
+  return markerDigests.has(digest.slice(-64));
+}
+
 export function inventoryHash(images, policy) {
   validatePolicy(policy);
   assert.equal(policy.mode, 'strict');
@@ -67,7 +71,7 @@ export function inventoryHash(images, policy) {
         image,
       );
     assert.ok(
-      match && !image.includes(':bootstrap-access-') && !markerDigests.has(image.slice(-64)),
+      match && !image.includes(':bootstrap-access-') && !isMarkerDigest(image),
       'unexpected production pin',
     );
     return match[1];

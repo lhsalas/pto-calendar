@@ -2,6 +2,24 @@
 
 [#362](https://github.com/lhsalas/pto-calendar/issues/362) tests project-maintained candidates for [#247](https://github.com/lhsalas/pto-calendar/issues/247). The pull request workflow has read-only access. It has no registry credentials, publisher hand-off, upload, production secrets or deployment step. The existing production inventory and the release hold remain in effect.
 
+## Rehearse image adoption
+
+The pull request proof for [#395](https://github.com/lhsalas/pto-calendar/issues/395) runs a third isolated stack on both native architectures. It checks out the fixed [PostgreSQL proof revision](https://github.com/lhsalas/pto-calendar/pull/394) separately and verifies the Go 1.26.12 rebuild, archive hash, native platform and loaded image ID. The existing database and Nginx pins remain the comparison baseline. To repeat the extra exercise with Docker and Compose v2, set `ADOPTION_DATABASE_SOURCE` to an absolute path to a clean checkout at `37b387f4f2d728e4f54502b92907c3adfbea2b1d` for the dry run below. The ordinary local proof still works without that checkout.
+
+The renderer starts from the four reviewed source files. It rejects changes to these inputs until reviewed. The Node base contains no npm. A separate build stage obtains the pinned npm inputs and verifies their checksums. Installation, compilation and the optional bootstrap run in build stages. Only the prepared application crosses into the final backend, which runs as UID 1000. Migrations use Node with the installed Prisma CLI. The dry run checks Compose configuration and runs the stack on an internal network with disposable data. The local references cannot pass production enumeration.
+
+### Prepare a future pin review
+
+Keep publication, adoption and deployment on hold. After separately authorized publication, verify the package identities, platform manifests and their config IDs against the original build evidence. Keep private reports and registry metadata with the operator. Use the following command from the reviewed application checkout with two absolute directory paths.
+
+```sh
+node infra/runtime-base-images/candidates/adoption.mjs --indexes "$reviewed_inputs" "$new_review_dir"
+```
+
+Provide `pins.json` containing exactly `caddy`, `node` and `postgres` as keys, each with its full tagged GHCR reference and index digest. Include the raw index bytes in `caddy.index.json`, `node.index.json` and `postgres.index.json`. Preserve the bytes without reformatting. Caddy and Node must come from the same controller run. The renderer checks the reviewed versions, digest and platform descriptors locally. It cannot establish registry origin or prove that a child image matches the intended build.
+
+The new directory contains proposed Dockerfiles, Compose file and strict inventory only. Compare them with the checkout. In the adoption PR, update the Node baseline checks, PostgreSQL production anchor and associated tests together. Verify all four actual pins, including unchanged Nginx, through the [private scan procedure](../../../docs/image-risk-acceptance.md#private-controller-scan). Require a fresh operator relay and release checks. Never use the marker indexes, local image IDs or archive hashes as pins. Keep the last known-good application ref and matching image digests available for [rollback](../../../docs/deploy.md), retain pull access through the rollback window and review migration compatibility before switching back.
+
 ## Reproduce
 
 Use native Linux AMD64 or ARM64, a local matching Docker daemon or rootless Podman, the repository Node version, Bash, curl, Git, jq, OpenSSL, bzip2, GNU tar/coreutils and Python 3.11+. Allow several GB of scratch space. Run from the checkout with a clean application tree. The script reads the tracked app sources and Dockerfiles from HEAD and rejects uncommitted changes to these files. It uses the current proxy configuration.

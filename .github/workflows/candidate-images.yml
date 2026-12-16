@@ -10,6 +10,7 @@ on:
       - 'infra/runtime-base-images/install-node-alpine-fixes.sh'
       - 'infra/security/**'
       - 'infra/tests/candidate-images.test.mjs'
+      - 'infra/tests/image-adoption.test.mjs'
       - 'infra/tests/test_candidate_notices.py'
       - 'infra/tests/test_candidate_publisher.py'
       - 'infra/tests/node-runtime-check.mjs'
@@ -50,10 +51,19 @@ jobs:
           package-manager-cache: false
       - name: Verify candidate policy and deployment boundaries
         run: |
-          node --test infra/tests/candidate-images.test.mjs
+          node --test infra/tests/candidate-images.test.mjs infra/tests/image-adoption.test.mjs
           python3 -I -B infra/tests/test_candidate_notices.py
           python3 -I -B infra/tests/test_candidate_publisher.py
-      - name: Build, scan and exercise both images on native Linux
+      # Test the unmerged PostgreSQL recipe from #394 without changing the
+      # current production anchor or taking code from a mutable branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: lhsalas/pto-calendar
+          ref: 37b387f4f2d728e4f54502b92907c3adfbea2b1d
+          path: database-proof
+          persist-credentials: false
+      - name: Build, scan and exercise the replacement stack on native Linux
         env:
           ARCH: ${{ matrix.arch }}
+          ADOPTION_DATABASE_SOURCE: ${{ github.workspace }}/database-proof
         run: bash infra/runtime-base-images/candidates/verify.sh "$ARCH" --dry-run

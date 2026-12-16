@@ -47,8 +47,9 @@ else
 fi
 unset DOCKER_DEFAULT_PLATFORM
 # The smoke context comes from Git. Do not silently test stale local sources.
-if ! git -C "$repo" diff --quiet HEAD -- package.json package-lock.json .dockerignore backend frontend; then
-  echo 'Commit tracked app and Dockerfile changes before verifying HEAD' >&2
+if ! git -C "$repo" diff --quiet HEAD -- package.json package-lock.json .dockerignore backend frontend \
+  docker-compose.prod.yml Caddyfile infra/runtime-base-images/candidates infra/security; then
+  echo 'Commit tracked app, configuration and verification changes before verifying HEAD' >&2
   exit 1
 fi
 work=$(mktemp -d)
@@ -56,7 +57,7 @@ cd "$work"
 prefix=localhost/pto-proof-$(basename "$work" | tr '[:upper:]' '[:lower:]')
 remove_images() {
   local tag
-  for tag in tools runtime-backend frontend backend builder runtime node caddy; do
+  for tag in adopted-frontend adopted-backend adopted-builder postgres tools runtime-backend frontend backend builder runtime node caddy; do
     "$engine" image rm "$prefix:$tag" >/dev/null 2>&1 || true
   done
 }
@@ -310,6 +311,10 @@ for kind in caddy node runtime; do
     receipts+=("$archive_sha" "$config" "$db")
   fi
 done
+if [[ -n ${ADOPTION_DATABASE_SOURCE:-} ]]; then
+  [[ $stage == false && $engine == docker ]]
+  bash "$src/adoption-db.sh" "$ADOPTION_DATABASE_SOURCE" "$arch" "$prefix" "$work"
+fi
 bash "$src/smoke.sh" "$engine" "$prefix" "$repo" "$work"
 remove_images
 

@@ -1117,9 +1117,17 @@ or multiple keys in the public pin without creating a scan result. Tests
 run the controller's revision and artifact checks against simulated GitHub
 responses and exercise the signing step with disposable keys. They reject
 changed workflow bytes, mismatched report digests, reruns, bad keys, and
-replays across application attempts. A key pairing check alone cannot
-authorize a scan. Live registry access and the operator relay still require
-a separate rehearsal.
+replays across application attempts. A key pairing check and authenticated
+reads of the two inert GHCR markers cannot qualify a release. The exact
+production digests and operator relay require a separate rehearsal.
+
+[Adoption checks](../infra/runtime-base-images/candidates/README.md#rehearse-image-adoption)
+build the proposed Dockerfiles from the npm-free base on both native runners.
+Compare the npm tree to the scanned builder, validate the rendered Compose
+commands and run migrations without npm against the independently verified
+PostgreSQL rebuild. Run `node --test infra/tests/image-adoption.test.mjs`
+for offline checks of index digests, platforms, marker rejection and isolation
+from production. Rehearsal images never count as a passing registry scan.
 
 [Candidate verification](../infra/runtime-base-images/candidates/README.md)
 runs on native Linux AMD64 and ARM64 for affected pull requests. It tests
