@@ -350,7 +350,25 @@ test('only the npm-free archive can reach handoff after both stack probes', () =
     readFileSync(new URL('../runtime-base-images/candidates/' + name, import.meta.url), 'utf8');
   const verify = read('verify.sh');
   assert.match(verify, /for kind in caddy node runtime; do/);
-  assert.match(verify, /if \[\[ \$kind == node \]\]; then\s+rm node\.tar\s+else\s+receipts\+=/);
+  assert.match(
+    verify,
+    /if \[\[ \$kind == node \]\]; then\s+rm node\.tar\s+else\s+(?:#[^\n]*\s+)*busybox=\$\(jq/,
+  );
+  assert.ok(verify.includes('receipts+=("$archive_sha" "$config" "$db" "$busybox")'));
+  const filter = verify.match(/busybox=\$\(jq -er '([^']+)' "\$kind\.json"\)/);
+  assert.ok(filter);
+  const validate = verify.indexOf('node "$src/check.mjs"');
+  assert.ok(validate >= 0 && validate < filter.index);
+  for (const version of ['1.37.0-r32', '1.37.0-r34']) {
+    const report = fixture();
+    report.Results[0].Packages.find((pkg) => pkg.Name === 'busybox').Version = version;
+    const result = spawnSync('jq', ['-er', filter[1]], {
+      input: JSON.stringify(report),
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout.trim(), version);
+  }
   assert.match(verify, /smoke\.sh".*\nremove_images[\s\S]*mv runtime\.tar bundle\/node\.tar/);
   assert.match(
     read('runtime.Dockerfile'),
@@ -400,14 +418,14 @@ test('native Caddy library replacement uses isolated non-root containers before 
     assert.ok(probe.includes(`grep -Fx "loaded ${lib}" request`));
 });
 
-test('staging checks both Alpine pins before preparing any handoff', () => {
+test('dry runs and approved staging check both Alpine pins before the build', () => {
   const verify = readFileSync(
     new URL('../runtime-base-images/candidates/verify.sh', import.meta.url),
     'utf8',
   );
   assert.match(
     verify,
-    /--stage\)\s+bash "\$src\/private-controller\.sh"\s+python3 -I -B "\$src\/alpine_sources\.py" check-staging\s+stage=true/,
+    /--dry-run\) stage=false ;;\s+--stage\)\s+bash "\$src\/private-controller\.sh"\s+stage=true ;;\s+\*\) exit 2 ;;\s+esac\s+python3 -I -B "\$src\/alpine_sources\.py" check-staging\s+engine=/,
   );
 });
 

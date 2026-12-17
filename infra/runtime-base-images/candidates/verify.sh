@@ -15,10 +15,10 @@ case "${2:---dry-run}" in
   --dry-run) stage=false ;;
   --stage)
     bash "$src/private-controller.sh"
-    python3 -I -B "$src/alpine_sources.py" check-staging
     stage=true ;;
   *) exit 2 ;;
 esac
+python3 -I -B "$src/alpine_sources.py" check-staging
 engine=${CONTAINER_ENGINE:-docker}
 case "$engine" in docker|podman) ;; *) exit 2 ;; esac
 arch=${1:?expected amd64 or arm64}
@@ -310,7 +310,9 @@ for kind in caddy node runtime; do
   if [[ $kind == node ]]; then
     rm node.tar
   else
-    receipts+=("$archive_sha" "$config" "$db")
+    # Bind each scanned archive's observed version to its native receipt.
+    busybox=$(jq -er '.Results[] | select(.Type == "alpine") | .Packages[] | select(.Name == "busybox") | .Version' "$kind.json")
+    receipts+=("$archive_sha" "$config" "$db" "$busybox")
   fi
 done
 if [[ -n ${ADOPTION_DATABASE_SOURCE:-} ]]; then

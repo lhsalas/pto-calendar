@@ -1125,11 +1125,14 @@ production digests and operator relay require a separate rehearsal.
 build the proposed Dockerfiles from the npm-free base on both native runners.
 Compare the npm tree to the scanned builder, validate the rendered Compose
 commands and run migrations without npm against the independently verified
-PostgreSQL rebuild with krb5-libs 1.22.4-r0. The signed BusyBox rehearsal pins
+PostgreSQL rebuild with krb5-libs 1.22.4-r0. The signed BusyBox pins
 are r34 on AMD64 and r32 on ARM64. Compare the BusyBox and ssl_client binaries
 and the /bin/sh link in Caddy, both Node images and the rebuilt database.
-Staging requires r34 for both platforms. The source index tests cover the
-current split recipes and a single shared update once both revisions agree.
+Dry runs and staging verify all three BusyBox packages against each native
+source revision. The schema 3 receipt records the BusyBox version observed
+in both scanned archives. Check it again before loading and before login.
+Tests reject swapped, missing and unreviewed versions even with a matching
+receipt hash. A shared source recipe requires a reviewed change to the pins.
 Run `node --test infra/tests/image-adoption.test.mjs` for offline checks of
 first-attempt tags, index digests, platform types and isolation from production.
 Reject marker digests and reuse of any active production digest.

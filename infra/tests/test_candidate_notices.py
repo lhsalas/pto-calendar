@@ -59,11 +59,25 @@ class AlpineSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid indexed package"):
                 alpine.expected(rows + [rows[0]], kind, "base", "arm64")
 
-    def test_mixed_revisions_cannot_be_staged(self):
-        with self.assertRaisesRegex(ValueError, "staging requires signed BusyBox r34 for node arm64"):
-            alpine.check_staging(alpine.inventory())
+    def test_staging_requires_the_exact_native_packages_and_recipes(self):
+        rows = alpine.inventory()
+        alpine.check_staging(rows)
+        for platform, arch, other in (("x86_64", "amd64", "aarch64"), ("aarch64", "arm64", "x86_64")):
+            row = next(r for r in rows if r["stage"] == "update-" + platform)
+            swapped = next(r for r in rows if r["stage"] == "update-" + other)
+            for change in ({"version": "1.37.0-r35"}, {"aports": "0" * 40},
+                           {"version": swapped["version"], "aports": swapped["aports"]}):
+                with self.subTest(arch=arch, change=change), patch.dict(row, change):
+                    with self.assertRaisesRegex(ValueError, f"expected busybox .* node {arch}"):
+                        alpine.check_staging(rows)
+            for kind in ("node", "caddy"):
+                names = row[kind].split(",")
+                for missing in names:
+                    with patch.dict(row, {kind: ",".join(n for n in names if n != missing)}):
+                        with self.assertRaisesRegex(ValueError, f"expected {missing} .* {kind} {arch}"):
+                            alpine.check_staging(rows)
 
-    def test_shared_update_must_pass_the_source_index_reader_before_staging(self):
+    def test_shared_recipe_is_parseable_but_cannot_replace_the_reviewed_pair(self):
         rows = alpine.inventory()
         without_arm = [row for row in rows if row["stage"] != "update-aarch64"]
         shared = [dict(row, stage="update") if row["stage"] == "update-x86_64" else row
@@ -80,7 +94,12 @@ class AlpineSourceTests(unittest.TestCase):
 
         aligned = read_index(shared)
         self.assertEqual(len(aligned), 27)
-        alpine.check_staging(aligned)
+        with self.assertRaisesRegex(ValueError, "expected busybox .* node arm64"):
+            alpine.check_staging(aligned)
+        shared_arm = [dict(row, stage="update") if row["stage"] == "update-aarch64" else row
+                      for row in rows if row["stage"] != "update-x86_64"]
+        with self.assertRaisesRegex(ValueError, "expected busybox .* node amd64"):
+            alpine.check_staging(read_index(shared_arm))
         with self.assertRaisesRegex(ValueError, "incomplete BusyBox source coverage"):
             read_index(without_arm)
         with self.assertRaisesRegex(ValueError, "incomplete Alpine source index"):

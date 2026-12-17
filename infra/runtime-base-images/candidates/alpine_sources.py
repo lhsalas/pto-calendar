@@ -17,6 +17,11 @@ GIT_MIRROR = "https://github.com/alpinelinux/aports.git"
 MIRROR = "https://distfiles.alpinelinux.org/distfiles/v3.24"
 COPIES = (INDEX, SRC / "caddy.Dockerfile", SRC / "runtime.Dockerfile",
           SRC.parent / "install-node-alpine-fixes.sh", SRC / "ALPINE.md")
+# Signed native updates and the exact aports recipes used for their APKs.
+BUSYBOX = {
+    "amd64": ("1.37.0-r34", "6422f83c4def36e87e1f3dab6033284a72f85dae"),
+    "arm64": ("1.37.0-r32", "b52cea3aa8201f39769a614bd1a3d422eafc8a1c"),
+}
 
 
 def inventory():
@@ -56,13 +61,12 @@ def expected(rows, kind, stage, arch):
 
 
 def check_staging(rows):
-    # A successful mixed-revision rehearsal must never enable a handoff.
-    for arch in ("amd64", "arm64"):
+    for arch, (version, commit) in BUSYBOX.items():
         for kind in ("node", "caddy"):
             packages = expected(rows, kind, "update", arch)
             for name in ("busybox", "busybox-binsh", "ssl_client"):
-                if packages[name][:2] != ("busybox", "1.37.0-r34"):
-                    raise ValueError(f"staging requires signed BusyBox r34 for {kind} {arch}")
+                if packages.get(name) != ("busybox", version, commit):
+                    raise ValueError(f"expected {name} from BusyBox {version} for {kind} {arch}")
 
 
 def check_image(db, arch, packages):

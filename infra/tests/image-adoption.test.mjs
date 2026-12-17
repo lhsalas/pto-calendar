@@ -265,7 +265,7 @@ test('native adoption is confined to the read-only dry run with the pinned datab
   const db = tracked(dir + 'adoption-db.sh');
   const workflow = tracked('.github/workflows/candidate-images.yml');
   const smoke = tracked(dir + 'smoke.sh');
-  const ref = 'f69361d81b857915f5b43f4c308d70787ff46526';
+  const ref = 'fcafb8b65732cf871546c5e9f3b4c397f0d01e0d';
   assert.ok(workflow.includes('ref: ' + ref) && db.includes(ref));
   assert.match(workflow, /ADOPTION_DATABASE_SOURCE: .*database-proof/);
   assert.match(

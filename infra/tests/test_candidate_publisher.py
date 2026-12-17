@@ -22,6 +22,7 @@ REV = "a" * 40
 CONTROLLER = {"id": 1498766540, "full_name": "lhsalas/pto-calendar-images", "private": True}
 DB = "2026-12-15T13:08:55.247745082Z"
 ARCHES = ("amd64", "arm64")
+BUSYBOX = {"amd64": "1.37.0-r34", "arm64": "1.37.0-r32"}
 
 
 def archive(folder, kind, arch, *, family=None, extra=(), base=None, user="1000:1000", overrides=None):
@@ -61,7 +62,7 @@ def archive(folder, kind, arch, *, family=None, extra=(), base=None, user="1000:
             entry = tarfile.TarInfo(name)
             entry.size = len(data)
             output.addfile(entry, io.BytesIO(data))
-    return [handoff.sha256_file(path), "sha256:" + hashlib.sha256(config).hexdigest(), DB]
+    return [handoff.sha256_file(path), "sha256:" + hashlib.sha256(config).hexdigest(), DB, BUSYBOX[arch]]
 
 
 # The child process PATH contains only this stand-in and required local tools.
@@ -258,6 +259,33 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stderr)
         self.assertNotIn("fake", result.stdout + result.stderr)
         return result
+
+    def test_both_archives_must_have_the_native_busybox_before_sealing(self):
+        for arch, other in (("amd64", "arm64"), ("arm64", "amd64")):
+            folder = self.root / arch
+            folder.mkdir()
+            values = archive(folder, "caddy", arch) + archive(folder, "node", arch)
+            for index in (3, 7):
+                for version in (BUSYBOX[other], "1.37.0-r35", ""):
+                    changed = values.copy()
+                    changed[index] = version
+                    with self.subTest(arch=arch, index=index, version=version), self.assertRaises(ValueError):
+                        handoff.seal(folder, arch, REV, changed)
+                    self.assertFalse((folder / handoff.RECEIPT).exists())
+
+    def test_wrong_or_missing_busybox_rejected_even_with_matching_receipt_hash(self):
+        for arch in ARCHES:
+            folder = self.folders[arch]
+            path = folder / handoff.RECEIPT
+            receipt = json.loads(path.read_text())
+            self.assertEqual(receipt["busybox"], BUSYBOX[arch])
+            for version in (None, "1.37.0-r31", BUSYBOX["arm64" if arch == "amd64" else "amd64"]):
+                receipt["busybox"] = version
+                if version is None:
+                    del receipt["busybox"]
+                path.write_text(json.dumps(receipt))
+                with self.subTest(arch=arch, version=version), self.assertRaises(ValueError):
+                    handoff.check(folder, arch, REV, handoff.sha256_file(path))
 
     def test_exact_archives_before_credentials(self):
         self.phase("prepare", True)
@@ -496,11 +524,21 @@ sys.exit(1 if env["FAULT"] == "scanner" else 0)
         self.assertNotIn("login", self.trace.read_text())
 
     def rebind_receipt(self, path, receipt):
-        # Exercise the base checks past the working receipt hash check.
+        # Exercise the receipt checks past the working receipt hash check.
         path.write_text(json.dumps(receipt))
         folder = self.folders["arm64"]
         digest = handoff.sha256_file(path)
         folder.rename(folder.parent / f"verified-1-arm64-{digest}")
+
+    def test_swapped_busybox_stops_before_login_even_with_rebound_digest(self):
+        self.phase("prepare", True)
+        path = self.root / "checked-candidates" / "arm64.json"
+        receipt = json.loads(path.read_text())
+        receipt["busybox"] = BUSYBOX["amd64"]
+        self.rebind_receipt(path, receipt)
+        self.phase("push", False)
+        self.assertNotIn("https://", self.trace.read_text())
+        self.assertNotIn("login", self.trace.read_text())
 
     def test_inconsistent_base_tag_stops_before_login(self):
         self.phase("prepare", True)

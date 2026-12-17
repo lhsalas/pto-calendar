@@ -10,6 +10,8 @@ from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+from alpine_sources import BUSYBOX
 from archive_scan_rootfs import collect_members, read_config, read_manifest_entry, safe_name, sha256_file
 
 KINDS = ("caddy", "node")
@@ -39,7 +41,8 @@ def identity(arch, revision):
     if os.environ.get("GITHUB_ACTIONS") or (run, attempt) != ("local", "local"):
         require(all(re.fullmatch("[1-9][0-9]*", value) for value in (run, attempt)))
     return {
-        "schema": 2,
+        "schema": 3,
+        "busybox": BUSYBOX[arch][0],
         "alpineSourceSha256": source,
         "revision": revision,
         "run": run,
@@ -85,29 +88,37 @@ def runtime_layers(archive, layers, members):
 
 
 def seal(folder, arch, revision, values):
-    require(len(values) == 6)
+    require(len(values) == 4 * len(KINDS))
     receipt = identity(arch, revision)
-    receipt["images"] = {
-        kind: image(kind, *values[i * 3:i * 3 + 3]) for i, kind in enumerate(KINDS)
-    }
+    receipt["images"] = {}
+    for i, kind in enumerate(KINDS):
+        archive_sha, config, db, busybox = values[i * 4:i * 4 + 4]
+        require(busybox == receipt["busybox"])
+        receipt["images"][kind] = image(kind, archive_sha, config, db)
     with (folder / RECEIPT).open("x") as output:
         json.dump(receipt, output, sort_keys=True)
     return sha256_file(folder / RECEIPT)
+
+
+def check_receipt(path, arch, revision, digest):
+    # The digest comes from the immutable artifact name, outside the bundle.
+    require(path.is_file() and not path.is_symlink() and sha256_file(path) == digest)
+    receipt = json.loads(path.read_bytes())
+    images = receipt.pop("images")
+    require(receipt == identity(arch, revision) and set(images) == set(KINDS))
+    for kind, item in images.items():
+        require(item == image(kind, item["archiveSha256"], item["config"], item["database"]))
+    return receipt, images
 
 
 def check(folder, arch, revision, digest):
     require(not folder.is_symlink() and folder.is_dir())
     require({p.name for p in folder.iterdir()} == {RECEIPT, "caddy.tar", "node.tar"})
     require(all(p.is_file() and not p.is_symlink() for p in folder.iterdir()))
-    # The digest comes from the immutable artifact name, outside the bundle.
-    require(sha256_file(folder / RECEIPT) == digest)
-    receipt = json.loads((folder / RECEIPT).read_bytes())
-    images = receipt.pop("images")
-    require(receipt == identity(arch, revision) and set(images) == set(KINDS))
+    receipt, images = check_receipt(folder / RECEIPT, arch, revision, digest)
     for kind in KINDS:
         item = images[kind]
         config = item["config"]
-        require(item == image(kind, item["archiveSha256"], config, item["database"]))
         path = folder / f"{kind}.tar"
         require(sha256_file(path) == item["archiveSha256"])
         # Earlier reconstruction checked every layer. The same archive hash
@@ -139,9 +150,12 @@ if __name__ == "__main__":
         command, directory, platform, commit, *args = sys.argv[1:]
         if command == "seal":
             print(seal(Path(directory), platform, commit, args))
+        elif command == "check-receipt":
+            require(len(args) == 1)
+            check_receipt(Path(directory), platform, commit, args[0])
         else:
             require(command == "check" and len(args) == 1)
             check(Path(directory), platform, commit, args[0])
-            print(f"Verified Caddy and Node archives for linux/{platform} at {commit}")
+            print(f"Verified Caddy and Node archives for linux/{platform} at {commit} with BusyBox {BUSYBOX[platform][0]}")
     except Exception:
         sys.exit("Rejected candidate bundle or verification evidence")

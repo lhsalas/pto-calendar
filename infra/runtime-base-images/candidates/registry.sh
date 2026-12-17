@@ -26,8 +26,7 @@ for arch in amd64 arm64; do
     bash "$src/accept.sh" docker "${dirs[0]}" "$arch" "$APPROVED_SHA" "$digest"
     cp "${dirs[0]}/verification.json" "$state/$arch.json"
   fi
-  actual=$(sha256sum < "$state/$arch.json")
-  [[ ${actual%% *} == "$digest" ]]
+  python3 -I -B "$src/handoff.py" check-receipt "$state/$arch.json" "$arch" "$APPROVED_SHA" "$digest"
 done
 if [[ $1 == prepare ]]; then exit 0; fi
 
