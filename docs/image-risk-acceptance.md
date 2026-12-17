@@ -100,6 +100,12 @@ the owner must coordinate a fresh scan during the application's roughly
    branches, workflow bytes, report ID, run and SHA-256. Its final validation
    step repeats the strict policy checks, rejects any secret finding and
    automatically signs a passing result. Only this step receives the key.
+   For ARM64 BusyBox r32, all four images must show the reviewed packages
+   and both known [Alpine advisories](https://secdb.alpinelinux.org/v3.24/main.json)
+   in the raw and converted reports. Missing coverage blocks signing.
+   If the feed lags, check the database update and repeat the scan with
+   fresh data. Never insert findings into a report. Revisit this check
+   when updating the ARM64 packages.
 3. As soon as both jobs succeed, download only `signed-scan-status` into an
    empty local directory. GitHub retains it for one day. Use
    `gh run download "$CONTROLLER_RUN_ID" -R lhsalas/pto-calendar-images --name signed-scan-status`

@@ -152,6 +152,17 @@ test('controller checks both Trivy reports against the rendered ARM64 inventory'
           Class: 'os-pkgs',
           Type: 'alpine',
           Target: image + ' (alpine 3.24.4)',
+          Vulnerabilities: [
+            ['CVE-2026-38754', '1.37.0-r33'],
+            ['CVE-2026-38753', '1.37.0-r34'],
+          ].map(([VulnerabilityID, FixedVersion]) => ({
+            VulnerabilityID,
+            PkgName: 'busybox',
+            DataSource: { ID: 'alpine' },
+            InstalledVersion: '1.37.0-r32',
+            FixedVersion,
+            Severity: 'MEDIUM',
+          })),
           Packages: [
             { Name: 'musl', Version: '1.2.6-r3' },
             ...['busybox', 'busybox-binsh', 'ssl_client'].map((Name) => ({
@@ -175,7 +186,7 @@ test('controller checks both Trivy reports against the rendered ARM64 inventory'
     return report;
   });
   const verify = () => verifyScan(dir, images, policy);
-  assert.equal(verify(), 0);
+  assert.equal(verify(), 8);
   for (const [index, report] of reports.entries()) {
     const updateBoth = (value) => {
       for (const stage of ['raw', 'legacy']) write('0' + index + '-' + stage + '.json', value);
@@ -193,20 +204,23 @@ test('controller checks both Trivy reports against the rendered ARM64 inventory'
       updateBoth(changed);
       assert.throws(verify, /ARM64 BusyBox/);
     }
-    for (const [id, fix] of [
-      ['CVE-2026-38754', '1.37.0-r33'],
-      ['CVE-2026-38753', '1.37.0-r34'],
+    for (const mutate of [
+      (rows) => rows.shift(),
+      (rows) => rows.pop(),
+      (rows) => rows.push(rows[0]),
+      (rows) => (rows[0].FixedVersion = '1.37.0-r32'),
+      (rows) => (rows[1].InstalledVersion = '1.37.0-r31'),
+      (rows) => (rows[0].PkgName = 'ssl_client'),
+      (rows) => (rows[1].DataSource.ID = 'other'),
     ]) {
       const changed = structuredClone(report);
-      changed.Results[0].Vulnerabilities = [
-        {
-          VulnerabilityID: id,
-          PkgName: 'busybox',
-          InstalledVersion: '1.37.0-r32',
-          Severity: 'HIGH',
-          FixedVersion: fix,
-        },
-      ];
+      mutate(changed.Results[0].Vulnerabilities);
+      updateBoth(changed);
+      assert.throws(verify, /BusyBox advisory coverage/);
+    }
+    for (const advisory of [0, 1]) {
+      const changed = structuredClone(report);
+      changed.Results[0].Vulnerabilities[advisory].Severity = 'HIGH';
       updateBoth(changed);
       assert.throws(verify, /blocking raw findings/);
     }
@@ -221,10 +235,14 @@ test('controller checks both Trivy reports against the rendered ARM64 inventory'
       missing.Results[0].Packages.pop();
       write(file, missing);
       assert.throws(verify, /legacy filtering must not change coverage/);
+      const changed = structuredClone(report);
+      delete changed.Results[0].Vulnerabilities[0].DataSource;
+      write(file, changed);
+      assert.throws(verify, /BusyBox advisory coverage/);
       write(file, report);
     }
   }
-  assert.equal(verify(), 0);
+  assert.equal(verify(), 8);
 });
 
 test('runner-local output cannot enter production inventory or overwrite a checkout', (t) => {

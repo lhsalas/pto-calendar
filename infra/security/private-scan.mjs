@@ -206,6 +206,39 @@ async function activeRequest(env, inventory) {
   return controllerRequest(env, inventory, run);
 }
 
+// The signed ARM64 v3.24 r32 binary includes ash and awk. Alpine lists
+// both fixes, but a Trivy database can lag behind the distribution feed.
+// Review these together with the package pin on the next ARM64 upgrade.
+function verifyArm64BusyBox(results) {
+  const os = results.filter((r) => r.Class === 'os-pkgs' && r.Type === 'alpine');
+  assert.equal(os.length, 1, 'expected one Alpine package inventory');
+  const version = '1.37.0-r32';
+  for (const name of ['busybox', 'busybox-binsh', 'ssl_client']) {
+    const matches = os[0].Packages.filter((pkg) => pkg.Name === name);
+    assert.equal(matches.length, 1, 'incomplete or duplicate ARM64 BusyBox inventory');
+    const pkg = matches[0];
+    assert.ok(
+      pkg.Version === version && pkg.SrcName === 'busybox' && pkg.SrcVersion === version,
+      'unexpected ARM64 BusyBox revision or source',
+    );
+  }
+  for (const [id, fix] of [
+    ['CVE-2026-38754', '1.37.0-r33'],
+    ['CVE-2026-38753', '1.37.0-r34'],
+  ]) {
+    const matches = (os[0].Vulnerabilities ?? []).filter(
+      (v) => v.PkgName === 'busybox' && v.VulnerabilityID === id,
+    );
+    assert.ok(
+      matches.length === 1 &&
+        matches[0].DataSource?.ID === 'alpine' &&
+        matches[0].InstalledVersion === version &&
+        matches[0].FixedVersion === fix,
+      'incomplete ARM64 BusyBox advisory coverage',
+    );
+  }
+}
+
 // A valid success requires a complete, strict Trivy evaluation, never just
 // a zero exit from downloading a package or uploading a report.
 export function verifyScan(directory, images, policy) {
@@ -234,20 +267,10 @@ export function verifyScan(directory, images, policy) {
     const checked = evaluateImage(result.image, raw, legacy, policy, '.trivyignore.yaml');
     assert.equal(checked.rawBlocking, 0, 'blocking raw findings');
     assert.deepEqual(checked.rejected, []);
-    // Every deployed ARM64 image, including the retained Nginx base, must
-    // contain the reviewed package set even when Trivy reports no findings.
-    // evaluateImage already requires identical raw and converted inventories.
-    const os = raw.Results.filter((r) => r.Class === 'os-pkgs' && r.Type === 'alpine');
-    assert.equal(os.length, 1, 'expected one Alpine package inventory');
-    for (const name of ['busybox', 'busybox-binsh', 'ssl_client']) {
-      const matches = os[0].Packages.filter((pkg) => pkg.Name === name);
-      assert.equal(matches.length, 1, 'incomplete or duplicate ARM64 BusyBox inventory');
-      const pkg = matches[0];
-      assert.ok(
-        pkg.Version === '1.37.0-r32' && pkg.SrcName === 'busybox' && pkg.SrcVersion === pkg.Version,
-        'unexpected ARM64 BusyBox revision or source',
-      );
-    }
+    // The policy compares package lists and finding tuples. Check advisory
+    // provenance separately on both copies, including for retained Nginx.
+    verifyArm64BusyBox(raw.Results);
+    verifyArm64BusyBox(legacy.Results);
     for (const target of raw.Results) {
       assert.equal(target.Secrets?.length ?? 0, 0, 'private scan found secrets');
       findings += target.Vulnerabilities?.length ?? 0;

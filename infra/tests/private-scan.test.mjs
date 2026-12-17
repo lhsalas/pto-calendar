@@ -378,7 +378,10 @@ function scan(f) {
       Metadata:{ImageID:'sha256:'+'b'.repeat(64),RepoDigests:[digest],Reference:digest,ImageConfig:{os:'linux',architecture:'arm64'}},
       Results:[{Class:'os-pkgs',Type:'alpine',Target:'Alpine',Packages:[{Name:'private-pkg',Version:'1'},
         ...['busybox','busybox-binsh','ssl_client'].map(Name=>({Name,Version:'1.37.0-r32',SrcName:'busybox',SrcVersion:'1.37.0-r32'}))],
-        Vulnerabilities:[{VulnerabilityID:'CVE-2026-1111',PkgName:'private-pkg',InstalledVersion:'1',Severity:'HIGH'}]}]
+        Vulnerabilities:[{VulnerabilityID:'CVE-2026-1111',PkgName:'private-pkg',InstalledVersion:'1',Severity:'HIGH'},
+          ...[['CVE-2026-38754','1.37.0-r33'],['CVE-2026-38753','1.37.0-r34']].map(([VulnerabilityID,FixedVersion])=>({
+            VulnerabilityID,FixedVersion,PkgName:'busybox',InstalledVersion:'1.37.0-r32',Severity:'MEDIUM',DataSource:{ID:'alpine'}
+          }))]}]
     }: JSON.parse(fs.readFileSync(input));
     fs.writeFileSync(args[args.indexOf('--output')+1],JSON.stringify(raw));
   `,
@@ -446,6 +449,18 @@ test('controller scans exact pins, re-evaluates the retained evidence, and relea
     );
     assert.ok(!readdirSync(f.dir).includes('status.json'));
   }
+  // A stale database can omit both Alpine advisories in otherwise matching
+  // reports. Refuse the receipt before attempting to parse a signing key.
+  const original = f.get('reports/01-raw.json');
+  const stale = structuredClone(original);
+  stale.Results[0].Vulnerabilities = stale.Results[0].Vulnerabilities.slice(0, 1);
+  for (const stage of ['raw', 'legacy']) f.put(`reports/01-${stage}.json`, stale);
+  const denied = sign('invalid-test-material');
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.stderr, /BusyBox advisory coverage/);
+  assert.doesNotMatch(denied.stderr, /invalid-test-material/);
+  assert.ok(!readdirSync(f.dir).includes('status.json'));
+  for (const stage of ['raw', 'legacy']) f.put(`reports/01-${stage}.json`, original);
   const signed = sign(privateKey);
   assert.equal(signed.status, 0, signed.stderr);
   assert.equal(signed.stdout + signed.stderr, '');
@@ -453,7 +468,7 @@ test('controller scans exact pins, re-evaluates the retained evidence, and relea
   const status = f.get('status.json');
   assert.match(sign(privateKey).stderr, /EEXIST/);
   assert.deepEqual(f.get('status.json'), status);
-  assert.equal(verifiedCount(request, status, publicKey), 4);
+  assert.equal(verifiedCount(request, status, publicKey), 12);
   assert.deepEqual(Object.keys(status).sort(), ['context', 'description', 'state', 'target_url']);
   const release = f.exec('scan-production-images', {
     ...caller,
@@ -494,7 +509,7 @@ test('even a passing summary cannot hide changed reports, secrets or incomplete 
   const f = fixture(t);
   const reports = scan(f);
   const check = () => verifyScan(reports, images, policy);
-  assert.equal(check(), 4);
+  assert.equal(check(), 12);
   const summary = f.get('reports/summary.json');
   f.put('reports/summary.json', { ...summary, passedPolicy: false });
   assert.throws(check);

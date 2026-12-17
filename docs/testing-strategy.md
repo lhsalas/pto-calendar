@@ -1140,8 +1140,9 @@ The native proof runs the rendered Compose health check directly with
 `pg_isready` before migration. The controller verifier checks synthetic raw
 and converted reports for all four ARM64 images, including retained Nginx.
 Tests reject missing, duplicate or unexpected BusyBox packages and sources.
-They also simulate each of the two Alpine r32 advisories at fixable HIGH
-severity and require rejection even with a passing summary. A live
+They reject either missing r32 advisory and simulate each at fixable HIGH
+severity even with a passing summary. A stale database fixture must fail
+before key parsing and leave no signed status file. A live
 authenticated scan and reconciliation with Alpine remain separate gates.
 
 [Candidate verification](../infra/runtime-base-images/candidates/README.md)
