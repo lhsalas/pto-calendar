@@ -33,7 +33,12 @@ def inventory():
                 or (row["stage"] == "build") != (row["node"] == row["caddy"] == "-")):
             raise ValueError("invalid Alpine source index")
         seen.add(key)
-    if len(rows) != 28 or sum(r["stage"] == "build" for r in rows) != 4:
+    # Each recipe is archived once. The two native updates collapse into a
+    # single row when both repositories serve the same BusyBox revision.
+    busybox = sorted(r["stage"] for r in rows if r["origin"] == "busybox")
+    if busybox not in (["base", "update"], ["base", "update-aarch64", "update-x86_64"]):
+        raise ValueError("incomplete BusyBox source coverage")
+    if len(rows) - len(busybox) != 25 or sum(r["stage"] == "build" for r in rows) != 4:
         raise ValueError("incomplete Alpine source index")
     return rows
 
@@ -196,7 +201,7 @@ def bundle(folder, download, from_git=False):
     if (manifest.is_symlink() or manifest.read_text() != sums
             or {p.name for p in folder.iterdir()} != names | {manifest.name}):
         raise ValueError("unexpected source collection contents")
-    print("Verified 28 Alpine recipes and 25 external inputs")
+    print(f"Verified {len(rows)} Alpine recipes and {len(remote)} external inputs")
 
 
 if __name__ == "__main__":

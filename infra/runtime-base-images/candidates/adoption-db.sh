@@ -35,4 +35,19 @@ actual=$(docker image inspect "pto-postgres-verified:$arch" --format '{{.Id}} {{
 [[ $actual == "$config linux/$arch" ]]
 docker tag "$config" "$prefix:postgres"
 docker image rm "pto-postgres-verified:$arch" >/dev/null
+
+# The database and application installers pin their APKs independently.
+# Compare the two binaries with the scanned runtime archive. Its regular-file
+# projection omits symlinks, so inspect the busybox-binsh link in each image.
+(cd "$work/runtime-root" && sha256sum bin/busybox usr/bin/ssl_client) > expected-busybox.sha256
+for kind in caddy node runtime postgres; do
+  docker run --rm --pull=never --read-only --network none --entrypoint /bin/busybox \
+    "$prefix:$kind" sh -ec '
+      cd /
+      test "$(readlink /bin/sh)" = /bin/busybox
+      sha256sum bin/busybox usr/bin/ssl_client
+    ' > "$kind-busybox.sha256"
+  cmp expected-busybox.sha256 "$kind-busybox.sha256"
+done
+echo "Verified matching BusyBox, /bin/sh and ssl_client payloads on linux/$arch"
 echo "Rehearsal database verified with krb5-libs 1.22.4-r0, gosu 1.20 and Go 1.26.12 on linux/$arch"

@@ -1,6 +1,7 @@
 """Offline regressions for the notices generated during native image verification."""
 
 from contextlib import chdir
+import csv
 import hashlib
 import io
 import json
@@ -59,13 +60,33 @@ class AlpineSourceTests(unittest.TestCase):
                 alpine.expected(rows + [rows[0]], kind, "base", "arm64")
 
     def test_mixed_revisions_cannot_be_staged(self):
-        rows = alpine.inventory()
         with self.assertRaisesRegex(ValueError, "staging requires signed BusyBox r34 for node arm64"):
-            alpine.check_staging(rows)
-        # Model a single reviewed update row shared by both native platforms.
-        aligned = [dict(r, stage="update") if r["stage"] == "update-x86_64" else r
-                   for r in rows if r["stage"] != "update-aarch64"]
+            alpine.check_staging(alpine.inventory())
+
+    def test_shared_update_must_pass_the_source_index_reader_before_staging(self):
+        rows = alpine.inventory()
+        without_arm = [row for row in rows if row["stage"] != "update-aarch64"]
+        shared = [dict(row, stage="update") if row["stage"] == "update-x86_64" else row
+                  for row in without_arm]
+
+        def read_index(records):
+            path = Path("sources.tsv")
+            with path.open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=rows[0].keys(), delimiter="\t")
+                writer.writeheader()
+                writer.writerows(records)
+            with patch.object(alpine, "INDEX", path):
+                return alpine.inventory()
+
+        aligned = read_index(shared)
+        self.assertEqual(len(aligned), 27)
         alpine.check_staging(aligned)
+        with self.assertRaisesRegex(ValueError, "incomplete BusyBox source coverage"):
+            read_index(without_arm)
+        with self.assertRaisesRegex(ValueError, "incomplete Alpine source index"):
+            read_index([r for r in shared if r["origin"] != "musl"])
+        with self.assertRaisesRegex(ValueError, "invalid Alpine source index"):
+            read_index(rows + [next(r for r in shared if r["origin"] == "busybox" and r["stage"] == "update")])
 
     def test_apk_revision_and_origin_are_required(self):
         record = "P:ssl_client\nV:1.37.0-r31\nA:aarch64\no:busybox\nc:original\n\n"

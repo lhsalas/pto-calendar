@@ -1126,7 +1126,10 @@ build the proposed Dockerfiles from the npm-free base on both native runners.
 Compare the npm tree to the scanned builder, validate the rendered Compose
 commands and run migrations without npm against the independently verified
 PostgreSQL rebuild with krb5-libs 1.22.4-r0. The signed BusyBox rehearsal pins
-are r34 on AMD64 and r32 on ARM64. Staging requires r34 for both platforms.
+are r34 on AMD64 and r32 on ARM64. Compare the BusyBox and ssl_client binaries
+and the /bin/sh link in Caddy, both Node images and the rebuilt database.
+Staging requires r34 for both platforms. The source index tests cover the
+current split recipes and a single shared update once both revisions agree.
 Run `node --test infra/tests/image-adoption.test.mjs` for offline checks of
 first-attempt tags, index digests, platform types and isolation from production.
 Reject marker digests and reuse of any active production digest.

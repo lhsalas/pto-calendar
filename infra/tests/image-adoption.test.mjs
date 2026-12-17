@@ -276,6 +276,13 @@ test('native adoption is confined to the read-only dry run with the pinned datab
   assert.match(db, /\.source.busyboxTo == \.versions.busybox/);
   assert.match(db, /\.versions.go == "go1\.26\.12"/);
   assert.match(db, /\.scan.blockingFixableHighCritical == 0 and \.scan.secretFindings == 0/);
+  assert.ok(db.includes('cd "$work/runtime-root" && sha256sum bin/busybox usr/bin/ssl_client'));
+  assert.match(
+    db,
+    /for kind in caddy node runtime postgres; do\s+docker run --rm --pull=never --read-only --network none/,
+  );
+  assert.ok(db.includes('test "$(readlink /bin/sh)" = /bin/busybox'));
+  assert.ok(db.includes('cmp expected-busybox.sha256 "$kind-busybox.sha256"'));
   assert.match(smoke, /exercise adopted-backend/);
   assert.match(smoke, /cmp - expected\.sha256/);
   assert.doesNotMatch(db + smoke, /\b(login|push|publish)\b|deploy\.sh|--privileged|docker\.sock/);
