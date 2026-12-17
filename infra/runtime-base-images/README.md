@@ -416,6 +416,12 @@ in the publisher's existing artifact contract:
 - `SHA256SUMS` — `sha256sum image.tar`, in the directory itself
 - `verification.json` — the publisher's contract plus a `source` block
 
+The public base-image workflow accepts publication only on the first attempt
+of a manual dispatch by the repository owner on `master`. Verification archives
+include the attempt number, family and architecture in their names. Download
+requires a matching artifact digest. A rerun can repeat checks. After a failed
+attempt, use a fresh dispatch for any separately approved publication.
+
 ### One archive, scanned and published
 
 There is exactly **one** `save`. When a hand-off is requested the tested

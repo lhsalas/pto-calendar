@@ -251,6 +251,28 @@ test('the plan job publishes both matrix outputs', () => {
   ]);
 });
 
+test('only a fresh owner dispatch can publish archives verified in that attempt', () => {
+  const { verify, publish } = workflow.jobs;
+  assert.match(publish.if, /github\.repository_id == '1281882910' &&/);
+  assert.match(publish.if, /github\.actor_id == '26900968' &&/);
+  assert.match(publish.if, /github\.run_attempt == '1' &&/);
+  const upload = verify.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
+  const download = publish.steps.find((step) =>
+    step.uses?.startsWith('actions/download-artifact@'),
+  );
+  const prefix = 'verified-${{ github.run_attempt }}-${{ matrix.kind }}-';
+  assert.equal(upload.with.name, prefix + '${{ matrix.arch }}');
+  assert.equal(download.with.pattern, prefix + '*');
+  assert.equal(download.with['merge-multiple'], false);
+  assert.equal(download.with['digest-mismatch'], 'error');
+  const archives = publish.steps.find((step) => step.id === 'archives');
+  assert.ok(
+    archives.run.includes(
+      'dir="$RUNNER_TEMP/base-image-artifacts/verified-$GITHUB_RUN_ATTEMPT-$KIND-$arch"',
+    ),
+  );
+});
+
 test('dispatch-only, master-only and publish opt-in guards are preserved', () => {
   for (const jobName of ['plan', 'verify', 'publish']) {
     const condition = workflow.jobs[jobName].if;
