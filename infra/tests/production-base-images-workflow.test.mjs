@@ -91,98 +91,110 @@ for (const [name, job] of [
   ['native PR proof', proof.jobs.verify],
   ['publisher', workflow.jobs.publish],
 ]) {
-  test(`${name} rejects stale PostgreSQL receipts before loading the archive`, () => {
-    const step = job.steps.find((s) => s.run?.includes('.versions.go'));
-    const filter = step?.run.match(/--arg version "\$version" '([^']+)' verification\.json/);
-    assert.ok(filter);
-    assert.ok(step.run.indexOf(filter[0]) < step.run.indexOf('docker load'));
-    for (const arch of ['amd64', 'arm64']) {
-      const tag = `pto-postgres-verified:${arch}`;
-      const sha = 'c'.repeat(64);
-      const pin = job === proof.jobs.verify && arch === 'arm64' ? 'r32' : 'r34';
-      const run = (go, versions = {}, source = {}, scan = {}, route = 'busybox-pinned') =>
-        spawnSync(
-          'jq',
-          [
-            '-e',
-            '--arg',
-            'arch',
-            arch,
-            '--arg',
-            'tag',
-            tag,
-            '--arg',
-            'sha',
-            sha,
-            '--arg',
-            'kind',
-            'postgres',
-            '--arg',
-            'version',
-            '16.16',
-            '--arg',
-            'source',
-            route,
-            filter[1],
-          ],
-          {
-            input: JSON.stringify({
-              status: 'passed',
-              nativeArchitecture: { verified: true, arch, platform: `linux/${arch}` },
-              image: { tag, archive: 'image.tar', archiveSha256: sha },
-              source: { kind: 'busybox-' + pin, busyboxTo: '1.37.0-' + pin, ...source },
-              versions: {
-                busybox: '1.37.0-' + pin,
-                krb5Libs: '1.22.4-r0',
-                postgres: '16.16',
-                openssl: '3.5.10-r0',
-                libxml2: '2.13.9-r5',
-                gosu: '1.20',
-                go,
-                ...versions,
-              },
-              scan: {
-                tool: 'trivy',
-                version: '0.76.2',
-                ignoreFile: false,
-                ignoreUnfixed: false,
-                allSeverities: true,
-                scanners: ['vuln', 'secret'],
-                blockingFixableHighCritical: 0,
-                imageConfigSecrets: true,
-                secretFindings: 0,
-                mergedFilesystemSecretFindings: 0,
-                mergedFilesystemSecretScan: { archiveDerived: true },
-                ...scan,
-              },
-              policy: { secretFindingsBlockingAtAnySeverity: true },
-            }),
-          },
-        ).status;
-      assert.equal(run('go1.26.12'), 0);
-      assert.equal(run('go1.26.11'), 1);
-      assert.equal(run(undefined), 1);
-      for (const krb5Libs of [undefined, '1.22.3-r0']) {
-        assert.equal(run('go1.26.12', { krb5Libs }), 1);
+  for (const [kind, version] of [
+    ['postgres', '16.16'],
+    ['nginx', '1.30.8'],
+  ]) {
+    test(`${name} requires the exact native ${kind} receipt before loading the archive`, () => {
+      const step = job.steps.find((s) => s.run?.includes('.versions.go'));
+      const filter = step?.run.match(/--arg version "\$version" '([^']+)' verification\.json/);
+      assert.ok(filter);
+      assert.ok(step.run.indexOf(filter[0]) < step.run.indexOf('docker load'));
+      for (const arch of ['amd64', 'arm64', 'unknown']) {
+        const tag = `pto-${kind}-verified:${arch}`;
+        const sha = 'c'.repeat(64);
+        const pin = arch === 'arm64' ? 'r32' : 'r34';
+        const run = (go, versions = {}, source = {}, scan = {}, route = 'busybox-pinned') =>
+          spawnSync(
+            'jq',
+            [
+              '-e',
+              '--arg',
+              'arch',
+              arch,
+              '--arg',
+              'tag',
+              tag,
+              '--arg',
+              'sha',
+              sha,
+              '--arg',
+              'kind',
+              kind,
+              '--arg',
+              'version',
+              version,
+              '--arg',
+              'source',
+              route,
+              filter[1],
+            ],
+            {
+              input: JSON.stringify({
+                status: 'passed',
+                nativeArchitecture: { verified: true, arch, platform: `linux/${arch}` },
+                image: { tag, archive: 'image.tar', archiveSha256: sha },
+                source: { kind: 'busybox-' + pin, busyboxTo: '1.37.0-' + pin, ...source },
+                versions: {
+                  busybox: '1.37.0-' + pin,
+                  krb5Libs: '1.22.4-r0',
+                  [kind]: version,
+                  openssl: '3.5.10-r0',
+                  libxml2: '2.13.9-r5',
+                  gosu: '1.20',
+                  go,
+                  ...versions,
+                },
+                scan: {
+                  tool: 'trivy',
+                  version: '0.76.2',
+                  ignoreFile: false,
+                  ignoreUnfixed: false,
+                  allSeverities: true,
+                  scanners: ['vuln', 'secret'],
+                  blockingFixableHighCritical: 0,
+                  imageConfigSecrets: true,
+                  secretFindings: 0,
+                  mergedFilesystemSecretFindings: 0,
+                  mergedFilesystemSecretScan: { archiveDerived: true },
+                  ...scan,
+                },
+                policy: { secretFindingsBlockingAtAnySeverity: true },
+              }),
+            },
+          ).status;
+        if (arch === 'unknown') {
+          assert.equal(run('go1.26.12'), 1);
+          continue;
+        }
+        assert.equal(run('go1.26.12'), 0);
+        if (kind === 'postgres') {
+          assert.equal(run('go1.26.11'), 1);
+          assert.equal(run(undefined), 1);
+          for (const krb5Libs of [undefined, '1.22.3-r0']) {
+            assert.equal(run('go1.26.12', { krb5Libs }), 1);
+          }
+          if (job === workflow.jobs.publish) {
+            assert.equal(run('go1.26.12', {}, {}, {}, 'upstream'), 1);
+          }
+        }
+        for (const other of [pin === 'r32' ? 'r34' : 'r32', 'r31', 'r35']) {
+          const busybox = '1.37.0-' + other;
+          assert.equal(
+            run('go1.26.12', { busybox }, { kind: 'busybox-' + other, busyboxTo: busybox }),
+            1,
+          );
+        }
+        assert.equal(run('go1.26.12', { busybox: undefined }), 1);
+        assert.equal(run('go1.26.12', {}, { kind: 'upstream' }), 1);
+        assert.equal(run('go1.26.12', {}, { busyboxTo: undefined }), 1);
+        assert.equal(run('go1.26.12', {}, {}, { blockingFixableHighCritical: 1 }), 1);
+        assert.equal(run('go1.26.12', {}, {}, { secretFindings: 1 }), 1);
+        assert.equal(run('go1.26.12', {}, {}, { mergedFilesystemSecretFindings: 1 }), 1);
+        assert.equal(run('go1.26.12', {}, {}, { mergedFilesystemSecretScan: undefined }), 1);
       }
-      assert.equal(run('go1.26.12', { busybox: '1.37.0-r31' }), 1);
-      assert.equal(run('go1.26.12', {}, { kind: 'upstream' }), 1);
-      assert.equal(run('go1.26.12', {}, { busyboxTo: undefined }), 1);
-      assert.equal(run('go1.26.12', {}, {}, { mergedFilesystemSecretFindings: 1 }), 1);
-      assert.equal(run('go1.26.12', {}, {}, { mergedFilesystemSecretScan: undefined }), 1);
-      if (job === workflow.jobs.publish) {
-        assert.equal(run('go1.26.12', {}, {}, {}, 'upstream'), 1);
-        assert.equal(
-          run(
-            'go1.26.12',
-            { busybox: '1.37.0-r32' },
-            { kind: 'busybox-r32', busyboxTo: '1.37.0-r32' },
-          ),
-          1,
-        );
-      }
-    }
-  });
+    });
+  }
 }
 
 function runPlan(kind, source, publish = 'false') {

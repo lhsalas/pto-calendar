@@ -1161,8 +1161,9 @@ compiler, inherited notices and privilege switching. Restore a disposable
 predecessor dump into the rebuilt server and compare rows and XML behavior.
 Run `node --test infra/tests/production-base-images-workflow.test.mjs`
 to reject stale compiler, Kerberos, source and filesystem evidence before login.
-The PR exercises BusyBox r34 on AMD64 and r32 on ARM64 pending Alpine availability.
-The publisher requires r34 on both and rejects the upstream-only PostgreSQL route.
+Both the PR and publisher require BusyBox 1.37.0-r34 on AMD64 and 1.37.0-r32 on ARM64.
+Tests reject swapped and unknown revisions before loading either image type.
+The publisher rejects the upstream-only PostgreSQL route.
 
 The dated [#248 Node review](node-security-review-2026-11-15.md) documents the
 retired Node 24.22.3 acceptance; none of its tuples transfers to a new image.

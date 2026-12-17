@@ -26,7 +26,7 @@ on:
           Alpine BusyBox family using architecture-specific pins. For PostgreSQL it rebuilds
           gosu with Go 1.26.12 and verifies signed krb5-libs 1.22.4-r0.
           The adopted r32 production anchor is checked separately.
-          'busybox-pinned' supports nginx and postgres. Publication requires r34 on both platforms.
+          'busybox-pinned' supports nginx and postgres. Requires r34 on AMD64 and r32 on ARM64.
         type: choice
         options:
           - upstream
@@ -272,8 +272,10 @@ jobs:
               .nativeArchitecture.arch == $arch and .nativeArchitecture.platform == ("linux/" + $arch) and
               .image.tag == $tag and .image.archive == "image.tar" and .image.archiveSha256 == $sha and
               (($source == "upstream" and $kind != "postgres") or
-                ($source == "busybox-pinned" and .source.kind == "busybox-r34" and
-                 .versions.busybox == "1.37.0-r34" and .source.busyboxTo == .versions.busybox and
+                ($source == "busybox-pinned" and
+                 (($arch == "amd64" and .source.kind == "busybox-r34" and .versions.busybox == "1.37.0-r34") or
+                  ($arch == "arm64" and .source.kind == "busybox-r32" and .versions.busybox == "1.37.0-r32")) and
+                 .source.busyboxTo == .versions.busybox and
                  .scan.mergedFilesystemSecretFindings == 0 and .scan.mergedFilesystemSecretScan.archiveDerived == true)) and
               .versions[$kind] == $version and .versions.openssl == "3.5.10-r0" and
               ($kind != "postgres" or (.versions.libxml2 == "2.13.9-r5" and

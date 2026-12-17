@@ -331,11 +331,17 @@ the compiler in the running binary, build metadata, Trivy inventory and both
 native handoff receipts. Old receipts fail before registry login.
 
 Use `kind=postgres` and `source=busybox-pinned` for a future approved dry run.
-The AMD64 rehearsal uses Alpine BusyBox r34. ARM64 still uses the signed r32
-packages while Alpine's v3.24 ARM64 index lags. The publisher requires r34
-on both architectures. Verify the ARM64 packages and pin their hashes before
-repeating both native checks. PostgreSQL cannot publish via `source=upstream`,
-including through `kind=all`.
+The proof and publisher require Alpine BusyBox 1.37.0-r34 on AMD64 and
+1.37.0-r32 on ARM64 for both PostgreSQL and Nginx. Each platform has its own
+signed, checksum-pinned `busybox`, `busybox-binsh` and `ssl_client` APKs.
+Missing packages stop verification. PostgreSQL cannot publish via
+`source=upstream`, including through `kind=all`.
+
+ARM64 r32 lacks the [Alpine fixes](https://github.com/alpinelinux/aports/blob/6422f83c4def36e87e1f3dab6033284a72f85dae/main/busybox/APKBUILD)
+for CVE-2026-38754 in ash and CVE-2026-38753 in awk. Keep both visible to
+Trivy. When Alpine v3.24 ships a newer ARM64 build, verify the signatures,
+review all three hashes and update the receipt checks and source inventory
+together. Repeat both native proofs. The scan thresholds stay unchanged.
 The candidate keeps the predecessors' layers, including the old gosu bytes
 under the replacement. The raw and merged filesystem checks cover the active
 runtime. No release, pin update or deployment follows from passing this proof.

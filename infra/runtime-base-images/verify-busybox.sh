@@ -185,7 +185,7 @@ case "$PLATFORM" in
     esac
     TRIVY_EXPECTED_SHA="$ARM64_TRIVY_SHA"
     UMOCI_EXPECTED_SHA="$ARM64_UMOCI_SHA"
-    # ARM64 is a rehearsal only until its signed r34 APKs can be pinned.
+    # Revisit all three ARM64 hashes when Alpine ships the next signed revision.
     readonly BUSYBOX_TO="1.37.0-r32"
     BUSYBOX_APK_SHA="$ARM64_BUSYBOX_APK_SHA"
     BUSYBOX_BINSH_APK_SHA="$ARM64_BUSYBOX_BINSH_APK_SHA"
@@ -1542,8 +1542,7 @@ EOF
       policy: {status: "passed", fixedHighCriticalBlocking: false, secretFindingsBlockingAtAnySeverity: true}
     }' > "${EXPORT_STAGE_DIR}/verification.json"
 
-  # Verify the exact local inputs. The publisher separately requires r34 on
-  # both platforms, even when a rehearsal still uses an earlier signed pin.
+  # The publisher independently checks this revision against the native platform.
   jq -e --arg arch "$PLATFORM" --arg tag "$EXPORT_IMAGE_TAG" \
     --arg busybox "$BUSYBOX_TO" --arg sha "$ARCHIVE_SHA" --arg kind "$IMAGE_NAME" --arg version "$RUNTIME_VERSION" '
     .status == "passed" and .nativeArchitecture.verified == true and

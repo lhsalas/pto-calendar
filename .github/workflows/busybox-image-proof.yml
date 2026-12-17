@@ -131,8 +131,7 @@ jobs:
           python3 infra/runtime-base-images/test_archive_scan_rootfs.py
           CONTAINER_ENGINE=docker bash infra/runtime-base-images/verify-busybox.sh "$KIND" "$ARCH"
 
-          # Verify the exact native rehearsal pin. Publication requires r34
-          # on both platforms and cannot use the older ARM64 rehearsal.
+          # Require the same exact architecture and package pairs as the publisher.
           cd "$PTO_BUSYBOX_EXPORT_DIR"
           test -s verification.json
           checksum=$(sha256sum image.tar)
@@ -149,8 +148,8 @@ jobs:
             .status == "passed" and .nativeArchitecture.verified == true and
             .nativeArchitecture.arch == $arch and .nativeArchitecture.platform == ("linux/" + $arch) and
             .image.tag == $tag and .image.archive == "image.tar" and .image.archiveSha256 == $sha and
-            .versions.busybox == (if $arch == "amd64" then "1.37.0-r34" else "1.37.0-r32" end) and
-            .source.kind == (if $arch == "amd64" then "busybox-r34" else "busybox-r32" end) and
+            (($arch == "amd64" and .source.kind == "busybox-r34" and .versions.busybox == "1.37.0-r34") or
+             ($arch == "arm64" and .source.kind == "busybox-r32" and .versions.busybox == "1.37.0-r32")) and
             .source.busyboxTo == .versions.busybox and
             .scan.mergedFilesystemSecretFindings == 0 and .scan.mergedFilesystemSecretScan.archiveDerived == true and
             .versions[$kind] == $version and .versions.openssl == "3.5.10-r0" and

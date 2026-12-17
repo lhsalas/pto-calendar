@@ -22,9 +22,9 @@ For [#392](https://github.com/lhsalas/pto-calendar/issues/392), use the
 [BusyBox proof](../runtime-base-images/README.md#busybox-candidate-proof-verification-only)
 for the release candidate. It reuses this Dockerfile's reviewed gosu build
 and Kerberos instructions on the immutable project predecessor and verifies
-the signed BusyBox update in the same build. The publisher requires r34 on
-both platforms. The ARM64 r32 rehearsal cannot qualify. This directory's standalone upstream build does
-not include that update. It remains subject to the full scan and cannot
+the signed BusyBox update in the same build. The proof and publisher require
+1.37.0-r34 on AMD64 and 1.37.0-r32 on ARM64. This directory's standalone
+upstream build omits that update. It remains subject to the full scan and cannot
 serve as an intermediate release. A Dockerfile change requires reviewing
 the extracted instructions and updating `GOSU_RECIPE_SHA` in the proof.
 
