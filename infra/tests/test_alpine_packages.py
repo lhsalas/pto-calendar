@@ -97,6 +97,64 @@ class PackageTests(unittest.TestCase):
         self.assertIn(hashlib.sha256(ELF).hexdigest(), output.getvalue())
         self.assertIn(hashlib.sha256(ELF + b"different").hexdigest(), output.getvalue())
 
+    def test_arm64_fixes_require_prepared_sources_and_a_narrow_package_delta(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:
+            root = Path(tmp)
+            arm = ELF.replace(b"\x3e", b"\xb7")
+            self.assertEqual(set(packages.FIXED_SOURCES), {"shell/ash.c", "editors/awk.c"})
+            fixed = {}
+            for path in packages.FIXED_SOURCES:
+                (root / path).parent.mkdir()
+                (root / path).write_text("unpatched")
+                fixed[path] = hashlib.sha256(path.encode()).hexdigest()
+
+            def check(arch="aarch64"):
+                with patch.object(packages, "FIXED_SOURCES", fixed):
+                    packages.check_busybox_fixes(root, arch, root, root)
+
+            def fixture(binary=arm + b"fixed", client=arm, shell="/bin/busybox", omit=None):
+                db, files = [], {}
+                for name, target, before, after in [
+                    ("busybox", "bin/busybox", arm, binary),
+                    ("busybox-binsh", "bin/sh", "/bin/busybox", shell),
+                    ("ssl_client", "usr/bin/ssl_client", arm, client),
+                ]:
+                    if name == omit:
+                        continue
+                    parent, file = target.rsplit("/", 1)
+                    dep = "busybox=1.37.0-r32" if name == "busybox-binsh" else "so:libc.musl-aarch64.so.1"
+                    db.append(f"P:{name}\nV:1.37.0-r32\no:busybox\nL:GPL-2.0-only\nD:{dep}\nF:{parent}\nR:{file}")
+                    files[target] = before
+                    arch = "noarch" if name == "busybox-binsh" else "aarch64"
+                    metadata = (f"pkgname = {name}\npkgver = 1.37.0-r34\norigin = busybox\n"
+                                f"license = GPL-2.0-only\narch = {arch}\ndepend = {dep.replace('r32', 'r34')}\n")
+                    with archive({".PKGINFO": metadata.encode(), target: after}) as apk:
+                        (root / f"{name}-1.37.0-r34.apk").write_bytes(gzip.compress(apk.fileobj.getvalue()))
+                files["lib/apk/db/installed"] = "\n\n".join(db).encode()
+                with archive(files) as image:
+                    for kind in ("node", "caddy"):
+                        (root / f"{kind}-update.tar").write_bytes(image.fileobj.getvalue())
+
+            fixture()
+            with self.assertRaisesRegex(ValueError, "expected ARM64"):
+                check("x86_64")
+            for path in fixed:
+                with self.assertRaisesRegex(ValueError, "unexpected patched source"):
+                    check()
+                (root / path).write_text(path)
+            check()
+            self.assertEqual(output.getvalue().count("only bin/busybox changed"), 2)
+            for change, message in [
+                ({"binary": arm}, "busybox payload changes"),
+                ({"binary": ELF}, "wrong ELF platform"),
+                ({"client": arm + b"changed"}, "ssl_client payload changes"),
+                ({"shell": "/bin/other"}, "different symlink"),
+                ({"omit": "busybox-binsh"}, "missing BusyBox packages"),
+            ]:
+                fixture(**change)
+                with self.assertRaisesRegex(ValueError, message):
+                    check()
+
     def test_repro_requires_all_five_exact_binaries_in_each_relevant_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output:
             root = Path(tmp)
@@ -254,6 +312,15 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(len(re.findall(r"uses: actions/checkout@[0-9a-f]{40}", workflow)), 1)
         self.assertEqual(workflow.count("uses:"), 1)
         outer = (SRC / "rebuild-alpine.sh").read_text()
+        self.assertIn('if [[ $arch == arm64 ]]; then stages+=(busybox-fixes)', outer)
+        fix = (SRC / "abuild.sh").read_text().split("  busybox-fixes)\n")[1].split("exit 0 ;;")[0]
+        for marker in ('test "$platform" = aarch64', 'rebuild busybox 1.37.0-r34',
+                       'alpine_packages.py busybox-fixes', 'apk --no-network extract',
+                       'cmp fixed.applets /proof/node-update.applets',
+                       'cmp fixed.applets /proof/caddy-update.applets',
+                       'fixed/bin/busybox ash', 'fixed/bin/busybox awk'):
+            self.assertIn(marker, fix)
+        self.assertNotIn(" add ", fix)
         self.assertIn('--network "container:$server" --user 10002:10002', outer)
         self.assertIn('cmp offer/alpine.tar proof/sources.tar', outer)
         self.assertIn('run --rm --network none --security-opt no-new-privileges', outer)

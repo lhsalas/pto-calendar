@@ -1167,6 +1167,10 @@ Changes to Alpine inputs or the rebuild tooling also run
 on both native architectures. Run `python3 -I -B infra/tests/test_alpine_packages.py`
 for the offline comparisons. On each platform require the [alternate builds](../infra/runtime-base-images/candidates/README.md#investigate-binary-differences)
 of BusyBox r31, apk, libapk, curl and libcurl to match their installed payloads.
+The ARM64 updates job separately builds BusyBox r34 offline. Check both
+patched source hashes, enforce the native package and shell-link comparison
+against r32, and exercise the rebuilt ash and awk. The job discards its
+locally signed APKs. It cannot change the release inventory or sign a scan.
 For libzstd, replay the compiler profile, compare dynamic interfaces and run
 cross-decoding and truncated-frame checks. Inspect reported hash differences and verify
 recipient access to the matching sources before redistribution. The

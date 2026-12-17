@@ -55,6 +55,27 @@ rebuild() {
 case "$1" in
   base) rebuild skalibs 2.14.5.0-r0; rebuild utmps 0.1.3.2-r0 ;;
   update) rebuild skalibs 2.15.0.0-r0; rebuild utmps 0.1.3.3-r0 ;;
+  busybox-fixes)
+    # The verified source set already contains Alpine's complete r34 recipe.
+    # Keep the builder key, packages and test binaries inside this container.
+    test "$platform" = aarch64
+    rebuild skalibs 2.15.0.0-r0
+    rebuild utmps 0.1.3.3-r0
+    rebuild busybox 1.37.0-r34
+    run python3 -I -B /proof/alpine_packages.py busybox-fixes "$packages" "$platform"
+    run mkdir fixed
+    run apk --no-network extract --no-chown --destination fixed \
+      "$packages/busybox-1.37.0-r34.apk" "$packages/busybox-binsh-1.37.0-r34.apk" \
+      "$packages/ssl_client-1.37.0-r34.apk"
+    test "$(readlink fixed/bin/sh)" = /bin/busybox
+    run fixed/bin/busybox --list-full > fixed.applets
+    cmp fixed.applets /proof/node-update.applets
+    cmp fixed.applets /proof/caddy-update.applets
+    # Use the rebuilt binary explicitly. The absolute sh link resolves on the builder.
+    test "$(run fixed/bin/busybox ash -c 'printf "%s" "$1"' sh 'two words')" = 'two words'
+    test "$(run fixed/bin/busybox awk 'BEGIN { print 20 + 22 }')" = 42
+    echo "ARM64 BusyBox r34 source rehearsal passed with ash, awk and matching applets"
+    exit 0 ;;
   repro)
     # Separate, disposable builder. Keep the original recipe and timestamp,
     # and change just the statically linked skalibs revision for BusyBox.

@@ -14,6 +14,11 @@ MACHINE = {"x86_64": 62, "aarch64": 183}
 MTAB_CHECKSUM = "Q1aFfANMgcqDT9yYrvPxy5ePVsaZg="
 REPRO = {"apk-tools": "sbin/apk", "libapk": "usr/lib/libapk.so.3.0.0",
          "busybox": "bin/busybox", "curl": "usr/bin/curl", "libcurl": "usr/lib/libcurl.so.4.8.0"}
+# Prepared BusyBox 1.37.0 sources after applying Alpine's r34 patch series.
+FIXED_SOURCES = {
+    "shell/ash.c": "b549112b9d2ed86a63f926cfab351c47191750ca0bd672930e15c93d2874b44f",
+    "editors/awk.c": "a2446ef34763f28c1a46484b2ffcb8e4c6d6348ca0c9b47a381255eec9409b47",
+}
 
 
 def installed(record):
@@ -93,6 +98,44 @@ def compare(apk, image, fields, paths, arch):
     return len(differences)
 
 
+def check_busybox_fixes(packages, arch, folder, source):
+    """Compare the offline r34 build with each signed ARM64 r32 snapshot."""
+    if arch != "aarch64":
+        raise ValueError("expected ARM64 for the BusyBox fixes")
+    # Hash the prepared code, since a patch file in the archive alone is insufficient.
+    for path, expected in FIXED_SOURCES.items():
+        if hashlib.sha256((source / path).read_bytes()).hexdigest() != expected:
+            raise ValueError(f"{path}: unexpected patched source")
+    print("Verified patched BusyBox sources for CVE-2026-38754 and CVE-2026-38753")
+    for kind in ("node", "caddy"):
+        with tarfile.open(folder / f"{kind}-update.tar") as image:
+            db = image.extractfile("lib/apk/db/installed").read().decode()
+            pending = {"busybox", "busybox-binsh", "ssl_client"}
+            for record in db.strip().split("\n\n"):
+                fields, paths = installed(record)
+                name = fields["P"]
+                if fields["o"] != "busybox":
+                    continue
+                if name not in pending or fields["V"] != "1.37.0-r32":
+                    raise ValueError(f"{kind}: unexpected BusyBox baseline")
+                pending.remove(name)
+                fields["V"] = "1.37.0-r34"
+                if name == "busybox-binsh":
+                    if fields.get("D") != "busybox=1.37.0-r32":
+                        raise ValueError("unexpected shell dependency")
+                    fields["D"] = "busybox=1.37.0-r34"
+                with tarfile.open(packages / f"{name}-1.37.0-r34.apk", "r:gz", ignore_zeros=True) as apk:
+                    changes = compare(apk, image, fields, paths, arch)
+                    if changes != (1 if name == "busybox" else 0):
+                        raise ValueError(f"{kind}: unexpected {name} payload changes")
+                    if name == "busybox" and (apk.extractfile("bin/busybox").read() ==
+                                              image.extractfile("bin/busybox").read()):
+                        raise ValueError("expected rebuilt BusyBox binary")
+            if pending:
+                raise ValueError(f"{kind}: missing BusyBox packages {sorted(pending)}")
+        print(f"Verified ARM64 {kind} r32 to r34 payloads, only bin/busybox changed")
+
+
 def repro_targets(kind, stage):
     targets = REPRO.copy()
     if kind == "node":
@@ -146,4 +189,8 @@ def check(group, packages, arch, folder):
 
 
 if __name__ == "__main__":
-    check(sys.argv[1], Path(sys.argv[2]), sys.argv[3], Path(__file__).parent)
+    args = (Path(sys.argv[2]), sys.argv[3], Path(__file__).parent)
+    if sys.argv[1] == "busybox-fixes":
+        check_busybox_fixes(*args, Path("aports/main/busybox/src/busybox-1.37.0"))
+    else:
+        check(sys.argv[1], *args)

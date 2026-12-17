@@ -17,7 +17,10 @@ case "$engine" in
 esac
 [[ $# == 2 || $# == 3 ]] || exit 2
 case "$group" in
-  updates) stages=(base update) ;;
+  updates)
+    stages=(base update)
+    # Rehearse the reviewed fixes in a third, disposable offline builder.
+    if [[ $arch == arm64 ]]; then stages+=(busybox-fixes); fi ;;
   both|gcc|repro) stages=("$group") ;;
   *) exit 2 ;;
 esac
