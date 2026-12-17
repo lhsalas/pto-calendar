@@ -603,10 +603,12 @@ unhandled API rejection and override reset; calendar tests retain the 42-cell
 render and PTO/holiday navigation-range assertions.
 
 Vitest and the frontend share Vite 8.4.2 and Rolldown 1.4.0 in the workspace
-lockfile. After dependency updates, run `npm ci`, `npm ls vite rolldown --all`
-and `node infra/security/audit.mjs` to check for duplicate toolchains and audit
-both dependency graphs. Keep the existing MSW `http` and `HttpResponse`
-imports, matcher setup and coverage targets.
+lockfile. A frontend upgrade can leave Vitest using an older copy at the root.
+After dependency updates, run `npm ci` and `npm ls vite rolldown --all` from
+the repository root. Check the versions resolved by both consumers, then run
+`node infra/security/audit.mjs`. A high or critical finding in either dependency
+graph blocks release, even when the production-only audit passes. Keep the
+existing MSW `http` and `HttpResponse` imports, matcher setup and coverage targets.
 
 ### 9.4 Parallel issue work: exclusive disposable-test lease
 
