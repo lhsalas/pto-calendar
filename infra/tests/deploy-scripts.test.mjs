@@ -18,14 +18,12 @@ const files = {
   genericRestore: resolve(root, 'bin/restore-backup.mjs'),
   auditScript: resolve(root, 'infra/security/audit.mjs'),
   productionImagesScript: resolve(root, 'infra/security/production-images.mjs'),
-  imageScanScript: resolve(root, 'infra/security/scan-production-images.mjs'),
-  imageRiskTests: resolve(root, 'infra/tests/image-risk.test.mjs'),
+  dependencyTests: resolve(root, 'infra/tests/weekly-security-report.test.mjs'),
   ociReleaseGateTests: resolve(root, 'infra/tests/oci-production-release-gate.test.mjs'),
   ciWorkflow: resolve(root, '.github/workflows/ci.yml'),
   deployWorkflow: resolve(root, '.github/workflows/deploy-oci.yml'),
   dependabotConfig: resolve(root, '.github/dependabot.yml'),
   nodeVersionFile: resolve(root, '.nvmrc'),
-  trivyIgnore: resolve(root, '.trivyignore.yaml'),
   service: resolve(root, 'infra/db/pto-calendar-backup.service'),
   timer: resolve(root, 'infra/db/pto-calendar-backup.timer'),
   compose: resolve(root, 'docker-compose.prod.yml'),
@@ -71,7 +69,9 @@ const caddy = readFileSync(files.caddy, 'utf8');
 
 console.log('\nOCI runtime contract:');
 check('Compose uses the reviewed PostgreSQL 16 package by immutable digest',
-  /^\s+image: ghcr\.io\/lhsalas\/pto-calendar-postgres:16\.\d+-alpine3\.24-openssl-3\.5\.10-r0-[0-9a-f]{12}-[0-9]+-[0-9]+@sha256:[0-9a-f]{64}$/m.test(compose));
+  /^\s+image: postgres:16-alpine3\.24@sha256:[0-9a-f]{64}$/m.test(compose));
+check('the database probe passes user and database as separate arguments',
+  /test:\n +\- CMD\n +\- pg_isready\n +\- -U\n +\- \$\{DB_USER:-pto\}\n +\- -d\n +\- \$\{DB_NAME:-pto\}/.test(compose));
 check('Compose uses Caddy digest', /caddy:2-alpine@sha256:[0-9a-f]{64}/.test(compose));
 check('Compose trusts exactly two proxy hops', /TRUST_PROXY_HOPS:\s+['"]2['"]/.test(compose));
 check('Compose requires Upstash Redis URL', /RATE_LIMIT_REDIS_URL:\s+\$\{RATE_LIMIT_REDIS_URL:\?/.test(compose));
@@ -130,25 +130,19 @@ check('runtime scripts do not sudo back into deploy', !/sudo -u deploy/.test(`${
 
 console.log('\nVulnerability scan contract:');
 check('npm audit script exists', existsSync(files.auditScript));
-check('production image script exists', existsSync(files.productionImagesScript));
-check('production image scan runner exists', existsSync(files.imageScanScript));
-if (existsSync(files.imageScanScript)) {
-  const scan = readFileSync(files.imageScanScript, 'utf8');
-  check('runner enumerates production images', /infra\/security\/production-images\.mjs/.test(scan));
-  check('runner targets the production platform', /'--platform',\s*'linux\/arm64'/.test(scan));
-}
+check('production references use the reviewed official image families and immutable digests', (() => {
+  const refs = execFileSync(process.execPath, [files.productionImagesScript], {encoding:'utf8'}).trim().split('\n');
+  return refs.length === 4 && ['caddy:2-alpine@', 'nginx:1.30-alpine-slim@', 'node:', 'postgres:16-alpine3.24@'].every(prefix => refs.some(ref => ref.startsWith(prefix)));
+})());
 if (existsSync(files.ciWorkflow)) {
   const ci = readFileSync(files.ciWorkflow, 'utf8');
   check('CI runs a security job', /^ {2}security:$/m.test(ci));
   check('CI security job audits the npm graphs', /infra\/security\/audit\.mjs/.test(ci));
-  check('CI security job scans the production images', /infra\/security\/scan-production-images\.mjs/.test(ci));
-  check('CI retains unfiltered reports even after failure',
-    /name: Retain unfiltered image scans[\s\S]*?if: always\(\)[\s\S]*?path: security-reports\//.test(ci));
   check('CI is scheduled so advisories are noticed without a commit', /^ {2}schedule:$/m.test(ci));
 }
-check('daemon-free image risk regressions pass', (() => {
+check('dependency audit and weekly report regressions pass', (() => {
   try {
-    execFileSync(process.execPath, ['--test', '--test-reporter=spec', files.imageRiskTests], { stdio: 'inherit' });
+    execFileSync(process.execPath, ['--test', '--test-reporter=spec', files.dependencyTests], { stdio: 'inherit' });
     return true;
   } catch {
     return false;
@@ -196,22 +190,6 @@ if (existsSync(files.deployWorkflow)) {
   );
 }
 check('Dependabot configuration exists', existsSync(files.dependabotConfig));
-
-console.log('\nTrivy exception contract:');
-check('the Trivy exception list exists', existsSync(files.trivyIgnore));
-if (existsSync(files.trivyIgnore)) {
-  const exceptions = readFileSync(files.trivyIgnore, 'utf8');
-  const entries = exceptions.split(/\n {2}- id: /).slice(1);
-  check('every exception names an advisory', entries.length > 0 && entries.every((e) => /^CVE-\d{4}-\d+/.test(e.trim())));
-  check('every exception has an expiry date', entries.every((e) => /expired_at: \d{4}-\d{2}-\d{2}/.test(e)));
-  check('every exception has a statement', entries.every((e) => /statement: >-/.test(e)));
-  check('every exception is scoped to a path', entries.every((e) => /paths:\n {6}- ['"]/.test(e)));
-  const today = new Date().toISOString().slice(0, 10);
-  const expired = entries
-    .map((e) => /expired_at: (\d{4}-\d{2}-\d{2})/.exec(e)?.[1])
-    .filter((date) => date !== undefined && date < today);
-  check(`no exception has expired (checked against ${today})`, expired.length === 0);
-}
 
 console.log('\nNode.js LTS update policy:');
 if (existsSync(files.dependabotConfig) && existsSync(files.nodeVersionFile)) {

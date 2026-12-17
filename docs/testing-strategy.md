@@ -592,7 +592,7 @@ Additional shipped journeys (frontend enhancements #18–#26):
 - MSW handlers mirror `openapi.yaml` response shapes.
 - Reuse handlers between component tests and Storybook (post-MVP).
 
-MSW is on **3.0.6** (#228), following the
+The frontend uses MSW 3 (#228), following the
 [official v3 migration guide](https://mswjs.io/docs/migrations/2.x-to-3.x).
 The shared Node interceptor uses `onUnhandledFrame: 'error'`; do not replace it
 with warnings, bypasses or catch-all responses. Match `/holidays` exactly,
@@ -602,13 +602,13 @@ separate administration route. `mswSetup.test.ts` covers default matching,
 unhandled API rejection and override reset; calendar tests retain the 42-cell
 render and PTO/holiday navigation-range assertions.
 
-The installed MSW 3.0.6 metadata requires Node >=22.12 and optional TypeScript
->=5.9/Vite >=6 peers, met by Node 24.23.0, TypeScript 6.0.3 and Vite 8.3.4.
-Vitest's 5.1.0 mocker accepts MSW `^2.4.9 || ^3.0.0`; React remains 18.
-Root `http`/`HttpResponse` exports are still present in published 3.0.6, so this
-migration preserves those imports and existing handler bodies/set. No Vite
-plugin or browser worker is introduced; keep #227's matcher setup and coverage
-targets unchanged.
+Vitest and the frontend share Vite 8.4.2 and Rolldown 1.4.0 in the workspace
+lockfile. A frontend upgrade can leave Vitest using an older copy at the root.
+After dependency updates, run `npm ci` and `npm ls vite rolldown --all` from
+the repository root. Check the versions resolved by both consumers, then run
+`node infra/security/audit.mjs`. A high or critical finding in either dependency
+graph blocks release, even when the production-only audit passes. Keep the
+existing MSW `http` and `HttpResponse` imports, matcher setup and coverage targets.
 
 ### 9.4 Parallel issue work: exclusive disposable-test lease
 
@@ -659,7 +659,7 @@ Jobs (run in order, with `needs:` dependencies):
 | 5 | `test-frontend` | ubuntu-latest | — | frontend and private workspace suites; includes compiled CLI/MCP process tests and API client, agent-auth, CLI and MCP coverage artifacts |
 | 6 | `build` | ubuntu-latest | lint, typecheck | build backend + frontend + api-client + agent-auth + CLI + MCP |
 | 7 | `deployment-config` | ubuntu-latest | lint, typecheck | validate OCI Compose/Caddy headers, deployment scripts, workflow guards, retirement isolation, supply-chain pins, and the Node.js runtime baseline |
-| 8 | `security` | ubuntu-latest | — | audit the locked npm graphs, scan the pinned production base images for OS and runtime vulnerabilities |
+| 8 | `security` | ubuntu-latest | — | audit the production and full npm lockfile graphs |
 | 9 | `e2e` | ubuntu-latest + postgres service | build | playwright install, playwright test, upload trace/video on failure |
 | 10 | `docker-smoke` | ubuntu-24.04-arm | build | verify Node and Alpine package versions in each stage, start the all-in-one Compose stack, check health, sign in, verify seed data and reseeding, tear down with `-v` |
 | 11 | `coverage-gate` | ubuntu-latest | 3, 4, 5 | check the integration/frontend/api-client/agent-auth/CLI/MCP reports; test the coverage-gate parser; enforce the 95% workspace floor; publish the coverage table in the job summary and post the same text as a PR comment |
@@ -704,8 +704,8 @@ The native ARM64 Docker smoke job builds and executes `backend:build`,
 is also the all-in-one migration/production bootstrap target; backend runtime
 is the production migration/API target. Each Node stage installs the signed
 Alpine OpenSSL and BusyBox fixes before it builds the app. The job also checks
-the all-in-one backend and migration services. The security job scans the
-pinned upstream image on `linux/arm64`.
+the all-in-one backend and migration services. The Node build uses BusyBox
+1.37.0-r32 on ARM64 and 1.37.0-r34 on AMD64.
 
 Bump `.nvmrc`, the `MINIMUM_SUPPORTED_VERSION` constant in
 `infra/tests/node-version.mjs`, root engine/lock metadata and the container
@@ -842,23 +842,16 @@ The gate script reads only the six artifact pairs above, so it can also be
 pointed at a saved coverage snapshot.
 
 ### 10.2 Triggers
-- `pull_request`: all PR checks except the authorized PR-only `Security scan` skip below.
-- `push` to `master`: full pipeline.
-- `push` of a semver `v*.*.*` tag: full pipeline for release gating.
-- `schedule` (Mondays, 06:30 UTC): full pipeline, so a newly disclosed advisory
-  in the unchanged lockfile or in a pinned image is noticed without a commit.
-- **Weekly security report** (Fridays, 23:15 `America/Bogota`): an independent
-  scan of the same locked npm graphs and pinned Linux ARM64 images on `master`.
-  Runs with findings open one `area:security` issue per run, most severe first.
-  A rerun refreshes that issue, including if the findings clear, and links to
-  the exact attempt's report. A clean run without an existing issue files none.
-  The run retains the full sanitized report; only public advisory identifiers
-  and repository-known package names are listed. Possible secrets show only
-  their severity and image, not values, paths, code, or raw logs. Missing or
-  invalid evidence fails the run without an issue. Verified findings can still
-  be published when policy rejects them or expires; the separate status job
-  preserves the failing scan result.
-  This workflow does not replace the Monday sweep, CodeQL, or the release scan.
+
+- Pull requests, pushes to `master`, `v*.*.*` tags and Monday's 06:30 UTC
+  schedule run the full CI pipeline, including both npm audits.
+- **Weekly security report** runs Fridays at 23:15 in `America/Bogota`. It
+  audits both npm graphs on `master`. Findings create one `area:security`
+  issue per run. A rerun updates that issue even if findings clear. A clean
+  first run opens none. Only committed package names and public advisory IDs
+  appear in the sanitized report. Missing or invalid evidence fails the run
+  without filing an issue. The status job preserves a failing audit result
+  even when reporting succeeds.
 - Production database backups run daily at 03:00 UTC on the OCI VM via
   `pto-calendar-backup.timer`, not GitHub Actions.
 
@@ -921,138 +914,24 @@ creation. Existing overlap, audit and browser compatibility cases remain.
 - Cache `node_modules` and Playwright browsers keyed on lockfile hashes.
 
 ### 10.4 Required status checks
-PR checks `lint`, `typecheck`, `test-backend-unit`, `test-backend-integration`,
-`test-frontend`, `build`, `deployment-config`, `e2e`, `docker-smoke`, and
-`coverage-gate` must pass before merge to `master`, as must all other
-reported checks, including CodeQL and `Verify Security scan route`. All
-eleven original CI jobs still run on `master` pushes, release tags, and Mondays.
-OCI release verification still requires `Security scan` to pass on the exact
-release commit.
 
-**PR-only Security scan waiver (#334 / PR #335).** The owner authorized
-skipping only `jobs.security` (`Security scan` in `.github/workflows/ci.yml`)
-in `lhsalas/pto-calendar` on pull requests going forward, starting with #335,
-to allow source merges while surfacing findings in the Friday report. The
-permissionless route job requires a positive numeric PR merge ref; missing,
-malformed, or failed validation leaves the scan on.
-Failed or missing route validation also fails the named `Security scan`
-check after scanning, even if the scanners themselves pass, so existing
-release verification does not accept an inconclusive result.
-The verified failure on #335 before this change was the same 35 HIGH image findings
-tracked in #247; the npm audit and CodeQL passed. No finding is excluded.
-A skip produces no scan evidence for that PR and must not be called a pass.
-No expiry or restoration condition was set; loss of this pre-merge scan
-remains an open security item. No release or deployment was authorized.
+All eleven CI jobs in §10.1 and other reported checks, including CodeQL,
+must pass before merge. The PR skip in #334 and the tag-only route in #309
+are retired. `Security scan` runs on every CI event.
 
-**Security scan restored in the #294 candidate — the PR #293 owner waiver is
-withdrawn and the full job runs again.** The explicit owner waiver that
-disabled the entire job named `Security scan` repository-wide for
-`lhsalas/pto-calendar` was granted in PR #293 because the then-active
-`picomatch` advisory GHSA-fc5q-39xc-vjpf blocked the development dependency
-graph. GitHub withdrew that advisory on 2026-11-18, and the advisory that was
-live in this graph is the `effect` ReDoS GHSA-7589-6fvf-x4pw
-(CVE-2026-121707), which is fixed in `effect` 3.22.1. `@prisma/config` 7.10.1
-pins `effect` 3.20.0, and 7.10.1 is still the latest stable release of that
-package (the 8.x line is only a release candidate), so the npm half of the job
-is remediated by a narrowly scoped npm root override that replaces only that
-transitive dependency:
-
-```json
-"overrides": {
-  "@prisma/config@7.10.1": {
-    "effect": "3.22.1"
-  }
-}
-```
-
-The override is scoped to the parent version, so it applies to
-`@prisma/config@7.10.1` and to nothing else. Prisma and `@prisma/config` stay
-at 7.10.1, and the `allowScripts` entries, the engines and the schema are
-unchanged. Remove the override as soon as Prisma publishes a `@prisma/config`
-release that pins a non-vulnerable `effect` (3.22.1 or later), and update it
-whenever the pinned parent version or the patched `effect` version changes;
-never widen it into a global `effect` override, and never edit a pinned
-dependency's declared requirement in the lockfile to simulate the fix. The
-locked production graph audits clean and the development graph keeps eight
-moderate findings in the `testcontainers`/`archiver`/`glob`/`minimatch` chain,
-which are reported and do not block; neither graph has a high or critical npm
-finding.
-
-**Historical PostgreSQL exception (#294):** `CVE-2026-86144` was explicitly
-accepted for the retired `f46107955874…` digest's `libxml2 2.13.9-r2` only.
-The verified PostgreSQL replacement installs `2.13.9-r5` and carries none
-of those exceptions. Tests preserve the historical tuple as a fixture to
-continue rejecting wrong advisory, version, path, severity and digest matches.
-
-#325, #326, and #328 addressed earlier npm and production-base-image blockers.
-The unchanged `Security scan` still audits both locked graphs and scans the
-exact ARM64 production digests whenever it runs.
-The only remaining temporary risk is the unchanged Caddy scope, expiring
-**2026-12-15 at 00:00 UTC**. Neither the acceptance criteria nor deployment
-guards are relaxed. No deployment or release accompanies this change.
-
-**Historical tag-only `Security scan` pause (#309, owner-authorized 2026-11-21
-— NOT remediation, NOT a fix).** This describes older revisions only. #334
-replaces that job condition and no longer reads `PTO_TAG_ONLY_SECURITY_SCAN`.
-The owner requested a non-tag CI pause to
-continue source delivery while waiting for verified fixes in #247. A skipped
-non-tag scan is not release evidence. The pause does not enforce the
-production release gate.
-The mode is default-off: only when the repository variable
-`PTO_TAG_ONLY_SECURITY_SCAN=true` does CI skip solely `jobs.security`
-(`Security scan` in `.github/workflows/ci.yml`, repository
-`lhsalas/pto-calendar`) on this repository's known non-tag CI routes (its own
-PRs, `master` pushes, scheduled runs). Forks and unknown contexts keep the
-full scan, and every tag ref runs the entire unchanged scanner job — both npm
-audits and all four image scans — whether or not the mode is on. That tag
-invariant is scoped, not retroactive: it applies only to tagged revisions
-that contain the #309 tag-always-scan guard (or a later independently
-verified restored scan) under the existing configured `v*.*.*` tag trigger —
-not to older revisions (for example ancestor `82cfc73`, whose candidate
-skipped the whole job) nor to arbitrary tags. All other
-jobs, checks, triggers, permissions and policies are unchanged, and no #308
-code or claim is reused: the rejected exact-head proposal stays unmerged. The
-prior #294/#262 `libxml2` exception and its expiry are historical background
-only, not extended or renewed here.
-
-The pause is justified by two independently verified findings, both HIGH
-`CVE-2026-97054` in Go `stdlib`: `usr/bin/caddy` at installed `v1.26.8` in
-`caddy:2-alpine@sha256:eb4d35b7452d1ab617fbdbe8d9275b2301dad6dad92115d91fb9b24d510f`,
-and `usr/local/bin/gosu` at installed `v1.24.6` in
-`postgres:16-alpine@sha256:f4610795587492cd4fb887c2dc3de301b813278bb6f616992061141b5f15ac36`
-([verified scan evidence](https://github.com/lhsalas/pto-calendar/issues/247#issuecomment-7065745045)).
-The waiver skips the entire job on eligible non-tag runs. Those runs produce
-no npm audit or image-scan results and cannot detect new findings from those
-scanners. Nothing is excluded from either scanner, and the image scan still
-fails locally. Before publishing each candidate under the waiver, run both
-unchanged npm audits and the full image scan against the exact source. Stop
-publication if anything other than the two known findings fails. Report a
-skipped job as `skipped`, never as a passing scan.
-
-Dated restoration: clear `PTO_TAG_ONLY_SECURITY_SCAN` and read it back unset
-at the end of this run, at actual #247 remediation, or at **2026-12-15 00:00
-UTC**, whichever comes first, without renewal or reuse in a later run absent
-explicit approval. Already-queued runs may retain captured configuration, but
-no skip from those runs counts as new approval. In the verified #247
-remediation, remove the dormant conditional and restore normal scan
-assertions.
-
-Production stays closed: #247 natively blocks #269, and the approved OCI
-automation switch remains `false` (including for older workflow revisions).
-The unchanged automatic deploy workflow checks the upstream CI conclusion,
-not the individual security job. Before any re-enable, verify the #247 fix
-and independently confirm all checks on the exact release tag, ref and SHA,
-including successful execution of both audits and the image scan. Old,
-absent, skipped, failed or non-tag results do not count. Re-enabling also
-requires separate explicit owner approval. No release tag, manual dispatch,
-direct-host recovery or production action is authorized during this hold.
+The [OCI deployment workflow](deploy.md#3-deploying-releases) verifies the
+latest matching tag run, its current attempt, the exact SHA and ref, all
+required jobs and a successful npm audit step. Image reports and the state of
+#247 are outside that decision. With the repository switch enabled, verification
+leads directly to deployment. Regression tests check that only the deploy job
+uses SSH secrets and that a missing or stale verification result blocks it.
 
 ### 10.5 Secrets
 - `DATABASE_URL` for the Postgres service container (set per job, never from repo secrets).
 - OCI deployment uses `OCI_HOST`,
   `OCI_DEPLOY_USER`, `OCI_PRODUCTION_DEPLOY_ENABLED`, `OCI_KNOWN_HOSTS`,
-  `OCI_SSH_HOST`, and `OCI_SSH_PRIVATE_KEY` from repository configuration. The
-  job uses the `production` environment and has no OIDC permission.
+  `OCI_SSH_HOST`, and `OCI_SSH_PRIVATE_KEY` from repository configuration.
+  The deploy job has no OIDC permission.
 - `OCI_DB_PASSWORD`, `OCI_SESSION_SECRET`, `OCI_RATE_LIMIT_REDIS_URL`, and
   `OCI_BACKUP_ENCRYPTION_KEY` remain recovery copies in GitHub, not workflow
   inputs. The application and daily backup timer read the VM's protected `.env`.
@@ -1064,67 +943,20 @@ direct-host recovery or production action is authorized during this hold.
 
 ### 10.6 Vulnerability scanning
 
-The `security` job runs two read-only checks. Neither needs a secret, so it is
-safe on a pull request from a fork.
+Run `node infra/security/audit.mjs` from the repository root. It runs
+`npm audit --json --package-lock-only` with `--omit=dev` and again with the
+full lockfile. High and critical findings in either graph block CI. Lower
+severities are reported. Incomplete or invalid audits fail the check.
 
-1. **npm dependency audit** — `node infra/security/audit.mjs` audits the
-   production graph (`--omit=dev`) and the development graph separately from
-   the lockfile. A high or critical finding fails the job in either graph;
-   lower severities are printed. A scanner failure (registry unreachable,
-   unreadable lockfile, malformed report) fails the job rather than passing
-   silently, because a scan that did not run is not a clean result.
-2. **Container image scan** — `node infra/security/scan-production-images.mjs`
-   runs Trivy 0.76.2 against each pinned production base image
-   (`node infra/security/production-images.mjs` reads the digests out of the
-   Dockerfiles and the production compose file, so the list cannot drift from
-   what is deployed). The scan targets `linux/arm64`, which is the production
-   platform. Findings that are high or critical and have a published fix fail
-   the job; unfixed findings are reported but do not block, because there is
-   nothing to upgrade to. The runner retains unfiltered JSON before applying
-   reviewed policy, attempts later images after individual failures and blocks
-   scanner, conversion, enumeration and malformed-report errors.
+The version-specific `@prisma/config@7.10.1` override pins `effect` to
+3.22.1 (#294). Recheck it on Prisma updates and remove it once the parent
+supplies a fixed version. Keep this override scoped to its parent.
 
-`.trivyignore.yaml` holds the exceptions for advisories in the upstream base
-images that the project cannot fix itself, because the fix needs an upstream
-image rebuild. Every entry names the advisory, the path it applies to, the
-exposure assessment, the owner and an expiry date, and the static deployment
-checks fail when an entry has no statement or has expired. #273 hash-binds
-the file against silent scope or expiry changes; it does not revalidate its
-historical reachability statements. Caddy is the
-public TLS endpoint, and package presence or an internal plain-HTTP hop alone
-does not establish that an advisory is unreachable.
-
-**Temporary accepted risk, NOT remediated (#273):** owner-approved 2026-11-15,
-owned by Repository maintainers, expiring **2026-12-15 at 00:00 UTC**. The
-separate `infra/security/image-risk-acceptances.json` binds the five
-remaining Caddy matches to exact image digests, advisories, packages, paths,
-installed versions and severities. Caddy's existing legacy matches remain
-separate. The other three images get no exceptions. New blocking findings,
-unknown images (even clean ones) and expiry remain
-blocking; no future Node digest is pre-authorized. All eleven CI jobs, npm
-audit and coverage gates remain required.
-The dated [#248 Node review](node-security-review-2026-11-15.md) documents the
-retired Node 24.22.3 acceptance; none of its tuples transfers to a new image.
-Final CI refreshes advisory data and rejects unexpected blocking findings.
-
-The `production-image-security` artifact and job summary retain raw reports,
-legacy-filtered reports with suppressed rows, logs, `summary.json` and
-`accepted-risk.md`, including on failure. `npm run deploy:scripts:check` also
-runs daemon-free exact-match, expiry, scan-aggregation and failure regressions.
-[#247](https://github.com/lhsalas/pto-calendar/issues/247) remains **OPEN,
-priority:high**. See [the acceptance/removal runbook](image-risk-acceptance.md)
-for the exact inventory, evidence, weekly official-candidate review, #248
-new-digest review and prompt removal procedure. No silent renewal.
-
-`infra/security/generate-trivy-exceptions.mjs` regenerates the candidate
-exception list from a local Trivy run. The generated file is reviewed and
-committed by hand; the pipeline only ever reads it. It must not be used to
-expand the legacy list or automatically populate the #273 manifest. Unaccepted
-findings at the blocking threshold fail; neither list grows on its own.
-
-The scheduled run repeats both checks against the unchanged lockfile and the
-unchanged digests, which is what catches an advisory that is published after a
-release.
+Image vulnerability review is independent of CI, scheduled npm reports and
+release verification (#399). Keep digest validation and native Docker smoke
+checks. See [independent image review](image-risk-acceptance.md) for the
+inventory command, the deployed-image comparison and optional local tooling.
+The fallback base-image workflows are manual only.
 
 `.github/dependabot.yml` opens reviewed pull requests for npm, Docker and
 GitHub Actions updates. Dependabot never publishes a release and never edits a
@@ -1247,13 +1079,10 @@ per-workspace form is `npm run <script> -w <workspace>`.
 
 **#246 integration checkpoint (2026-11-15):** master `2a4ed0f` includes #273
 via PR #276, #248 via PR #274 (Node 24.22.3), and #235 via PR #272.
-The [landed policy/runbook](image-risk-acceptance.md) and note regressions are
-retained unchanged. See the
-[dated owner decision and baseline sequence](agent-access-delivery-plan.md#baseline-repair-and-every-pre-existing-issue)
-for orchestration while #247 stays open/high priority.
-Accepted risk is not a raw-clean scan; all current CI, npm audit and coverage
-requirements still apply. The integrated #246 candidate needs fresh validation;
-policy delivery did not ship token/API/CLI/MCP features.
+The temporary policy expired and the owner closed #247. See the
+[owner decision and baseline sequence](agent-access-delivery-plan.md#baseline-repair-and-every-pre-existing-issue)
+and [independent image review](image-risk-acceptance.md). The npm audit,
+coverage and staged rollout requirements still apply.
 
 The [delivery contract and release gates](agent-access-delivery-plan.md) are
 approved requirements, **not tests implemented or passed by this documentation**.

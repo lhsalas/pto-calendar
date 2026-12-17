@@ -6,6 +6,58 @@ on the CLI executable for requests. It uses the shared origin-bound credential
 resolver and REST client. Nothing in this workspace enables production PATs
 or writes.
 
+## Install MCP with an agent
+
+Copy this prompt into a local agent with shell access and stdio MCP support
+on Linux. A fresh install needs Node.js 26.15.0 or newer, npm 10 or newer, a
+warmed npm cache, the private bundle and a separately trusted `SHA256SUMS`.
+The bundle includes the CLI for separate profile setup.
+
+```text
+Set up the PTO Calendar 0.1.0 MCP server for my user. Never ask for, look
+up, store or print an access token or password. Do not read .env files or
+credential stores, run auth commands, enable writes or fetch calendar data.
+
+Use only $HOME/.local/share/pto-calendar/agent-slots/0.1.0/node_modules/.bin
+for PTO commands. Reuse that slot only if I identified it as verified.
+Otherwise install into a fresh slot. Never overwrite an install.
+
+Follow "Install in a fresh private slot" in a trusted local copy of
+docs/agent-artifacts.md or read it anonymously at
+https://github.com/lhsalas/pto-calendar/blob/b181b806cbc69dcbdfb0f9ae6424a909fc284b50/docs/agent-artifacts.md#install-in-a-fresh-private-slot-consumer
+Check Linux, Node >=26.15.0, npm >=10, Bash, GNU tar and GNU mv as documented.
+Ask only for missing non-secret paths (guide, private bundle, separately
+trusted SHA256SUMS outside it, warmed npm cache).
+Verify and install offline. Stop on missing prerequisites or failed checks.
+Never sign in to fetch files or install PTO from a registry.
+
+Register pto in this client's user-level MCP settings only. Use the
+absolute installed pto-mcp path, local stdio, arguments --profile work
+and PTO_MCP_WRITES=0. Leave PTO_API_ORIGIN and PTO_API_TOKEN unset.
+Keep credentials out of config. Preserve unrelated settings and require
+per-call approval. If unsupported, report that and skip registration.
+
+If registered, initialize, send notifications/initialized and request
+tools/list. Expect only pto_list and pto_get with descriptions and schemas.
+Do not call the tools.
+Report paths, checks and any reload needed. Leave authentication to me.
+```
+
+### How the agent discovers tools
+
+No MCP skill is required. After `initialize` and `notifications/initialized`,
+`tools/list` returns each tool's name, description, input and output schemas,
+and annotations without reading a credential. The client may prefix the names.
+Use the returned schemas to construct calls. With writes off, the server
+advertises only [the two read tools](#tools).
+
+Discovery checks the connection. Before reading records, use the same
+Linux account and unlocked keyring as the CLI. Leave `PTO_API_ORIGIN` and
+`PTO_API_TOKEN` unset when using `--profile work`. The user completes
+[private profile setup](../cli/README.md#connect-your-account-privately)
+in a separate terminal. If a profile is missing or expired, stop
+and direct the user there. Never request the token in chat or a tool call.
+
 ## Launch recipe
 
 Once a verified private artifact exists, use the local `pto-mcp` executable

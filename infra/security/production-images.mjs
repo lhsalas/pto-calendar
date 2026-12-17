@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Print the pinned production container images that the release pipeline
-// scans, so the scan list cannot drift from what is actually deployed.
+// Enumerate the production base references for independent image reviews.
 //
 // The references are read from the Dockerfiles and the production compose
 // file, and every one of them must be pinned by digest.
