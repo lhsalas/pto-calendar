@@ -3,6 +3,11 @@
 ## 1. Goal
 Build a small internal app where team members can record planned PTO/vacation dates, view everyone’s time off in a shared calendar, and manage entries with role-based permissions.
 
+**17 December 2026 · #403** — The maintainer selected both personal-token
+authentication and scoped writes for the next OCI release. [Repository
+variables](deploy.md#personal-access-tokens-for-cli-and-mcp) control the two
+settings independently. #269 tracks live verification.
+
 > **Proposed next initiative (#246; approved plan recorded 2026-11-15):**
 > [Personal-token CLI + local stdio MCP delivery plan / ADR](agent-access-delivery-plan.md)
 > defines the shared contract and parallel waves. All 11 pre-existing issues

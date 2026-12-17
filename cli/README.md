@@ -266,11 +266,10 @@ file, a profile or a configuration default, and `--yes` does not imply it.
 Without it, a write command refuses to write even when every other condition
 is satisfied.
 
-The service independently enforces its own gates. `PAT_AUTH_ENABLED` and
-`PAT_WRITES_ENABLED` both default to `false` in every environment, and write
-traffic stays disabled for production. Even when both flags and the local
-switch allow a run, a write needs the matching scope, a live role and record
-authorization:
+The API requires both `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED` for writes.
+Both default to `false`. The [OCI deployment](../docs/deploy.md#personal-access-tokens-for-cli-and-mcp)
+supplies them from repository variables. A write still requires the local
+switch, the matching scope, the current role and permission for the record.
 
 | Command  | Required scope    | Owner rule                                                    |
 | -------- | ----------------- | ------------------------------------------------------------- |

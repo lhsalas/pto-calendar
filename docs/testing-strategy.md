@@ -928,10 +928,15 @@ uses SSH secrets and that a missing or stale verification result blocks it.
 
 ### 10.5 Secrets
 - `DATABASE_URL` for the Postgres service container (set per job, never from repo secrets).
-- OCI deployment uses `OCI_HOST`,
-  `OCI_DEPLOY_USER`, `OCI_PRODUCTION_DEPLOY_ENABLED`, `OCI_KNOWN_HOSTS`,
-  `OCI_SSH_HOST`, and `OCI_SSH_PRIVATE_KEY` from repository configuration.
-  The deploy job has no OIDC permission.
+- The OCI workflow reads repository variables `OCI_HOST`, `OCI_DEPLOY_USER`,
+  `OCI_PRODUCTION_DEPLOY_ENABLED`, `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED`.
+  Only the deploy job uses `OCI_KNOWN_HOSTS`, `OCI_SSH_HOST` and
+  `OCI_SSH_PRIVATE_KEY` from repository secrets. It has no OIDC permission.
+- The release tests run the deploy command preparation with synthetic values
+  and stop before SSH. They verify disabled, read-only and writable settings,
+  empty defaults, invalid input rejection and the verified tag and SHA.
+  Production configuration checks restrict both switches to the backend.
+  Playwright keeps its own read-only settings.
 - `OCI_DB_PASSWORD`, `OCI_SESSION_SECRET`, `OCI_RATE_LIMIT_REDIS_URL`, and
   `OCI_BACKUP_ENCRYPTION_KEY` remain recovery copies in GitHub, not workflow
   inputs. The application and daily backup timer read the VM's protected `.env`.

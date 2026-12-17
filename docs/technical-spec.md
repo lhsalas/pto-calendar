@@ -480,8 +480,7 @@ Every management response, including early errors and 429s, is `no-store` with
 `X-Request-Id`. Request logs replace dynamic token paths/queries with the fixed
 `/auth/tokens` namespace; a pasted `pto_pat_` credential cannot become a request
 ID. OpenAPI defines the complete payload/status contract.
-There is no token UI yet; lifecycle auditing,
-dedicated quotas and the separate pilot/release gates remain prerequisites.
+Members manage their own tokens at `/settings/tokens` using a browser session.
 
 #### Scoped personal-token authentication (#251)
 
@@ -500,10 +499,12 @@ disabled/invalid credentials and verifier DB failures share a generic 401.
 Duplicate Authorization fields, malformed schemes/credentials and any Cookie
 header (including empty/invalid/unrelated cookies) with Authorization are denied.
 
-Strict `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED` boolean strings both default
-to false in **all** environments. Neither issue delivery nor minting a token
-enables writes. Explicit test flags exercise the foundation while production
-stays disabled pending the audit/quota/query/client/pilot gates in the ADR.
+In all environments the backend accepts only the strings `true` and `false`
+for `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED`. Both default to `false`.
+The OCI deploy step reads them from repository variables, substitutes
+`false` for missing or empty values, and validates both strings before SSH.
+Production Compose exposes them only to the backend. A write needs both
+settings enabled plus the usual scope, role and record checks.
 
 Read scope grants shared calendar metadata; list notes are always null.
 Create scope grants only owner creation. Updates/deletes require the matching
@@ -1106,7 +1107,7 @@ For each day in the visible calendar grid:
 - Revocation: `Revoke <token name>` and `Revoke all tokens` open `TokenConfirmDialog` (titles `Revoke token` and `Revoke all tokens`, confirm button `Confirm revocation`). Revocation needs a valid session only — no password — and the owned list is refreshed afterwards.
 - The dialogs reuse the shared modal trap (Escape to close, Tab cycling, scroll lock, initial focus) and add focus restoration through `useTokenDialog`: the control that opened a dialog gets its focus back when the dialog closes.
 - The CLI/local MCP section is placeholder-only. It states that no client is distributed yet, so there is nothing to install and nothing to paste, and it explains that an assistant can see whatever the tool sends it — including note text — and that this reaches whichever AI provider is configured, so a token must never be pasted into a chat or a shared document.
-- No token is written to `localStorage`, no `VITE_*` token configuration exists, and the rollout flags `PAT_AUTH_ENABLED` / `PAT_WRITES_ENABLED` stay off by default in every environment. A token issued in this page therefore cannot reach a bearer route until an operator enables bearer authentication; the separate read-only/write rollout gates are unchanged.
+- The page keeps tokens out of `localStorage` and `VITE_*` settings. Only the backend reads the two rollout flags. Issuing a token cannot change either setting.
 
 ### 11.8 Versioned PTO writes in the browser (#256)
 
@@ -1271,10 +1272,8 @@ server or enable production access.
 
 `pto-mcp` exposes `pto_create`, `pto_update` and `pto_delete` only behind
 the exact own `PTO_MCP_WRITES=1` host opt-in, which is default-off with no
-ambient `.env` fallback. The API `PAT_AUTH_ENABLED` /
-`PAT_WRITES_ENABLED` flags default off; this does not enable them in
-production. Matching scopes and
-live role, ownership and record checks remain authoritative at the API.
+ambient `.env` fallback. The API separately checks both deployment flags,
+matching scopes, current role, ownership and record permissions.
 Preview does not attest that the API write flag is on.
 Create ownership is derived from the live credential; tools accept no
 `actAs`, owner, role, credential, URL, header, path or shell argument, and

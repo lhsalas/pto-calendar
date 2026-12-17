@@ -5,6 +5,10 @@
 The [#246 delivery plan / ADR](agent-access-delivery-plan.md) records the complete
 serial order, prerequisites and approved parallel waves.
 
+**17 December 2026 · #403** — The next OCI release will use GitHub repository
+variables for personal-token authentication and writes. Both settings have
+maintainer approval. #269 tracks the release and live verification.
+
 **Owner update (2026-12-16)** — The owner closed #247 and removed it as a
 prerequisite for #269 and #386. [Independent image review](image-risk-acceptance.md)
 follows the deployed and `master` digests. Release approval is still required.

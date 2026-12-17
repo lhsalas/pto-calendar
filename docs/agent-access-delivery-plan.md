@@ -106,9 +106,11 @@ malformed/invalid bearer auth. Only a **successfully verified, cookie-free** PAT
 request is exempt from cookie-specific CSRF checks; retain foreign-Origin
 rejection, exact-origin browser protections and existing CORS policy.
 
-Implemented by #251, server switches `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED`
-default off in every environment and remain disabled for production. Disabled writes cannot mutate even with minted write scopes;
-local CLI/MCP write enablement cannot override server flags or authorization.
+Server switches `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED` default off.
+On 17 December 2026 the maintainer approved both for the next OCI release
+(#403). The [deployment runbook](deploy.md#personal-access-tokens-for-cli-and-mcp)
+describes the repository variables and rollback. Local CLI and MCP settings
+cannot override server authorization.
 
 ### Operational controls ([#252], [#253])
 
@@ -699,9 +701,9 @@ evidence; sole merge authority remains with the orchestrator.
 - Exercise staging/disposable accounts through **HTTPS -> Caddy -> nginx ->
   Express -> PostgreSQL**, with shared Redis: Authorization forwarding, no-store,
   role/scope/note privacy, immediate reset/revoke/demotion, quotas and safe logs.
-- Implemented `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED` default **false** for
-  production. After UI/auth/audit/quotas/complete-query gates pass, enable only an
-  explicitly approved **read-only pilot**; verify both adapters cannot write.
+- The maintainer approved authentication and writes in the same release (#403).
+  Keep read-only mode available for rollback. Verify in disposable tests that
+  both adapters lose write access when `PAT_WRITES_ENABLED=false`.
 - Personal writes require version/precondition, overlap, idempotency/audit,
   packaging and **all three actual-client consent checks**. Team scopes remain
   explicit lead/admin opt-in, not default escalation.

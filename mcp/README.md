@@ -139,10 +139,10 @@ approval. Actual per-call approval and rejection evidence belongs to
   the same target and exact business payload as its `preview`.
 - Writes stay default-off locally: the exact own `PTO_MCP_WRITES=1` must be
   set for the server process, with no ambient `.env` fallback. The API
-  `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED` flags are separate and
-  default off; this change does not enable either in production. Scopes and
-  live role, ownership, and version checks
-  remain authoritative. Create ownership comes from the live credential.
+  requires both `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED` for writes. Both
+  default off. The [OCI deployment](../docs/deploy.md#personal-access-tokens-for-cli-and-mcp)
+  supplies these settings from repository variables. The API checks scopes,
+  current role, ownership and version. Create ownership comes from the live credential.
   A successful preview does not attest that the API write flag is on.
 - `preview` never mutates. It returns the phase, the opaque preview ID, the
   actor and owner IDs, the record ID/version for update/delete, the
