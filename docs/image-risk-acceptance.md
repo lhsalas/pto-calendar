@@ -1,8 +1,12 @@
 # Independent production image review
 
-[Issue #247](https://github.com/lhsalas/pto-calendar/issues/247) remains open
-for follow-up. The temporary #273 acceptance expired on 2026-12-15. Its
-dates remain in the inventory for historical reference. The current
+On 2026-12-16 the owner closed [#247](https://github.com/lhsalas/pto-calendar/issues/247)
+and retired the image scan prerequisite for #269 and #386. Use the latest
+available Docker Official Images on the supported release lines and pin
+each reviewed digest. Outstanding findings still need independent review.
+
+The temporary #273 acceptance expired on 2026-12-15. Its dates and the
+original issue ID remain in the inventory for historical reference. The current
 [`strict` inventory](../infra/security/image-risk-acceptances.json) and
 [ignore file](../.trivyignore.yaml) allow zero exceptions.
 
@@ -29,8 +33,8 @@ or the available fixes change.
    advisory, enabled features and inputs reachable from the network, application
    or operator. File a GitHub issue for an exploitable path with the affected
    release and digest, impact, evidence, fix and retest plan. Keep raw reports,
-   credentials and any secret matches private. Track uncertain cases for
-   follow-up in #247.
+   credentials and any secret matches private. Record uncertain cases in the
+   private review notes and reassess them when new evidence or fixes arrive.
 
 ## Current Docker Official Images
 

@@ -1078,13 +1078,10 @@ per-workspace form is `npm run <script> -w <workspace>`.
 
 **#246 integration checkpoint (2026-11-15):** master `2a4ed0f` includes #273
 via PR #276, #248 via PR #274 (Node 24.22.3), and #235 via PR #272.
-The temporary image policy has since expired. See
-[independent image review](image-risk-acceptance.md) for the current process. See the
-[dated owner decision and baseline sequence](agent-access-delivery-plan.md#baseline-repair-and-every-pre-existing-issue)
-for orchestration while #247 stays open/high priority.
-Accepted risk is not a raw-clean scan; all current CI, npm audit and coverage
-requirements still apply. The integrated #246 candidate needs fresh validation;
-policy delivery did not ship token/API/CLI/MCP features.
+The temporary policy expired and the owner closed #247. See the
+[owner decision and baseline sequence](agent-access-delivery-plan.md#baseline-repair-and-every-pre-existing-issue)
+and [independent image review](image-risk-acceptance.md). The npm audit,
+coverage and staged rollout requirements still apply.
 
 The [delivery contract and release gates](agent-access-delivery-plan.md) are
 approved requirements, **not tests implemented or passed by this documentation**.

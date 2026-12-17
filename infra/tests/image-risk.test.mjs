@@ -1457,6 +1457,9 @@ test('strict runner rejects a former match at the deadline and keeps both invent
   const summary = f.summary();
   assert.deepEqual(summary.errors, []);
   assert.equal(summary.status, 'strict');
+  assert.ok(!Object.hasOwn(summary, 'remediationIssue'));
+  assert.doesNotMatch(result.stdout, /#247/);
+  assert.match(result.stdout, /Open a separate issue for each exploitable vulnerability/);
   assert.ok(!Object.hasOwn(summary, 'expiresOn'));
   assert.equal(summary.warningEvidence.status, 'complete');
   assert.deepEqual(
@@ -1489,7 +1492,8 @@ test('runner retains complete evidence, logs and conspicuous accepted-risk summa
   );
   assert.match(result.stdout, /accepted risk, NOT remediated/);
   const stepSummary = readFileSync(join(f.directory, 'step-summary.md'), 'utf8');
-  assert.match(stepSummary, /#247 stays OPEN, priority:high/);
+  assert.match(stepSummary, /temporary policy expires on \*\*2026-12-15/);
+  assert.doesNotMatch(stepSummary, /#247/);
   assert.match(stepSummary, /None reported in the validated raw reports/);
   assert.doesNotMatch(stepSummary, /Warning coverage is \*\*INCOMPLETE\*\*/);
   assert.equal(warningEvidenceOf(f, image).status, 'verified');
@@ -1567,7 +1571,8 @@ for (const mode of ['warning-missing-fixed', 'warning-empty-fixed']) {
       assert.match(output, /Warning-only HIGH\/CRITICAL findings/);
       assert.match(output, /no fixed version reported by scanner/);
       assert.match(output, /NOT remediated/);
-      assert.match(output, /#247/);
+      assert.doesNotMatch(output, /#247/);
+      assert.match(output, /Open a separate issue for each exploitable vulnerability/);
       assert.ok(output.includes(image));
       assert.ok(output.includes(target));
       assert.ok(output.includes('CVE-2026-116587'));

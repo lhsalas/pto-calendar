@@ -16,7 +16,6 @@ const policyPath = resolve(root, 'infra/security/image-risk-acceptances.json');
 const legacySource = resolve(root, '.trivyignore.yaml');
 const summary = {
   status: 'unverified',
-  remediationIssue: 247,
   images: [],
   errors: [],
   warningEvidence: {
@@ -154,7 +153,7 @@ try {
       if (Array.isArray(evidence.warningOnly)) {
         for (const warning of evidence.warningOnly) {
           console.log(
-            `${image}: warning-only HIGH/CRITICAL, no fixed version reported by scanner; NOT remediated; tracked in #247: target=${clip(warning.target)} package=${clip(warning.package)} installed=${clip(warning.installedVersion)} advisory=${clip(warning.id)} severity=${warning.severity}`,
+            `${image}: warning-only HIGH/CRITICAL, no fixed version reported by scanner. NOT remediated. target=${clip(warning.target)} package=${clip(warning.package)} installed=${clip(warning.installedVersion)} advisory=${clip(warning.id)} severity=${warning.severity}`,
           );
         }
       }
@@ -246,7 +245,7 @@ warningEvidence.status =
     ? 'complete'
     : 'incomplete';
 const warningRow = (image, warning) =>
-  `- ${inlineCode(clip(image))}: target ${inlineCode(clip(warning.target))}, package ${inlineCode(clip(warning.package))}, installed ${inlineCode(clip(warning.installedVersion))}, advisory ${inlineCode(clip(warning.id))} (${warning.severity}): no fixed version reported by scanner; **NOT remediated**; tracked in #247.`;
+  `- ${inlineCode(clip(image))}: target ${inlineCode(clip(warning.target))}, package ${inlineCode(clip(warning.package))}, installed ${inlineCode(clip(warning.installedVersion))}, advisory ${inlineCode(clip(warning.id))} (${warning.severity}): no fixed version reported by scanner. **NOT remediated**.`;
 const observedWarnings = warningEvidence.images.flatMap((evidence) =>
   Array.isArray(evidence.warningOnly)
     ? evidence.warningOnly.map((warning) => ({ image: evidence.image, warning }))
@@ -310,7 +309,7 @@ const lines = [
   ...(summary.expiresOn
     ? [
         `Policy result: **${failed ? 'FAIL' : 'PASS WITH ACCEPTED RISK'}**. Owner-approved 2026-11-15; owner: Repository maintainers.`,
-        `Temporary expiry: **${EXPIRY} (00:00 UTC)**. Permanent remediation **#247 stays OPEN, priority:high**.`,
+        `The temporary policy expires on **${EXPIRY} at 00:00 UTC**.`,
       ]
     : summary.status === 'strict'
       ? [`Policy result: **${failed ? 'FAIL' : 'PASS'}**. No exceptions permitted.`]
@@ -324,7 +323,7 @@ const lines = [
   '',
   '## Warning-only HIGH/CRITICAL findings (no fixed version reported by scanner)',
   '',
-  'These findings are **NOT remediated** and do **not** block this policy; permanent remediation is tracked in **#247**. Observed warnings from strict-validated raw reports remain listed even when expected-inventory coverage is incomplete; coverage is verified only after the existing full policy target/package inventory check. `summary.json` and the unfiltered raw reports in the output directory retain full details.',
+  'These findings are **NOT remediated** and do **not** block this policy. Warnings remain visible even when inventory coverage is incomplete. Verify coverage against the expected targets and packages. See `summary.json` and the unfiltered raw reports in the output directory for details.',
   '',
   ...warningSectionLines,
   ...overflowLines,
@@ -333,7 +332,7 @@ const lines = [
   ...summary.errors.map(({ image, error }) => `- ERROR ${JSON.stringify({ image, error })}`),
   '',
   'See summary.json for every accepted/rejected tuple and the original raw reports for all findings.',
-  'Review maintained official candidates at least weekly; remove acceptances after validated pin replacement. No silent renewal.',
+  'Review the deployed and master images independently. Open a separate issue for each exploitable vulnerability. Keep raw reports private.',
   '',
 ];
 const markdown = lines.join('\n');

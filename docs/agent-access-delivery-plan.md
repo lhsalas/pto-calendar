@@ -354,7 +354,14 @@ not count as delivered work. No silent exception clears the backlog-first gate.
 
 ### Baseline repair and every pre-existing issue
 
-**Owner decision — 2026-11-15:** the
+**Owner decision — 2026-12-16** — The owner closed [#247] as superseded and
+removed its blocker links to [#269] and #386. Use current official images
+pinned by digest. [Review deployed and master images independently](image-risk-acceptance.md).
+File a separate issue for each exploitable vulnerability. PR #401 removes
+the image scan and issue-state checks from the release process. Full npm
+audits, coverage, runtime checks and separate production approval still apply.
+
+**Historical decision — 2026-11-15** — The
 [dated authorization](https://github.com/lhsalas/pto-calendar/issues/246#issuecomment-6901267341)
 supersedes the earlier investigation-only/no-new-exception boundary **only** for
 [#273]'s temporary acceptance of reviewed production-image findings. This dated
@@ -370,11 +377,8 @@ Scanner/enumeration errors and unmatched advisories/packages/paths/digests remai
 blocking; no blanket bypass, optional security job or global severity reduction.
 npm audit, coverage, immutable pins and all current 11 CI checks remain unchanged.
 
-Keep permanent remediation [#247] **OPEN, priority:high** until compatible fixed
-upstream images are validated and temporary acceptances removed; review maintained
-official candidates at least weekly and after security rebuild announcements.
-#247's open status does not independently block unrelated merges when all current
-CI passes under the accepted policy.
+The November decision kept [#247] open at high priority while official fixes
+were pending. The December decision above supersedes that requirement.
 
 **Delivered baseline checkpoint — 2026-11-15:** [#273] landed via
 [PR #276](https://github.com/lhsalas/pto-calendar/pull/276) at master
@@ -437,8 +441,8 @@ The image-only risk acceptance above does not waive #270 or change coverage poli
 and #270 are delivered on master `c4233a5d86f633f7ca47861d27b169752d122431`;
 master CI run `43986788679` passed all eleven jobs. #249 is the first foundation
 implementation candidate, not yet reviewed or delivered. The earlier
-checkpoint above is preserved as dated history. #247 remains open/high priority;
-the temporary image-risk acceptance is not remediation.
+checkpoint above is preserved as dated history. At that point #247 remained
+open and the temporary acceptance covered outstanding findings.
 
 ### Feature order, with explicit prerequisites
 
@@ -629,12 +633,10 @@ publishing the package, enabling personal-token writes or deploying anything.
 
 ### Approved waves and ownership rules
 
-1. Initial wave: **#247 infrastructure**, **#235 frontend**, and **#246
-   documentation** in separate worktrees. The later **2026-11-15 owner decision**
-   preserves #247 WIP and replaces the blocking infrastructure lane with
-   **#273 -> #248**, alongside **#235 -> #236 -> #237**. Merges still require all
-   current CI green under the explicitly accepted policy, not permanent #247
-   closure.
+1. The initial wave separated **#247 infrastructure**, **#235 frontend** and
+   **#246 documentation**. The November decision moved infrastructure to
+   **#273 -> #248**, alongside **#235 -> #236 -> #237**. The December decision
+   retired the image gate. All current CI checks must pass before merge.
 2. Run **#227 -> #228 -> #230 -> #229 -> #231 -> #234 -> #233 -> #232** as one
    serial dependency/lockfile integration lane, after the note lane/baseline.
    Revalidate #270 after #227; complete #270 after the entire original
@@ -721,30 +723,10 @@ completion**. Scope/contract changes update the ADR, issue bodies, assessment
 proposal addendum and affected README/API/testing/deployment docs together.
 
 **Historical tag-only Security-scan pause (#309, owner-authorized 2026-11-21).**
-This describes older revisions. The [current testing strategy](testing-strategy.md)
-records #334's PR-only waiver, unchanged scans on all non-PR routes, and the
-Friday reporting workflow. The production hold remains.
-
-Under #309, while
-#247 stays open, `Security scan` may be skipped only on this repository's
-known non-tag CI (own PRs, `master` pushes, schedules) and only while
-`PTO_TAG_ONLY_SECURITY_SCAN=true`; forks, unknown contexts and every tag ref
-keep the full scan, as recorded in [the testing strategy](testing-strategy.md).
-That tag invariant covers only tagged revisions containing the #309 guard (or
-a later verified restored scan) under the configured `v*.*.*` trigger — not
-older revisions such as `82cfc73` nor arbitrary tags.
-The pause is justified only by the two named `CVE-2026-97054` `stdlib` HIGH
-findings
-([verified scan evidence](https://github.com/lhsalas/pto-calendar/issues/247#issuecomment-7065745045));
-there is no finding exclusion and no clean claim. The owner clears the
-variable (reading it back unset) at run end, #247 remediation, or 2026-12-15
-00:00 UTC, whichever is first; queued runs confer no new approval, and the
-verified #247 remediation removes the dormant conditional. #247 natively
-blocks #269, the OCI automation switch stays `false` including for older
-workflow revisions, and manual dispatch/direct-host recovery are not
-sanctioned during the hold: re-enabling needs the true fix, exact full
-tag-SHA CI with a genuinely successful scan, and separate owner approval. No
-#308 code is reused and no GitHub result is asserted here.
+The temporary pause applied to older revisions in response to
+[the November findings](https://github.com/lhsalas/pto-calendar/issues/247#issuecomment-7065745045).
+The [current testing strategy](testing-strategy.md) replaces the tag-only
+and PR-only exceptions. Keep deployment disabled pending separate owner approval.
 
 [#227]: https://github.com/lhsalas/pto-calendar/issues/227
 [#228]: https://github.com/lhsalas/pto-calendar/issues/228

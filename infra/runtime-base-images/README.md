@@ -307,8 +307,8 @@ diagnosis and is not part of the publication set.
 manual proof for the fallback Nginx and PostgreSQL candidates. Each is checked on
 native AMD64 (`ubuntu-24.04`) and native ARM64 (`ubuntu-24.04-arm`) with Docker.
 Only sanitized proof summaries are emitted; no raw reports or images are
-uploaded. This proof does not change image pins, authorize production use or
-publication, or close [#247](https://github.com/lhsalas/pto-calendar/issues/247).
+uploaded. This proof does not change image pins or authorize production use or
+publication.
 The existing publication workflow is unchanged.
 
 The candidate is always derived from the immutable child of the fixed BusyBox
@@ -453,9 +453,8 @@ master-only, `workflow_dispatch`-only and `inputs.publish` guards, and its
   (`verify-busybox.sh` with the hand-off enabled)
 
 `busybox-r32` supports `nginx` and `postgres` only; requesting `node` with it
-fails the plan job. This lets the Nginx and PostgreSQL families be verified and
-handed off while the Node candidate remains blocked in
-[#247](https://github.com/lhsalas/pto-calendar/issues/247).
+fails the plan job. The application uses the official Node 26 image and
+installs the signed Alpine updates during the build.
 
 Local hand-off rerun, using the same verified binaries as above:
 

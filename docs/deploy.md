@@ -178,8 +178,8 @@ Do not run the development seed in production.
 ## 3. Deploying releases
 
 **Production hold (#309).** Keep `OCI_PRODUCTION_DEPLOY_ENABLED=false` until
-the owner separately authorizes a release. Issue #247 stays open for image
-review. Its state and closing date have no role in release verification.
+the owner separately authorizes a release. The owner retired the image gate
+in #247. Its closure date has no role in tag CI or release verification.
 Passing CI does not authorize a tag, publication, deployment or VM recovery.
 
 The OCI deployment workflow is `.github/workflows/deploy-oci.yml`. Once
