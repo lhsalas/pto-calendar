@@ -6,7 +6,9 @@ Build a small internal app where team members can record planned PTO/vacation da
 **17 December 2026 · #403** — The maintainer selected both personal-token
 authentication and scoped writes for the next OCI release. [Repository
 variables](deploy.md#personal-access-tokens-for-cli-and-mcp) control the two
-settings independently. #269 tracks live verification.
+settings independently. #269 tracks live verification. The
+[manual rollback procedure](deploy.md#application-rollback) in #409 covers
+previously deployed versions when the release checks on `master` have changed.
 
 > **Proposed next initiative (#246; approved plan recorded 2026-11-15):**
 > [Personal-token CLI + local stdio MCP delivery plan / ADR](agent-access-delivery-plan.md)

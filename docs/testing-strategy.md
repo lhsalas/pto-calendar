@@ -648,6 +648,13 @@ push), or a manual `workflow_dispatch` that verifies the exact target commit's
 CI checks. There is no direct tag-push trigger in the deploy workflow and no
 legacy deployment or backup workflow.
 
+The [manual rollback](deploy.md#application-rollback) tests run the workflow's
+inline verifier with offline GitHub API fixtures. They cover the eight verified
+v2 deployments, later releases recorded after smoke tests, moved tags,
+conflicting branches, wrong or skipped deployments and changed attempts.
+Automatic releases and ordinary dispatches must still reject changed CI files.
+Run `node --test infra/tests/oci-production-release-gate.test.mjs` locally.
+
 Jobs (run in order, with `needs:` dependencies):
 
 | # | Job | Runs on | Needs | Steps |

@@ -11,6 +11,11 @@ on:
         required: true
         default: ''
         type: string
+      rollback_run_id:
+        description: 'Rollback only. Run ID of an earlier successful Deploy OCI production run for this exact tag.'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   actions: read
@@ -43,11 +48,14 @@ jobs:
       tag_ref: ${{ steps.gate.outputs.tag_ref }}
       target_sha: ${{ steps.gate.outputs.target_sha }}
       gate_attempt: ${{ steps.gate.outputs.gate_attempt }}
+      # An accepted deployment records this digest after its smoke checks.
+      receipt: ${{ steps.gate.outputs.receipt }}
     steps:
       - name: Verify CI succeeded for this commit
         id: gate
         env:
           DISPATCH_REF: ${{ inputs.ref }}
+          ROLLBACK_RUN_ID: ${{ inputs.rollback_run_id }}
           DEPLOY_RUN_ATTEMPT: ${{ github.run_attempt }}
           DEPLOY_WORKFLOW_SHA: ${{ github.workflow_sha }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -109,6 +117,65 @@ jobs:
               { path: '.nvmrc', type: 'blob', mode: '100644', required: true },
               { path: '.npmrc', type: 'blob', mode: '100644', required: false },
             ];
+            const DEPLOY_WORKFLOW_ID = 340183464;
+            const DEPLOY_WORKFLOW_PATH = '.github/workflows/deploy-oci.yml';
+            const DEPLOY_JOB_NAME = 'Deploy OCI VM';
+            const REQUIRED_DEPLOY_STEPS = ['Deploy exact ref on OCI', 'Smoke-test OCI deployment'];
+            const RECEIPT_STEP_PREFIX = 'Record verified release ';
+            const ROLLBACK_RUN_ID = /^[1-9][0-9]{0,15}$/;
+            // Verified production deployments that predate the receipt step.
+            // Every CI run and deployment is pinned to its first attempt. Only
+            // the releases marked unaudited predate the Security scan job.
+            const PRE_RECEIPT_RELEASES = new Map([
+              ['v2.0.0', {
+                objectSha: 'b7d106590668693b488084a3aa32dc2fc18da2f7',
+                commitSha: '9169b9d48db3b37bfccd3492f133c49ff36a18f1',
+                ciRunId: 32653330233, audited: false,
+                deployRunId: 32653509445, deployJobId: 97228615118, deployEvent: 'workflow_run',
+              }],
+              ['v2.0.1', {
+                objectSha: 'de9ab1d38368bdbeb96542166c93505f2e3afa83',
+                commitSha: 'fb025bc7f59387eaf72ae0e107afcebf0c1d5d50',
+                ciRunId: 39839910802, audited: false,
+                deployRunId: 39840405966, deployJobId: 120039603634, deployEvent: 'workflow_run',
+              }],
+              ['v2.0.2', {
+                objectSha: 'a6f04a7a7952633755089932245109f6008f7ac6',
+                commitSha: 'f7eaa51b08b41f265aa2d8d888c99c32c62bc1f1',
+                ciRunId: 39855141581, audited: true,
+                deployRunId: 39855597216, deployJobId: 120092862467, deployEvent: 'workflow_run',
+              }],
+              ['v2.0.3', {
+                objectSha: '7f4c4505b6f8ea8dc754eb1d7a9233f98ae84fd7',
+                commitSha: 'b362caf5a3dfe9233d5b9ee1cb1243682a133525',
+                ciRunId: 39867355305, audited: true,
+                deployRunId: 39867776916, deployJobId: 120134216619, deployEvent: 'workflow_run',
+              }],
+              ['v2.0.4', {
+                objectSha: 'a5114cefd949e9cbcd5448a30b52fadf32f14b45',
+                commitSha: '9368b815d6c71311dccb9b86076cc9fe149f5f2a',
+                ciRunId: 39870634143, audited: true,
+                deployRunId: 39872637956, deployJobId: 120150514679, deployEvent: 'workflow_dispatch',
+              }],
+              ['v2.0.5', {
+                objectSha: '60b0f3c8ee63c268e2154fe58b06cc9d040d9770',
+                commitSha: 'd76016c9563201a22fdff421427859df72ca6614',
+                ciRunId: 39875375169, audited: true,
+                deployRunId: 39875765354, deployJobId: 120160865028, deployEvent: 'workflow_run',
+              }],
+              ['v2.0.6', {
+                objectSha: '008697783fe04ea3074f8671ffa6345c414060bb',
+                commitSha: '414054d6dbdd3cea0b75fbc095bbde8a7d072ae2',
+                ciRunId: 39878108031, audited: true,
+                deployRunId: 39879014512, deployJobId: 120171587810, deployEvent: 'workflow_run',
+              }],
+              ['v2.0.7', {
+                objectSha: 'ff842533232a7f859df03c00b33e3a2c58505500',
+                commitSha: 'f7b02d56344f55bb55f0c3f649ef8878b19be936',
+                ciRunId: 39881940196, audited: true,
+                deployRunId: 39882273449, deployJobId: 120182169852, deployEvent: 'workflow_run',
+              }],
+            ]);
 
             const owner = context.repo.owner;
             const repo = context.repo.repo;
@@ -147,6 +214,24 @@ jobs:
               return Number.isSafeInteger(value) && value > 0;
             }
 
+            // Keep the step name short even for long tag names.
+            async function receiptDigest(receipt) {
+              const bytes = await globalThis.crypto.subtle.digest('SHA-256', Buffer.from(JSON.stringify(receipt)));
+              return Buffer.from(bytes).toString('hex');
+            }
+
+            // GitHub reports short names for both tags and branches.
+            // Require a definite 404 for the matching branch on rollback.
+            async function assertNoShadowingBranch(shortTag) {
+              try {
+                await github.rest.git.getRef({ owner, repo, ref: `heads/${shortTag}` });
+              } catch (error) {
+                if (error && error.status === 404) return;
+                reject(`The branch namespace for ${shortTag} could not be checked.`);
+              }
+              reject(`A branch named '${shortTag}' exists and would shadow the release tag.`);
+            }
+
             async function readRepository() {
               const response = await github.rest.repos.get({ owner, repo });
               const data = (response && response.data) || null;
@@ -172,11 +257,12 @@ jobs:
               }
               let object = data.object;
               if (!isPlainObject(object)) reject(`The tag ${tagRef} does not report a target object.`);
+              const objectSha = object.sha;
               for (let hop = 0; hop <= MAX_TAG_PEEL; hop += 1) {
                 if (typeof object.sha !== 'string' || !COMMIT_SHA.test(object.sha)) {
                   reject(`The tag ${tagRef} does not resolve to a canonical 40-character object id.`);
                 }
-                if (object.type === 'commit') return object.sha;
+                if (object.type === 'commit') return { objectSha, commitSha: object.sha };
                 if (object.type !== 'tag') {
                   reject(`The tag ${tagRef} resolves to an unsupported '${object.type}' object.`);
                 }
@@ -534,8 +620,9 @@ jobs:
             // Every job of the live current attempt must belong to the verified
             // run, attempt and commit and must have completed successfully. The
             // security job must include a successful dependency audit and
-            // must not predate the attempt.
-            function assertAttemptJobs(jobs, selected, targetSha) {
+            // must not predate the attempt. Only a proven rollback to a pinned
+            // pre-audit release passes audited as false.
+            function assertAttemptJobs(jobs, selected, targetSha, audited = true) {
               const byName = new Map();
               for (const job of jobs) {
                 if (!isPlainObject(job)) reject('The CI run returned a malformed job entry.');
@@ -565,10 +652,13 @@ jobs:
                 }
                 byName.set(job.name, job);
               }
-              const missing = EXPECTED_JOBS.filter((name) => !byName.has(name));
+              const missing = EXPECTED_JOBS.filter(
+                (name) => !byName.has(name) && (audited || name !== SECURITY_JOB_NAME),
+              );
               if (missing.length > 0) {
                 reject(`The CI run is missing the required job(s): ${missing.join(', ')}.`);
               }
+              if (!audited) return;
               const security = byName.get(SECURITY_JOB_NAME);
               const steps = Array.isArray(security.steps) ? security.steps : [];
               for (const stepName of REQUIRED_SECURITY_STEPS) {
@@ -595,7 +685,7 @@ jobs:
               }
             }
 
-            async function readAttemptJobs(selected) {
+            async function readAttemptJobs(selected, label = 'CI') {
               const jobs = [];
               let total = null;
               for (let page = 1; page <= MAX_PAGES; page += 1) {
@@ -608,24 +698,149 @@ jobs:
                   page,
                 });
                 const data = (response && response.data) || null;
-                if (!isPlainObject(data)) reject('The CI job listing could not be read.');
+                if (!isPlainObject(data)) reject(`The ${label} job listing could not be read.`);
                 if (!Number.isInteger(data.total_count) || data.total_count <= 0) {
-                  reject('The CI job listing reports an untrusted job count.');
+                  reject(`The ${label} job listing reports an untrusted job count.`);
                 }
                 if (total === null) total = data.total_count;
                 else if (total !== data.total_count) {
-                  reject('The CI job count changed while the listing was being read.');
+                  reject(`The ${label} job count changed while the listing was being read.`);
                 }
                 if (!Array.isArray(data.jobs)) {
-                  reject('The CI job listing returned a malformed collection.');
+                  reject(`The ${label} job listing returned a malformed collection.`);
                 }
                 jobs.push(...data.jobs);
                 if (jobs.length >= total || data.jobs.length === 0) break;
               }
               if (jobs.length !== total) {
-                reject(`The CI run reports ${total} jobs but only ${jobs.length} were returned.`);
+                reject(`The ${label} run reports ${total} jobs but only ${jobs.length} were returned.`);
               }
               return jobs;
+            }
+
+            // Manual rollback only. The run must be a completed successful run
+            // of this exact workflow on master in the canonical repository.
+            async function readPriorDeployment(runId) {
+              const response = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: runId });
+              const run = (response && response.data) || null;
+              if (!isPlainObject(run) || run.id !== runId) {
+                reject(`The prior deployment run ${runId} could not be read.`);
+              }
+              if (
+                run.workflow_id !== DEPLOY_WORKFLOW_ID ||
+                run.path !== DEPLOY_WORKFLOW_PATH ||
+                (run.event !== 'workflow_run' && run.event !== 'workflow_dispatch') ||
+                run.head_branch !== 'master' ||
+                !isPlainObject(run.repository) ||
+                run.repository.id !== CANONICAL_REPO_ID ||
+                !isPlainObject(run.head_repository) ||
+                run.head_repository.id !== CANONICAL_REPO_ID
+              ) {
+                reject(`The run ${runId} is not a canonical production deployment from master.`);
+              }
+              if (
+                typeof run.head_sha !== 'string' ||
+                !COMMIT_SHA.test(run.head_sha) ||
+                !isRunNumber(run.run_attempt)
+              ) {
+                reject(`The prior deployment run ${runId} reports a malformed commit or attempt.`);
+              }
+              if (run.status !== 'completed' || run.conclusion !== 'success') {
+                reject(`The prior deployment run ${runId} did not complete successfully.`);
+              }
+              return run;
+            }
+
+            async function assertMasterHistory(headSha, trustedSha) {
+              const response = await github.rest.repos.compareCommitsWithBasehead({
+                owner,
+                repo,
+                basehead: `${headSha}...${trustedSha}`,
+                per_page: 1,
+              });
+              const data = (response && response.data) || null;
+              if (
+                !isPlainObject(data) ||
+                data.status !== (headSha === trustedSha ? 'identical' : 'ahead') ||
+                !isPlainObject(data.base_commit) ||
+                data.base_commit.sha !== headSha ||
+                !isPlainObject(data.merge_base_commit) ||
+                data.merge_base_commit.sha !== headSha
+              ) {
+                reject(`The prior deployment commit ${headSha} is not proven to be in the trusted master history.`);
+              }
+            }
+
+            // The requested run id only selects evidence. The evidence itself is
+            // either an exact pinned deployment or the receipt of a deployment
+            // whose workflow revision is in the trusted master history.
+            async function verifyPriorDeployment(runId, release, receipt, trustedSha) {
+              const run = await readPriorDeployment(runId);
+              const pinned = PRE_RECEIPT_RELEASES.get(release.shortTag) || null;
+              if (
+                pinned &&
+                (release.objectSha !== pinned.objectSha ||
+                  release.commitSha !== pinned.commitSha ||
+                  release.ciRunId !== pinned.ciRunId ||
+                  release.ciAttempt !== 1)
+              ) {
+                reject(`The release ${release.shortTag} no longer matches its pinned tag, commit and CI run.`);
+              }
+              const isPinnedRun = pinned !== null && pinned.deployRunId === runId;
+              if (!isPinnedRun) {
+                await assertMasterHistory(run.head_sha, trustedSha);
+              } else if (
+                run.run_attempt !== 1 ||
+                run.event !== pinned.deployEvent ||
+                run.head_sha !== pinned.commitSha
+              ) {
+                reject(`The prior deployment run ${runId} no longer matches its pinned evidence.`);
+              }
+
+              const jobs = await readAttemptJobs({ id: run.id, attempt: run.run_attempt }, 'prior deployment');
+              const matches = jobs.filter((job) => isPlainObject(job) && job.name === DEPLOY_JOB_NAME);
+              if (matches.length !== 1) {
+                reject(`The prior deployment run ${runId} does not contain exactly one '${DEPLOY_JOB_NAME}' job.`);
+              }
+              const job = matches[0];
+              if (
+                !isRunNumber(job.id) ||
+                (isPinnedRun && job.id !== pinned.deployJobId) ||
+                job.run_id !== run.id ||
+                job.run_attempt !== run.run_attempt ||
+                job.head_sha !== run.head_sha
+              ) {
+                reject(`The '${DEPLOY_JOB_NAME}' job is not bound to the prior deployment run ${runId}.`);
+              }
+              if (job.status !== 'completed' || job.conclusion !== 'success') {
+                reject(`The '${DEPLOY_JOB_NAME}' job of the prior deployment run ${runId} did not succeed.`);
+              }
+              const steps = Array.isArray(job.steps) ? job.steps : [];
+              const assertOneSuccess = (label, select) => {
+                const found = steps.filter(
+                  (step) => isPlainObject(step) && typeof step.name === 'string' && select(step.name),
+                );
+                if (
+                  found.length !== 1 ||
+                  found[0].status !== 'completed' ||
+                  found[0].conclusion !== 'success'
+                ) {
+                  reject(`The prior deployment run ${runId} does not contain exactly one successful '${label}' step.`);
+                }
+                return found[0].name;
+              };
+              for (const stepName of REQUIRED_DEPLOY_STEPS) {
+                assertOneSuccess(stepName, (name) => name === stepName);
+              }
+              if (!isPinnedRun) {
+                const recorded = assertOneSuccess(RECEIPT_STEP_PREFIX.trim(), (name) =>
+                  name.startsWith(RECEIPT_STEP_PREFIX.trim()),
+                );
+                if (recorded !== `${RECEIPT_STEP_PREFIX}${receipt}`) {
+                  reject(`The prior deployment run ${runId} recorded another tag, commit or CI run.`);
+                }
+              }
+              return { run, audited: pinned === null || pinned.audited };
             }
 
             try {
@@ -647,9 +862,27 @@ jobs:
               if (eventName !== 'workflow_run' && eventName !== 'workflow_dispatch') {
                 reject(`The release gate does not support the '${eventName}' event.`);
               }
+              // Any non-empty value selects the rollback route, so a malformed
+              // one is rejected and never treated as a normal dispatch.
+              const rollbackInput = String(process.env.ROLLBACK_RUN_ID || '');
+              const isRollback = rollbackInput !== '';
+              const rollbackRunId = Number(rollbackInput);
+              if (isRollback && eventName !== 'workflow_dispatch') {
+                reject('A rollback can only be requested by a manual dispatch.');
+              }
+              if (
+                isRollback &&
+                (!ROLLBACK_RUN_ID.test(rollbackInput) || !Number.isSafeInteger(rollbackRunId))
+              ) {
+                reject('The rollback run id is not a canonical positive workflow run id.');
+              }
               const repository = await readRepository();
               if (context.ref !== `refs/heads/${repository.default_branch}`) {
                 reject(`The release gate only runs from the trusted default-branch workflow revision, not '${context.ref}'.`);
+              }
+
+              if (isRollback && (context.ref !== 'refs/heads/master' || repository.default_branch !== 'master')) {
+                reject(`A rollback only runs from refs/heads/master, not '${context.ref}'.`);
               }
 
               let shortTag = '';
@@ -684,8 +917,9 @@ jobs:
               }
 
               const tagRef = `refs/tags/${shortTag}`;
-              const targetSha = await resolveTagCommit(tagRef, shortTag);
-              await verifyTrustedSnapshot(workflowSha, targetSha);
+              const tag = await resolveTagCommit(tagRef, shortTag);
+              const targetSha = tag.commitSha;
+              if (!isRollback) await verifyTrustedSnapshot(workflowSha, targetSha);
               const workflow = await readCiWorkflow();
               const select =
                 eventName === 'workflow_run' ? selectAutomaticRun : selectLatestRun;
@@ -693,22 +927,41 @@ jobs:
               if (selected.createdAt > selected.startedAt) {
                 reject(`The CI run ${selected.id} reports a creation time later than its own start time.`);
               }
-              assertAttemptJobs(await readAttemptJobs(selected), selected, targetSha);
+              const receipt = await receiptDigest([tagRef, tag.objectSha, targetSha, selected.id, selected.attempt]);
+              const release = { shortTag, ...tag, ciRunId: selected.id, ciAttempt: selected.attempt };
+              const prior = isRollback
+                ? await verifyPriorDeployment(rollbackRunId, release, receipt, workflowSha)
+                : null;
+              const audited = prior === null || prior.audited;
+              assertAttemptJobs(await readAttemptJobs(selected), selected, targetSha, audited);
 
               // Recheck the selected run and tag immediately before releasing outputs.
               const confirmation = await select(workflow, shortTag, targetSha);
               if (confirmation.id !== selected.id || confirmation.attempt !== selected.attempt) {
                 reject(`The trusted CI run changed from ${selected.id} (attempt ${selected.attempt}) to ${confirmation.id} (attempt ${confirmation.attempt}) while the gate was running.`);
               }
-              if ((await resolveTagCommit(tagRef, shortTag)) !== targetSha) {
+              if (prior !== null) {
+                const current = await readPriorDeployment(rollbackRunId);
+                if (
+                  current.run_attempt !== prior.run.run_attempt ||
+                  current.head_sha !== prior.run.head_sha ||
+                  current.event !== prior.run.event
+                ) {
+                  reject(`The prior deployment run ${rollbackRunId} changed while the release gate was running.`);
+                }
+              }
+              if (isRollback) await assertNoShadowingBranch(shortTag);
+              const confirmedTag = await resolveTagCommit(tagRef, shortTag);
+              if (confirmedTag.objectSha !== tag.objectSha || confirmedTag.commitSha !== targetSha) {
                 reject(`The tag ${tagRef} moved while the release gate was running.`);
               }
 
               core.setOutput('accepted', 'true');
               core.setOutput('tag_ref', tagRef);
               core.setOutput('target_sha', targetSha);
+              core.setOutput('receipt', receipt);
               core.setOutput('gate_attempt', gateAttempt);
-              core.info(`The release gate accepted ${tagRef} (${targetSha}) on the ${eventName} route.`);
+              core.info(`The release gate accepted ${tagRef} (${targetSha}) on the ${isRollback ? 'verified rollback' : eventName} route.`);
             } catch (error) {
               core.setFailed(
                 error instanceof GateError
@@ -732,6 +985,7 @@ jobs:
         env:
           TARGET_REF: ${{ needs.verify.outputs.tag_ref }}
           TARGET_SHA: ${{ needs.verify.outputs.target_sha }}
+          RECEIPT: ${{ needs.verify.outputs.receipt }}
           PAT_AUTH_ENABLED: ${{ vars.PAT_AUTH_ENABLED }}
           PAT_WRITES_ENABLED: ${{ vars.PAT_WRITES_ENABLED }}
           OCI_SSH_HOST: ${{ secrets.OCI_SSH_HOST }}
@@ -745,6 +999,10 @@ jobs:
           fi
           if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::The verified target SHA is not a 40-character lowercase commit."
+            exit 1
+          fi
+          if [[ ! "${RECEIPT:-}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::The verified release receipt is not a 64-character lowercase SHA-256 digest."
             exit 1
           fi
           if [[ -z "${OCI_HOST}" || ! "${OCI_HOST}" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]; then
@@ -789,3 +1047,8 @@ jobs:
           set -euo pipefail
           curl --fail --silent --show-error --max-time 30 "https://${OCI_HOST}/health"
           curl --fail --silent --show-error --max-time 30 "https://${OCI_HOST}/ready"
+
+      # The jobs API exposes this name, so a later rollback can prove which
+      # release this run deployed. It only runs after the smoke test passed.
+      - name: Record verified release ${{ needs.verify.outputs.receipt }}
+        run: echo "The release receipt is recorded in the name of this step."

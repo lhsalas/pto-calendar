@@ -1340,6 +1340,7 @@ keeps the pinned private stdio SDK 1.32.2 through 2025-11-25.
 ## 16. Deployment Notes
 - Internal-only deployment is sufficient for MVP
 - The primary production deployment is the OCI VM flow in `docs/deploy.md`
+- [Manual application rollback](deploy.md#application-rollback) requires a verified earlier OCI deployment of the same tag object and commit. Regular releases still compare the trusted CI and audit files against `master`.
 - Back up the database using the encrypted OCI Object Storage flow described in `docs/database-backups.md`
 - Validate downloaded OCI archives with the cloud-independent disposable restore helper; use the separately confirmed OCI restore command only for production recovery
 - Configure DB, session, Upstash, and backup secrets in the VM's protected `.env` file; retain recovery copies outside the VM

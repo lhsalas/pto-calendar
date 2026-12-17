@@ -5,6 +5,10 @@
 The [#246 delivery plan / ADR](agent-access-delivery-plan.md) records the complete
 serial order, prerequisites and approved parallel waves.
 
+**17 December 2026 · #409** — [Manual OCI rollback](deploy.md#application-rollback)
+requires the exact tag and proof of a successful prior deployment. New tags
+keep the current CI checks.
+
 **17 December 2026 · #403** — The next OCI release will use GitHub repository
 variables for personal-token authentication and writes. Both settings have
 maintainer approval. #269 tracks the release and live verification.

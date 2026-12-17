@@ -8,6 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -274,9 +275,26 @@ function makeGithub(state, requests) {
   const respond = (endpoint) => state.responders[endpoint] ?? defaults[endpoint];
   return {
     rest: {
-      repos: { get: (params) => call('repos.get', params, respond('repos.get')) },
+      repos: {
+        get: (params) => call('repos.get', params, respond('repos.get')),
+        compareCommitsWithBasehead: (params) =>
+          call(
+            'repos.compareCommitsWithBasehead',
+            params,
+            respond('repos.compareCommitsWithBasehead'),
+          ),
+      },
       git: {
-        getRef: (params) => call('git.getRef', params, respond('git.getRef')),
+        getRef: (params) => {
+          if (!params.ref.startsWith('heads/')) return call('git.getRef', params, respond('git.getRef'));
+          // A branch lookup: absent (HTTP 404) unless a test plants a ref or an error.
+          requests.push({ endpoint: 'git.getRef', params });
+          if (state.branchError !== undefined) throw state.branchError;
+          if (state.branchRef === undefined) {
+            throw Object.assign(new Error('Not Found'), { status: 404 });
+          }
+          return { data: state.branchRef };
+        },
         getTag: (params) => call('git.getTag', params, respond('git.getTag')),
         getCommit: (params) => call('git.getCommit', params, respond('git.getCommit')),
         getTree: (params) => call('git.getTree', params, respond('git.getTree')),
@@ -336,9 +354,12 @@ async function runGate(state, options = {}) {
     DISPATCH_REF: options.dispatchRef ?? TAG,
     DEPLOY_RUN_ATTEMPT: options.deployAttempt ?? '1',
     DEPLOY_WORKFLOW_SHA: options.workflowSha ?? TRUSTED_SHA,
+    ROLLBACK_RUN_ID: options.rollbackRunId ?? '',
   };
-  await gate(makeGithub(state, requests), context, core, { env });
+  const returned = await gate(makeGithub(state, requests), context, core, { env });
+  assert.equal(returned, undefined, 'the receipt is an explicit output, not a return value');
   return {
+    receipt: outputs.receipt,
     requests,
     outputs,
     failures,
@@ -356,9 +377,18 @@ const automatic = (state, overrides = {}, options = {}) =>
 const manual = (state, dispatchRef = TAG, options = {}) =>
   runGate(state, { eventName: 'workflow_dispatch', dispatchRef, ...options });
 
+// The receipt digest depends on the synthetic CI run, so check its format and
+// compare every other output exactly.
+function assertOutputs(outputs, expected) {
+  const { receipt, ...rest } = outputs;
+  assert.match(receipt, /^[0-9a-f]{64}$/);
+  assert.deepEqual(rest, expected);
+  return receipt;
+}
+
 function assertAccepted(result) {
   assert.deepEqual(result.failures, []);
-  assert.deepEqual(result.outputs, {
+  assertOutputs(result.outputs, {
     accepted: 'true',
     tag_ref: TAG_REF,
     target_sha: COMMIT,
@@ -369,6 +399,7 @@ function assertAccepted(result) {
 function assertRejected(result, pattern) {
   assert.equal(result.failures.length, 1, JSON.stringify(result.failures));
   assert.equal(result.outputs.accepted, undefined, 'a rejected gate must not accept');
+  assert.equal(result.outputs.receipt, undefined, 'a rejected gate must not emit a receipt');
   assert.equal(result.outputs.tag_ref, undefined);
   assert.equal(result.outputs.target_sha, undefined);
   if (pattern) assert.match(result.failures[0], pattern);
@@ -430,6 +461,8 @@ const deployStep = deployBlock.split('\n      - name: Deploy exact ref on OCI\n'
 const [deployEnv, deployScript] = deployStep.split('\n        run: |\n');
 const sshSetup = deployScript.indexOf('          install -d ');
 
+const VALID_RECEIPT = createHash('sha256').update('deploy fixture').digest('hex');
+
 // Run the actual Bash preflight with synthetic inputs, stopping before SSH setup.
 function prepareDeployCommand(flags) {
   assert.ok(sshSetup > 0, 'expected the SSH setup boundary');
@@ -439,6 +472,7 @@ function prepareDeployCommand(flags) {
     env: {
       TARGET_REF: TAG_REF,
       TARGET_SHA: COMMIT,
+      RECEIPT: VALID_RECEIPT,
       OCI_HOST: 'pto.example.org',
       OCI_SSH_HOST: '192.0.2.1',
       OCI_DEPLOY_USER: 'deploy',
@@ -478,6 +512,33 @@ test('the remote release command preserves independent PAT settings and the veri
       result.stdout,
       `env PAT_AUTH_ENABLED=${auth} PAT_WRITES_ENABLED=${writes} /opt/pto-calendar/infra/deploy/deploy.sh ${TAG_REF} ${COMMIT}`,
     );
+  }
+});
+
+test('the deploy step rejects an absent or malformed receipt before SSH setup', () => {
+  assert.match(deployEnv, /^ {10}RECEIPT: \$\{\{ needs\.verify\.outputs\.receipt \}\}$/m);
+  assert.ok(
+    deployScript.indexOf('${RECEIPT:-}') > deployScript.indexOf('${TARGET_SHA}') &&
+      deployScript.indexOf('${RECEIPT:-}') < sshSetup,
+  );
+  const valid = prepareDeployCommand({});
+  assert.equal(valid.status, 0, valid.stderr);
+  assert.equal(
+    valid.stdout,
+    `env PAT_AUTH_ENABLED=false PAT_WRITES_ENABLED=false /opt/pto-calendar/infra/deploy/deploy.sh ${TAG_REF} ${COMMIT}`,
+  );
+  const upper = VALID_RECEIPT.toUpperCase();
+  for (const receipt of [
+    undefined, '', VALID_RECEIPT.slice(1), `${VALID_RECEIPT}0`, upper, `${VALID_RECEIPT}\n`,
+    JSON.stringify([TAG_REF]), 'g'.repeat(64),
+  ]) {
+    const result = prepareDeployCommand({ RECEIPT: receipt });
+    assert.equal(result.status, 1, String(receipt));
+    assert.equal(
+      result.stdout,
+      '::error::The verified release receipt is not a 64-character lowercase SHA-256 digest.\n',
+    );
+    assert.equal(result.stderr, '');
   }
 });
 
@@ -1633,7 +1694,7 @@ test('the gate rejects a missing or malformed deploy workflow attempt', async ()
 
 test('the gate emits the validated deploy attempt with every outcome', async () => {
   const accepted = await manual(makeState(), TAG, { deployAttempt: '3' });
-  assert.deepEqual(accepted.outputs, {
+  assertOutputs(accepted.outputs, {
     accepted: 'true',
     tag_ref: TAG_REF,
     target_sha: COMMIT,
@@ -1647,6 +1708,481 @@ test('the gate emits the validated deploy attempt with every outcome', async () 
     },
   );
   assert.deepEqual(ignored.outputs, { accepted: 'false', gate_attempt: '3' });
+  assert.equal(ignored.receipt, undefined, 'an ignored run emits no receipt');
+});
+
+// ------------------------------------------------------- verified rollback ----
+
+const DEPLOY_STEPS = ['Deploy exact ref on OCI', 'Smoke-test OCI deployment'];
+const RECEIPT_STEP = /^ {6}- name: (Record verified release .*)$/m.exec(deployBlock)?.[1] ?? '';
+// Computed independently of the gate: lower-hex SHA-256 of the JSON receipt.
+const digestOf = (receipt) =>
+  createHash('sha256').update(JSON.stringify(receipt)).digest('hex');
+const receiptStepName = (receipt) =>
+  RECEIPT_STEP.replace('${{ needs.verify.outputs.receipt }}', () => digestOf(receipt));
+
+// Evidence recorded from GitHub for the deployments that predate the receipt.
+const PINNED = [
+  ['v2.0.0', 'b7d106590668693b488084a3aa32dc2fc18da2f7', '9169b9d48db3b37bfccd3492f133c49ff36a18f1', 32653330233, 32653509445, 97228615118, 'workflow_run', 10],
+  ['v2.0.1', 'de9ab1d38368bdbeb96542166c93505f2e3afa83', 'fb025bc7f59387eaf72ae0e107afcebf0c1d5d50', 39839910802, 39840405966, 120039603634, 'workflow_run', 10],
+  ['v2.0.2', 'a6f04a7a7952633755089932245109f6008f7ac6', 'f7eaa51b08b41f265aa2d8d888c99c32c62bc1f1', 39855141581, 39855597216, 120092862467, 'workflow_run', 11],
+  ['v2.0.3', '7f4c4505b6f8ea8dc754eb1d7a9233f98ae84fd7', 'b362caf5a3dfe9233d5b9ee1cb1243682a133525', 39867355305, 39867776916, 120134216619, 'workflow_run', 11],
+  ['v2.0.4', 'a5114cefd949e9cbcd5448a30b52fadf32f14b45', '9368b815d6c71311dccb9b86076cc9fe149f5f2a', 39870634143, 39872637956, 120150514679, 'workflow_dispatch', 11],
+  ['v2.0.5', '60b0f3c8ee63c268e2154fe58b06cc9d040d9770', 'd76016c9563201a22fdff421427859df72ca6614', 39875375169, 39875765354, 120160865028, 'workflow_run', 11],
+  ['v2.0.6', '008697783fe04ea3074f8671ffa6345c414060bb', '414054d6dbdd3cea0b75fbc095bbde8a7d072ae2', 39878108031, 39879014512, 120171587810, 'workflow_run', 11],
+  ['v2.0.7', TAG_OBJECT, COMMIT, RUN_ID, 39882273449, 120182169852, 'workflow_run', 11],
+].map(([tag, object, commit, ci, run, job, event, ciJobs]) => ({
+  tag, object, commit, ci, ciAttempt: 1, ciJobs, run, attempt: 1, job, event, head: commit,
+}));
+const [V200, , , , , , V206, V207] = PINNED;
+// A later release whose deployment ran from a master commit other than its own.
+const FUTURE = {
+  tag: 'v2.1.0',
+  object: '1'.repeat(40),
+  commit: '2'.repeat(40),
+  ci: 41000000001,
+  ciAttempt: 2,
+  ciJobs: 11,
+  run: 41000000002,
+  attempt: 3,
+  job: 121000000001,
+  event: 'workflow_dispatch',
+  head: '3'.repeat(40),
+};
+const receiptOf = (release) => [
+  `refs/tags/${release.tag}`,
+  release.object,
+  release.commit,
+  release.ci,
+  release.ciAttempt,
+];
+
+function makeRollbackState(release, receipt = null) {
+  const state = makeState();
+  state.tagRef = {
+    ref: `refs/tags/${release.tag}`,
+    object: { type: 'tag', sha: release.object },
+  };
+  state.tagObjects = {
+    [release.object]: {
+      sha: release.object,
+      tag: release.tag,
+      object: { type: 'commit', sha: release.commit },
+    },
+  };
+  const binding = { head_sha: release.commit, run_attempt: release.ciAttempt };
+  state.liveRuns = {
+    [release.ci]: makeRun({ ...binding, id: release.ci, head_branch: release.tag }),
+  };
+  state.jobs = makeJobs()
+    .filter((job) => release.ciJobs === 11 || job.name !== SECURITY_JOB)
+    .map((job) => ({ ...job, ...binding, run_id: release.ci }));
+  // The current master snapshot differs from the release.
+  state.trustedTree = makeTreeEntries().map((entry) =>
+    entry.path === '.github/workflows/ci.yml' ? blob(entry.path, 'd'.repeat(40)) : entry,
+  );
+  state.deployRun = {
+    id: release.run,
+    workflow_id: 340183464,
+    path: '.github/workflows/deploy-oci.yml',
+    event: release.event,
+    head_branch: 'master',
+    head_sha: release.head,
+    run_attempt: release.attempt,
+    status: 'completed',
+    conclusion: 'success',
+    repository: { id: REPO_ID },
+    head_repository: { id: REPO_ID },
+  };
+  state.deployJob = makeJob('Deploy OCI VM', {
+    id: release.job,
+    run_id: release.run,
+    run_attempt: release.attempt,
+    head_sha: release.head,
+    steps: [...DEPLOY_STEPS, ...(receipt ? [receiptStepName(receipt)] : [])].map((name) =>
+      step(name),
+    ),
+  });
+  state.deployJobs = [state.deployJob];
+  state.comparison = {
+    status: 'ahead',
+    base_commit: { sha: release.head },
+    merge_base_commit: { sha: release.head },
+  };
+  state.responders = {
+    'actions.getWorkflowRun': ({ run_id }) =>
+      (run_id === release.run ? state.deployRun : state.liveRuns[run_id]) ?? null,
+    'actions.listJobsForWorkflowRunAttempt': ({ run_id, page }) => {
+      const jobs = run_id === release.run ? state.deployJobs : state.jobs;
+      return { total_count: jobs.length, jobs: page === 1 ? jobs : [] };
+    },
+    'repos.compareCommitsWithBasehead': () => state.comparison,
+  };
+  return state;
+}
+
+const rollback = (state, release, options = {}) =>
+  manual(state, release.tag, { rollbackRunId: String(release.run), ...options });
+
+function assertRolledBack(result, release) {
+  assert.deepEqual(result.failures, []);
+  assert.deepEqual(result.outputs, {
+    accepted: 'true',
+    tag_ref: `refs/tags/${release.tag}`,
+    target_sha: release.commit,
+    receipt: digestOf(receiptOf(release)),
+    gate_attempt: '1',
+  });
+  assert.equal(result.receipt, digestOf(receiptOf(release)));
+}
+
+function assertRollbackRejected(result, pattern) {
+  assertRejected(result, pattern);
+  assert.deepEqual(result.outputs, {});
+  assert.equal(result.receipt, undefined);
+}
+
+test('the rollback input and the release receipt are wired without unsafe interpolation', () => {
+  assert.match(workflow, /^ {6}rollback_run_id:\n(?: {8}.*\n)*? {8}required: false\n {8}default: ''\n {8}type: string$/m);
+  assert.match(verifyBlock, /^ {10}ROLLBACK_RUN_ID: \$\{\{ inputs\.rollback_run_id \}\}$/m);
+  assert.equal((workflow.match(/\$\{\{[^}]*rollback_run_id/g) ?? []).length, 1);
+  assert.doesNotMatch(gateCode, /\$\{\{/);
+  assert.match(verifyBlock, /^ {6}receipt: \$\{\{ steps\.gate\.outputs\.receipt \}\}$/m);
+  assert.doesNotMatch(verifyBlock, /result-encoding|outputs\.result/);
+  assert.match(deployEnv, /^ {10}RECEIPT: \$\{\{ needs\.verify\.outputs\.receipt \}\}$/m);
+  assert.equal(RECEIPT_STEP, 'Record verified release ${{ needs.verify.outputs.receipt }}');
+  // The receipt is the last step and keeps the default success() condition.
+  const names = [...deployBlock.matchAll(/^ {6}- name: (.+)$/gm)].map((match) => match[1]);
+  assert.deepEqual(names, [...DEPLOY_STEPS, RECEIPT_STEP]);
+  assert.doesNotMatch(deployBlock, /^ {8}(?:if|continue-on-error):/m);
+});
+
+for (const release of PINNED) {
+  test(`a manual rollback accepts the pinned ${release.tag} deployment`, async () => {
+    const state = makeRollbackState(release);
+    assert.equal(state.jobs.length, release.ciJobs);
+    const result = await rollback(state, release);
+    assertRolledBack(result, release);
+    assert.ok(!result.endpoints.includes('git.getTree'), 'a rollback skips the master snapshot');
+    assert.deepEqual(
+      result.requests.filter((r) => r.endpoint === 'git.getRef').map((r) => r.params.ref),
+      [`tags/${release.tag}`, `heads/${release.tag}`, `tags/${release.tag}`],
+    );
+    assert.equal(result.endpoints.filter((name) => name === 'actions.listWorkflowRuns').length, 2);
+    const reads = result.requests.filter((request) => request.params.run_id === release.run);
+    assert.equal(reads.length, 3, 'the prior run is read, its jobs are listed and it is re-read');
+  });
+}
+
+test('drift from master still blocks the automatic and normal manual routes', async () => {
+  for (const route of [manual, (state) => automatic(state)]) {
+    assertRollbackRejected(
+      await route(makeRollbackState(V207)),
+      /differs from the trusted default-branch snapshot/,
+    );
+  }
+});
+
+test('a pre-audit release still needs the security job outside a rollback', async () => {
+  const state = makeRollbackState(V200);
+  state.trustedTree = makeTreeEntries();
+  state.responders['git.getCommit'] = ({ commit_sha }) => ({
+    sha: commit_sha,
+    tree: { sha: commit_sha === TRUSTED_SHA ? TRUSTED_TREE : RELEASE_TREE },
+  });
+  assertRollbackRejected(await manual(state, V200.tag), /required job\(s\): Security scan/);
+});
+
+test('a rollback never relaxes any other CI job requirement', async () => {
+  for (const [release, dropped] of [
+    [V200, 'Coverage gate'],
+    [V207, SECURITY_JOB],
+    [FUTURE, SECURITY_JOB],
+  ]) {
+    const state = makeRollbackState(release, release === FUTURE ? receiptOf(release) : null);
+    state.jobs = state.jobs.filter((job) => job.name !== dropped);
+    assertRollbackRejected(
+      await rollback(state, release),
+      new RegExp(`required job\\(s\\): ${dropped}`),
+    );
+  }
+});
+
+test('a receipt emitted by a normal deployment proves a later rollback', async () => {
+  // The receipt comes from the real gate and the real step name template.
+  const original = makeRollbackState(FUTURE);
+  original.trustedTree = makeTreeEntries();
+  original.responders['git.getCommit'] = ({ commit_sha }) => ({
+    sha: commit_sha,
+    tree: { sha: commit_sha === TRUSTED_SHA ? TRUSTED_TREE : RELEASE_TREE },
+  });
+  const deployed = await manual(original, FUTURE.tag);
+  assertRolledBack(deployed, FUTURE);
+
+  assert.match(deployed.receipt, /^[0-9a-f]{64}$/);
+  assert.equal(deployed.receipt, digestOf(receiptOf(FUTURE)));
+  assert.equal(receiptStepName(receiptOf(FUTURE)), `Record verified release ${deployed.receipt}`);
+  const longTag = receiptOf({ ...FUTURE, tag: `v2.1.0-${'a'.repeat(200)}` });
+  assert.ok(receiptStepName(longTag).length < 100);
+  const result = await rollback(makeRollbackState(FUTURE, receiptOf(FUTURE)), FUTURE);
+  assertRolledBack(result, FUTURE);
+  const compare = result.requests.find(
+    (request) => request.endpoint === 'repos.compareCommitsWithBasehead',
+  );
+  assert.equal(compare.params.basehead, `${FUTURE.head}...${TRUSTED_SHA}`);
+
+  const identical = makeRollbackState({ ...FUTURE, head: TRUSTED_SHA }, receiptOf(FUTURE));
+  identical.comparison.status = 'identical';
+  assertRolledBack(await rollback(identical, FUTURE), FUTURE);
+});
+
+test('a receipted rollback of a pinned release can be used again', async () => {
+  const again = { ...V200, run: FUTURE.run, job: FUTURE.job, head: FUTURE.head };
+  assertRolledBack(await rollback(makeRollbackState(again, receiptOf(again)), again), again);
+});
+
+test('a malformed rollback run id never falls back to a normal dispatch', async () => {
+  for (const rollbackRunId of [
+    ' ', '0', '-1', '01', '1.5', '1e3', '0x10', ' 1', '1\n', 'latest', '1;id', '9007199254740993',
+    '9'.repeat(20),
+  ]) {
+    const result = await manual(makeState(), TAG, { rollbackRunId });
+    assertRollbackRejected(result, /not a canonical positive workflow run id/);
+    assert.deepEqual(result.requests, []);
+  }
+});
+
+test('a rollback selection is rejected on the automatic route', async () => {
+  for (const rollbackRunId of [String(V207.run), 'x']) {
+    const result = await automatic(makeRollbackState(V207), {}, { rollbackRunId });
+    assertRollbackRejected(result, /only be requested by a manual dispatch/);
+    assert.deepEqual(result.requests, []);
+  }
+});
+
+for (const [label, overrides, pattern] of [
+  ['another run id', { id: 1 }, /could not be read/],
+  ['another workflow id', { workflow_id: WORKFLOW_ID }, /not a canonical production deployment/],
+  ['another path', { path: '.github/workflows/ci.yml' }, /not a canonical production deployment/],
+  ['a push event', { event: 'push' }, /not a canonical production deployment/],
+  ['a pull request event', { event: 'pull_request' }, /not a canonical production deployment/],
+  ['a feature branch', { head_branch: 'feat/x' }, /not a canonical production deployment/],
+  ['another repository', { repository: { id: 1 } }, /not a canonical production deployment/],
+  ['a fork head', { head_repository: { id: 1 } }, /not a canonical production deployment/],
+  ['no head repository', { head_repository: null }, /not a canonical production deployment/],
+  ['a malformed commit', { head_sha: 'master' }, /malformed commit or attempt/],
+  ['a malformed attempt', { run_attempt: '1' }, /malformed commit or attempt/],
+  ['a run in progress', { status: 'in_progress', conclusion: null }, /did not complete/],
+  ['a failed run', { conclusion: 'failure' }, /did not complete successfully/],
+]) {
+  test(`a rollback rejects prior evidence with ${label}`, async () => {
+    for (const release of [V207, FUTURE]) {
+      const state = makeRollbackState(release, release === FUTURE ? receiptOf(release) : null);
+      Object.assign(state.deployRun, overrides);
+      assertRollbackRejected(await rollback(state, release), pattern);
+    }
+  });
+}
+
+test('a pinned deployment rejects any replaced attempt, event, commit or job', async () => {
+  for (const [target, overrides, pattern] of [
+    ['deployRun', { run_attempt: 2 }, /no longer matches its pinned evidence/],
+    ['deployRun', { event: 'workflow_dispatch' }, /no longer matches its pinned evidence/],
+    ['deployRun', { head_sha: 'a'.repeat(40) }, /no longer matches its pinned evidence/],
+    ['deployJob', { id: 1 }, /not bound to the prior deployment run/],
+  ]) {
+    const state = makeRollbackState(V207);
+    Object.assign(state[target], overrides);
+    assertRollbackRejected(await rollback(state, V207), pattern);
+  }
+});
+
+test('a pinned release rejects a moved tag and a replaced CI run or attempt', async () => {
+  for (const overrides of [
+    { object: 'a'.repeat(40) },
+    { commit: 'a'.repeat(40) },
+    { ci: NEWER_RUN_ID },
+    { ciAttempt: 2 },
+  ]) {
+    const state = makeRollbackState({ ...V207, ...overrides });
+    assertRollbackRejected(await rollback(state, V207), /no longer matches its pinned tag/);
+  }
+});
+
+test('the evidence of another release cannot be replayed', async () => {
+  // A real v2.0.6 deployment without a receipt says nothing about v2.0.7.
+  const borrowed = { ...V207, run: V206.run, job: V206.job, head: V206.head };
+  assertRollbackRejected(
+    await rollback(makeRollbackState(borrowed), borrowed),
+    /exactly one successful 'Record verified release' step/,
+  );
+  for (const overrides of [
+    { tag: 'v2.1.1' },
+    { object: 'a'.repeat(40) },
+    { commit: 'a'.repeat(40) },
+    { ci: 1 },
+    { ciAttempt: 1 },
+  ]) {
+    const state = makeRollbackState(FUTURE, receiptOf({ ...FUTURE, ...overrides }));
+    assertRollbackRejected(
+      await rollback(state, FUTURE),
+      /recorded another tag, commit or CI run/,
+    );
+  }
+});
+
+test('a receipt needs a deployment commit in the trusted master history', async () => {
+  for (const overrides of [
+    { status: 'diverged' },
+    { status: 'behind' },
+    { status: 'identical' },
+    { base_commit: { sha: 'a'.repeat(40) } },
+    { merge_base_commit: { sha: 'a'.repeat(40) } },
+    { merge_base_commit: null },
+  ]) {
+    const state = makeRollbackState(FUTURE, receiptOf(FUTURE));
+    Object.assign(state.comparison, overrides);
+    assertRollbackRejected(await rollback(state, FUTURE), /trusted master history/);
+  }
+});
+
+test('a green prior run needs one bound and successful deploy job', async () => {
+  for (const [mutate, pattern] of [
+    [(job) => [makeJob('Verify release gate', { run_id: job.run_id })], /exactly one 'Deploy OCI VM' job/],
+    [(job) => [job, { ...job, id: 5 }], /exactly one 'Deploy OCI VM' job/],
+    [(job) => [{ ...job, id: null }], /not bound/],
+    [(job) => [{ ...job, run_id: 1 }], /not bound/],
+    [(job) => [{ ...job, run_attempt: 9 }], /not bound/],
+    [(job) => [{ ...job, head_sha: 'a'.repeat(40) }], /not bound/],
+    [(job) => [{ ...job, conclusion: 'skipped', steps: [] }], /did not succeed/],
+    [(job) => [{ ...job, status: 'in_progress' }], /did not succeed/],
+    [(job) => [{ ...job, steps: null }], /exactly one successful/],
+  ]) {
+    for (const release of [V207, FUTURE]) {
+      const state = makeRollbackState(release, release === FUTURE ? receiptOf(release) : null);
+      state.deployJobs = mutate(state.deployJob);
+      assertRollbackRejected(await rollback(state, release), pattern);
+    }
+  }
+});
+
+test('a green prior job needs exactly one success of every evidence step', async () => {
+  for (const name of [...DEPLOY_STEPS, receiptStepName(receiptOf(FUTURE))]) {
+    for (const replacement of [
+      [],
+      [step(name), step(name)],
+      [step(name, { conclusion: 'skipped' })],
+      [step(name, { conclusion: 'failure' })],
+      [step(name, { status: 'in_progress' })],
+    ]) {
+      const state = makeRollbackState(FUTURE, receiptOf(FUTURE));
+      state.deployJob.steps = state.deployJob.steps.flatMap((entry) =>
+        entry.name === name ? replacement : [entry],
+      );
+      assertRollbackRejected(await rollback(state, FUTURE), /exactly one successful/);
+    }
+  }
+  const ambiguous = makeRollbackState(FUTURE, receiptOf(FUTURE));
+  ambiguous.deployJob.steps.push(step(receiptStepName(receiptOf(V207))));
+  assertRollbackRejected(await rollback(ambiguous, FUTURE), /exactly one successful/);
+});
+
+test('a rollback rejects a truncated prior job listing', async () => {
+  const state = makeRollbackState(V207);
+  const listJobs = state.responders['actions.listJobsForWorkflowRunAttempt'];
+  state.responders['actions.listJobsForWorkflowRunAttempt'] = (params) => {
+    const data = listJobs(params);
+    return params.run_id === V207.run ? { ...data, total_count: 2 } : data;
+  };
+  assertRollbackRejected(await rollback(state, V207), /The prior deployment run reports 2 jobs but only 1 were returned/);
+});
+
+test('a rollback rejects a prior run that was rerun while the gate was running', async () => {
+  for (const [overrides, pattern] of [
+    [{ run_attempt: 4 }, /changed while the release gate was running/],
+    [{ run_attempt: 4, status: 'queued', conclusion: null }, /did not complete successfully/],
+  ]) {
+    const state = makeRollbackState(FUTURE, receiptOf(FUTURE));
+    const readRun = state.responders['actions.getWorkflowRun'];
+    let reads = 0;
+    state.responders['actions.getWorkflowRun'] = (params) => {
+      if (params.run_id !== FUTURE.run) return readRun(params);
+      reads += 1;
+      return reads === 1 ? state.deployRun : { ...state.deployRun, ...overrides };
+    };
+    assertRollbackRejected(await rollback(state, FUTURE), pattern);
+  }
+});
+
+test('a tag object replaced during the gate is rejected even for the same commit', async () => {
+  const replaced = 'a'.repeat(40);
+  for (const run of [
+    (state) => rollback(state, V207),
+    (state) => {
+      state.trustedTree = makeTreeEntries();
+      return manual(state);
+    },
+  ]) {
+    const state = makeRollbackState(V207);
+    state.tagObjects[replaced] = { ...state.tagObjects[TAG_OBJECT], sha: replaced };
+    let reads = 0;
+    state.responders['git.getRef'] = () => {
+      reads += 1;
+      return reads === 1 ? state.tagRef : { ref: TAG_REF, object: { type: 'tag', sha: replaced } };
+    };
+    assertRollbackRejected(await run(state), /moved while the release gate was running/);
+  }
+});
+
+test('a tampered receipt digest is rejected', async () => {
+  const good = digestOf(receiptOf(FUTURE));
+  const flipped = good.slice(0, -1) + (good.endsWith('0') ? '1' : '0');
+  for (const recorded of [flipped, good.toUpperCase(), JSON.stringify(receiptOf(FUTURE)), `${good} `]) {
+    const state = makeRollbackState(FUTURE, receiptOf(FUTURE));
+    state.deployJob.steps = [...DEPLOY_STEPS, `Record verified release ${recorded}`].map((name) =>
+      step(name),
+    );
+    assertRollbackRejected(await rollback(state, FUTURE), /recorded another tag, commit or CI run/);
+  }
+});
+
+test('a rollback rejects a shadowing branch and fails closed on lookup errors', async () => {
+  const shadow = makeRollbackState(V207);
+  shadow.branchRef = { ref: `refs/heads/${V207.tag}`, object: { type: 'commit', sha: V207.commit } };
+  assertRollbackRejected(await rollback(shadow, V207), /branch named 'v2\.0\.7' exists/);
+  for (const error of [
+    Object.assign(new Error('boom'), { status: 500 }),
+    Object.assign(new Error('boom'), { status: 403 }),
+    Object.assign(new Error('boom'), { status: '404' }),
+    new Error('network'),
+    null,
+  ]) {
+    const state = makeRollbackState(V207);
+    state.branchError = error;
+    assertRollbackRejected(await rollback(state, V207), /branch namespace for v2\.0\.7 could not be checked/);
+  }
+  // Ordinary routes never query a branch.
+  const normal = await automatic(makeState());
+  assertAccepted(normal);
+  assert.ok(!normal.requests.some((r) => r.params.ref?.startsWith('heads/')));
+});
+
+test('a rollback only runs from refs/heads/master even if the default branch changes', async () => {
+  for (const [ref, defaultBranch] of [
+    ['refs/heads/main', 'main'],
+    ['refs/heads/master', 'main'],
+    ['refs/heads/other', 'master'],
+  ]) {
+    const state = makeRollbackState(V207);
+    state.repository = { ...state.repository, default_branch: defaultBranch };
+    assertRollbackRejected(await rollback(state, V207, { ref }), /refs\/heads\/master|trusted default-branch/);
+  }
+});
+
+test('a failing master history request fails the rollback closed', async () => {
+  const state = makeRollbackState(FUTURE, receiptOf(FUTURE));
+  state.failures['repos.compareCommitsWithBasehead'] = new Error('synthetic API failure');
+  assertRollbackRejected(await rollback(state, FUTURE), /GitHub API request failed/);
 });
 
 // ------------------------------------------------------------ API errors ----
