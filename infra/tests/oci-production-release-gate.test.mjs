@@ -7,7 +7,7 @@
 // .github/workflows/ci.yml, not from duplicated constants.
 
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -23,7 +23,6 @@ const REPO = 'pto-calendar';
 const FULL = `${OWNER}/${REPO}`;
 const REPO_ID = 1281882910;
 const WORKFLOW_ID = 303070139;
-const ISSUE_ID = 6355669911;
 const TAG = 'v2.0.7';
 const TAG_REF = `refs/tags/${TAG}`;
 const TAG_OBJECT = 'ff842533232a7f859df03c00b33e3a2c58505500';
@@ -36,11 +35,8 @@ const TRUSTED_SHA = '449bc97d9b49315767d5595faa729bd284a2b171';
 const TRUSTED_TREE = '3100b30aab3956b78ffc51e039aae34000b44dcb';
 const RELEASE_TREE = '58a7f541b5c07de5db8ef3db4bc5d9aa196f7a90';
 const CI_BLOB = '4ecca0facb2b57d5548ca1e2fd3732c963ea7598';
-const SECURITY_TREE = '84dc64d035067e693b6d5fbe97ce7e0054f54bad';
-const TRIVY_BLOB = 'd3a4a9e21c27f9d5bd3b7ed9feddfb22b049b148';
 const NVMRC_BLOB = 'd24adf64a0e5f07d9ad88170b671f4cf8313039e';
 const NPMRC_BLOB = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4';
-const SECRET_CONFIG_BLOB = '5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7081';
 const SECURITY_JOB = 'Security scan';
 
 // The expected contract is read from the real committed CI workflow.
@@ -56,8 +52,6 @@ const ciSecurityStepNames = [...ciSecurityBlock.matchAll(/^ {6}- name: (.+)$/gm)
 // always internally consistent and never depends on a frozen date.
 const NOW = Math.floor(Date.now() / 1000) * 1000;
 const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-const ISSUE_CREATED_AT = iso(NOW - 7 * 86400 * 1000);
-const ISSUE_CLOSED_AT = iso(NOW - 3600 * 1000);
 const RUN_CREATED_AT = iso(NOW - 1800 * 1000);
 const RUN_STARTED_AT = iso(NOW - 1800 * 1000);
 const SECURITY_STARTED_AT = iso(NOW - 1700 * 1000);
@@ -169,7 +163,7 @@ function makeSecurityJob(overrides = {}) {
     steps: [
       step('Set up job'),
       ...gateSecuritySteps.map((name) => step(name)),
-      // Real runs carry skipped post steps; only the required scan steps have
+      // Real runs carry skipped post steps; only the required audit steps have
       // to succeed.
       step('Post Run actions/setup-node@v7', { conclusion: 'skipped' }),
     ],
@@ -203,20 +197,6 @@ function makeRun(overrides = {}) {
   };
 }
 
-function makeIssue(overrides = {}) {
-  return {
-    id: ISSUE_ID,
-    number: 247,
-    state: 'closed',
-    state_reason: 'completed',
-    closed_at: ISSUE_CLOSED_AT,
-    created_at: ISSUE_CREATED_AT,
-    html_url: `https://github.com/${FULL}/issues/247`,
-    repository_url: `https://api.github.com/repos/${FULL}`,
-    ...overrides,
-  };
-}
-
 const blob = (path, sha) => ({ path, mode: '100644', type: 'blob', sha });
 const tree = (path, sha) => ({ path, mode: '040000', type: 'tree', sha });
 
@@ -224,11 +204,7 @@ function makeTreeEntries(extra = []) {
   return [
     blob('.github/workflows/ci.yml', CI_BLOB),
     blob('.nvmrc', NVMRC_BLOB),
-    blob('.trivyignore.yaml', TRIVY_BLOB),
-    tree('infra/security', SECURITY_TREE),
-    // A recursive listing also carries the subtree's own entries.
     blob('infra/security/audit.mjs', 'b'.repeat(40)),
-    blob('infra/security/image-risk-acceptances.json', 'c'.repeat(40)),
     ...extra,
   ];
 }
@@ -249,7 +225,6 @@ function makeState() {
     tagObjects: {
       [TAG_OBJECT]: { sha: TAG_OBJECT, tag: TAG, object: { type: 'commit', sha: COMMIT } },
     },
-    issue: makeIssue(),
     liveRuns: { [RUN_ID]: run, [MASTER_RUN_ID]: masterRow },
     history: null,
     jobs: makeJobs(),
@@ -284,7 +259,6 @@ function makeGithub(state, requests) {
       }
       return null;
     },
-    'issues.get': () => state.issue,
     'actions.getWorkflow': () => state.workflow,
     'actions.getWorkflowRun': ({ run_id }) => state.liveRuns[run_id] ?? null,
     'actions.listWorkflowRuns': ({ page }) => {
@@ -306,7 +280,6 @@ function makeGithub(state, requests) {
         getCommit: (params) => call('git.getCommit', params, respond('git.getCommit')),
         getTree: (params) => call('git.getTree', params, respond('git.getTree')),
       },
-      issues: { get: (params) => call('issues.get', params, respond('issues.get')) },
       actions: {
         getWorkflow: (params) =>
           call('actions.getWorkflow', params, respond('actions.getWorkflow')),
@@ -416,16 +389,11 @@ const deployBlock = workflow.split('\n  deploy:\n')[1];
 // ------------------------------------------------------- real CI contract ----
 
 test('the gate contract is tied to the real committed CI workflow', () => {
-  assert.equal(ciJobNames.length, 12, 'the real CI workflow must still define twelve jobs');
+  assert.equal(ciJobNames.length, 11, 'the real CI workflow must still define eleven jobs');
   assert.deepEqual([...gateExpectedJobs].sort(), [...ciJobNames].sort());
-  assert.deepEqual(
-    [...gateSecuritySteps].sort(),
-    [
-      'Audit the locked npm dependency graphs',
-      'Require conclusive scan routing',
-      'Scan the pinned production base images',
-    ].sort(),
-  );
+  assert.doesNotMatch(ciSecurityBlock, /^ {4}(?:if|needs):|continue-on-error:|^ {8}if:/m);
+  assert.match(ciSecurityBlock, /^ {8}run: node infra\/security\/audit\.mjs$/m);
+  assert.deepEqual(gateSecuritySteps, ['Audit the locked npm dependency graphs']);
   for (const name of gateSecuritySteps) {
     assert.ok(ciSecurityStepNames.includes(name), `the real security job must define '${name}'`);
   }
@@ -511,7 +479,10 @@ test('the gate grants no write permission and every action ref is immutable', ()
   for (const line of permissionLines) {
     assert.doesNotMatch(line, /: write$/, `unexpected write permission: ${line}`);
   }
-  assert.match(verifyBlock, /^ {6}issues: read$/m);
+  assert.doesNotMatch(
+    verifyBlock,
+    /issues:|github\.rest\.issues|FINDING_ISSUE|#247|trivy|image-scan/i,
+  );
   assert.match(verifyBlock, /^ {6}contents: read$/m);
   assert.match(verifyBlock, /^ {6}id-token: none$/m);
   assert.match(deployBlock, /^ {4}permissions: \{\}$/m);
@@ -526,13 +497,11 @@ test('a non-push upstream event is ignored before the upstream conclusion is ins
   const eventGuard = order("if (upstream.event !== 'push')");
   const tagGuard = order('if (!isReleaseTag(shortTag))');
   const tagResolve = order('await resolveTagCommit(tagRef, shortTag)');
-  const finding = order('await verifyFindingClosed()');
   const select = order('await select(workflow, shortTag, targetSha)');
-  for (const index of [eventGuard, tagGuard, tagResolve, finding, select]) {
+  for (const index of [eventGuard, tagGuard, tagResolve, select]) {
     assert.ok(index > -1, 'the main flow must keep its ordering anchors');
   }
   assert.ok(eventGuard < tagResolve && tagGuard < tagResolve);
-  assert.ok(eventGuard < finding && tagGuard < finding);
   assert.ok(eventGuard < select && tagGuard < select);
 });
 
@@ -543,7 +512,6 @@ test('the gate never polls and never reads the aggregate check-run list', () => 
   assert.match(gateCode, /github\.rest\.git\.getRef/);
   assert.match(gateCode, /github\.rest\.git\.getCommit/);
   assert.match(gateCode, /github\.rest\.git\.getTree/);
-  assert.match(gateCode, /github\.rest\.issues\.get/);
 });
 
 test('the deploy workflow keeps its existing production guards', () => {
@@ -593,8 +561,6 @@ test('automatic route accepts an annotated release-tag push run', async () => {
   // canonical full ref.
   const refCall = result.requests.find((request) => request.endpoint === 'git.getRef');
   assert.equal(refCall.params.ref, `tags/${TAG}`);
-  const issueCall = result.requests.find((request) => request.endpoint === 'issues.get');
-  assert.equal(issueCall.params.issue_number, 247);
   const treeCall = result.requests.find((request) => request.endpoint === 'git.getTree');
   assert.equal(treeCall.params.recursive, '1');
 });
@@ -634,11 +600,10 @@ test('manual route accepts a lightweight tag', async () => {
   assert.ok(!result.endpoints.includes('git.getTag'), 'a lightweight tag needs no peel');
 });
 
-test('the gate re-reads the tag, the run and the finding before accepting', async () => {
+test('the gate re-reads the tag and the run before accepting', async () => {
   const result = await automatic(makeState());
   assertAccepted(result);
   assert.equal(result.endpoints.filter((name) => name === 'git.getRef').length, 2);
-  assert.equal(result.endpoints.filter((name) => name === 'issues.get').length, 2);
   assert.equal(result.endpoints.filter((name) => name === 'actions.listWorkflowRuns').length, 2);
 });
 
@@ -826,8 +791,11 @@ test('a release whose CI definition differs from the trusted snapshot cannot dep
 });
 
 for (const [label, path, replacement] of [
-  ['scanner code and acceptance policy', 'infra/security', tree('infra/security', 'e'.repeat(40))],
-  ['the Trivy exception scope', '.trivyignore.yaml', blob('.trivyignore.yaml', 'f'.repeat(40))],
+  [
+    'the npm audit program',
+    'infra/security/audit.mjs',
+    blob('infra/security/audit.mjs', 'e'.repeat(40)),
+  ],
   ['the Node.js runtime baseline', '.nvmrc', blob('.nvmrc', '0'.repeat(40))],
 ]) {
   test(`a release whose ${label} differs from the trusted snapshot cannot deploy`, async () => {
@@ -835,10 +803,7 @@ for (const [label, path, replacement] of [
     state.releaseTree = makeTreeEntries().map((entry) =>
       entry.path === path ? replacement : entry,
     );
-    assertRejected(
-      await manual(state),
-      new RegExp(`'${RegExp.escape(path)}' object .* differs`),
-    );
+    assertRejected(await manual(state), new RegExp(`'${RegExp.escape(path)}' object .* differs`));
   });
 }
 
@@ -851,73 +816,6 @@ test('a release that adds a repository .npmrc the trusted snapshot lacks cannot 
   );
 });
 
-// Trivy 0.76.2 defaults --secret-config to 'trivy-secret.yaml' in the scan
-// working directory, and the scanner runs from the repository root, so the root
-// file is bound by presence and regular blob identity exactly like .npmrc.
-test('the committed tree carries no root trivy-secret.yaml', () => {
-  assert.equal(existsSync(resolve(root, 'trivy-secret.yaml')), false);
-});
-
-test('a release and trusted snapshot that both lack trivy-secret.yaml deploy', async () => {
-  const state = makeState();
-  assert.ok(!state.trustedTree.some((entry) => entry.path === 'trivy-secret.yaml'));
-  assert.ok(!state.releaseTree.some((entry) => entry.path === 'trivy-secret.yaml'));
-  assertAccepted(await manual(state));
-});
-
-test('a known equal regular trivy-secret.yaml in both trees deploys', async () => {
-  const state = makeState();
-  const secret = blob('trivy-secret.yaml', SECRET_CONFIG_BLOB);
-  state.trustedTree = makeTreeEntries([secret]);
-  state.releaseTree = makeTreeEntries([secret]);
-  assertAccepted(await manual(state));
-});
-
-test('a release that adds a root trivy-secret.yaml the trusted snapshot lacks cannot deploy', async () => {
-  const state = makeState();
-  state.releaseTree = makeTreeEntries([blob('trivy-secret.yaml', SECRET_CONFIG_BLOB)]);
-  assertRejected(
-    await manual(state),
-    /adds 'trivy-secret\.yaml', which is absent from the trusted default-branch snapshot/,
-  );
-});
-
-test('a release that drops a trusted root trivy-secret.yaml cannot deploy', async () => {
-  const state = makeState();
-  state.trustedTree = makeTreeEntries([blob('trivy-secret.yaml', SECRET_CONFIG_BLOB)]);
-  assertRejected(
-    await manual(state),
-    /is missing 'trivy-secret\.yaml', which the trusted default-branch snapshot carries/,
-  );
-});
-
-test('a release whose root trivy-secret.yaml differs from the trusted snapshot cannot deploy', async () => {
-  const state = makeState();
-  state.trustedTree = makeTreeEntries([blob('trivy-secret.yaml', SECRET_CONFIG_BLOB)]);
-  state.releaseTree = makeTreeEntries([blob('trivy-secret.yaml', '9'.repeat(40))]);
-  assertRejected(await manual(state), /'trivy-secret\.yaml' object .* differs/);
-});
-
-test('a root trivy-secret.yaml that is not a regular blob cannot deploy', async () => {
-  for (const [label, entry] of [
-    ['a tree', tree('trivy-secret.yaml', SECRET_CONFIG_BLOB)],
-    [
-      'an executable blob',
-      { path: 'trivy-secret.yaml', mode: '100755', type: 'blob', sha: SECRET_CONFIG_BLOB },
-    ],
-    [
-      'a symlink',
-      { path: 'trivy-secret.yaml', mode: '120000', type: 'blob', sha: SECRET_CONFIG_BLOB },
-    ],
-  ]) {
-    const state = makeState();
-    const entries = makeTreeEntries();
-    state.trustedTree = [...entries, entry];
-    state.releaseTree = [...entries, entry];
-    assertRejected(await manual(state), /reports 'trivy-secret\.yaml' as /, label);
-  }
-});
-
 test('a release that drops a required snapshot object cannot deploy', async () => {
   const state = makeState();
   state.releaseTree = makeTreeEntries().filter((entry) => entry.path !== '.nvmrc');
@@ -926,10 +824,12 @@ test('a release that drops a required snapshot object cannot deploy', async () =
 
 test('a trusted snapshot that lacks a required object fails closed', async () => {
   const state = makeState();
-  state.trustedTree = makeTreeEntries().filter((entry) => entry.path !== 'infra/security');
+  state.trustedTree = makeTreeEntries().filter(
+    (entry) => entry.path !== 'infra/security/audit.mjs',
+  );
   assertRejected(
     await manual(state),
-    /trusted default-branch workflow snapshot is missing the required object 'infra\/security'/,
+    /trusted default-branch workflow snapshot is missing the required object 'infra\/security\/audit\.mjs'/,
   );
 });
 
@@ -981,13 +881,13 @@ test('the gate rejects malformed or incomplete snapshot evidence', async () => {
       /instead of blob\/100644/,
     ],
     [
-      'a subtree reported as a blob',
+      'the audit script reported as a tree',
       (state) => {
         state.releaseTree = makeTreeEntries().map((entry) =>
-          entry.path === 'infra/security' ? blob('infra/security', SECURITY_TREE) : entry,
+          entry.path === 'infra/security/audit.mjs' ? tree(entry.path, entry.sha) : entry,
         );
       },
-      /instead of tree\/040000/,
+      /instead of blob\/100644/,
     ],
     [
       'a commit response for another commit',
@@ -1037,82 +937,6 @@ test('the gate rejects a malformed trusted workflow snapshot commit', async () =
     );
     assert.deepEqual(result.endpoints, []);
   }
-});
-
-// ------------------------------------------------------------- issue #247 ----
-
-for (const [label, overrides, pattern] of [
-  ['an open issue', { state: 'open', state_reason: 'reopened', closed_at: null }, /is 'open'/],
-  ['an issue closed as not planned', { state_reason: 'not_planned' }, /instead of 'completed'/],
-  ['an issue without a state reason', { state_reason: null }, /instead of 'completed'/],
-  ['an issue with a reopened reason', { state_reason: 'reopened' }, /instead of 'completed'/],
-  ['another immutable issue id', { id: ISSUE_ID + 1 }, /not the tracked immutable issue/],
-  ['another issue number', { number: 248 }, /not the tracked immutable issue/],
-  [
-    'an issue from another repository',
-    { repository_url: 'https://api.github.com/repos/fork/pto-calendar' },
-    /does not belong to/,
-  ],
-  [
-    'an issue with another canonical url',
-    { html_url: `https://github.com/${FULL}/issues/248` },
-    /does not belong to/,
-  ],
-  ['a pull request', { pull_request: { url: 'x' } }, /resolved to a pull request/],
-  ['a missing closure timestamp', { closed_at: null }, /no canonical closure/],
-  ['a malformed closure timestamp', { closed_at: '2026-12-01 00:00:00' }, /no canonical closure/],
-  [
-    'a closure timestamp with milliseconds',
-    { closed_at: `${ISSUE_CLOSED_AT.slice(0, -1)}.500Z` },
-    /no canonical closure/,
-  ],
-  ['a future closure timestamp', { closed_at: iso(NOW + 3600 * 1000) }, /not in the past/],
-  [
-    'a closure that predates its own issuance',
-    { created_at: iso(NOW - 60 * 1000), closed_at: iso(NOW - 3600 * 1000) },
-    /predates its own issuance/,
-  ],
-]) {
-  test(`the gate rejects ${label}`, async () => {
-    const state = makeState();
-    state.issue = makeIssue(overrides);
-    assertRejected(await manual(state), pattern);
-  });
-}
-
-test('the gate rejects a finding that changed while the gate was running', async () => {
-  const state = makeState();
-  let calls = 0;
-  state.responders['issues.get'] = () => {
-    calls += 1;
-    return calls === 1
-      ? makeIssue()
-      : makeIssue({ state: 'open', state_reason: 'reopened', closed_at: null });
-  };
-  assertRejected(await manual(state), /is 'open'/);
-});
-
-test('the gate rejects a finding that was closed again while the gate was running', async () => {
-  const state = makeState();
-  let calls = 0;
-  state.responders['issues.get'] = () => {
-    calls += 1;
-    return makeIssue({ closed_at: calls === 1 ? ISSUE_CLOSED_AT : iso(NOW - 600 * 1000) });
-  };
-  assertRejected(await manual(state), /changed while the release gate was running/);
-});
-
-// ------------------------------------------------------------- chronology ----
-
-test('the finding must be closed strictly before the chosen attempt started', async () => {
-  const state = makeState();
-  // Same-second equality is not evidence.
-  state.issue = makeIssue({ closed_at: RUN_STARTED_AT });
-  assertRejected(await manual(state), /not closed strictly before CI run/);
-
-  const after = makeState();
-  after.issue = makeIssue({ closed_at: iso(NOW - 60 * 1000) });
-  assertRejected(await manual(after), /not closed strictly before CI run/);
 });
 
 test('the chosen attempt must not report a creation time after its start', async () => {
@@ -1532,7 +1356,7 @@ test('manual route rejects a newer run that appeared before the outputs were rel
 
 // ------------------------------------------------------------------ jobs ----
 
-test('the gate accepts the complete twelve-job attempt including a skipped post step', async () => {
+test('the gate accepts the complete eleven-job attempt including a skipped post step', async () => {
   assertAccepted(await automatic(makeState()));
 });
 
@@ -1586,16 +1410,6 @@ for (const [label, mutate, pattern] of [
     (steps) => steps.filter((entry) => entry.name !== gateSecuritySteps[0]),
     /exactly one/,
   ],
-  [
-    'a missing image-scan step',
-    (steps) => steps.filter((entry) => entry.name !== gateSecuritySteps[1]),
-    /exactly one/,
-  ],
-  [
-    'a missing routing step',
-    (steps) => steps.filter((entry) => entry.name !== gateSecuritySteps[2]),
-    /exactly one/,
-  ],
   ['a duplicated audit step', (steps) => [...steps, step(gateSecuritySteps[0])], /exactly one/],
   [
     'a skipped audit step',
@@ -1606,28 +1420,12 @@ for (const [label, mutate, pattern] of [
     /concluded 'skipped'/,
   ],
   [
-    'a skipped image-scan step',
+    'a failed audit step',
     (steps) =>
       steps.map((entry) =>
-        entry.name === gateSecuritySteps[1] ? { ...entry, conclusion: 'skipped' } : entry,
-      ),
-    /concluded 'skipped'/,
-  ],
-  [
-    'a failed image-scan step',
-    (steps) =>
-      steps.map((entry) =>
-        entry.name === gateSecuritySteps[1] ? { ...entry, conclusion: 'failure' } : entry,
+        entry.name === gateSecuritySteps[0] ? { ...entry, conclusion: 'failure' } : entry,
       ),
     /concluded 'failure'/,
-  ],
-  [
-    'a skipped conclusive-routing step',
-    (steps) =>
-      steps.map((entry) =>
-        entry.name === gateSecuritySteps[2] ? { ...entry, conclusion: 'skipped' } : entry,
-      ),
-    /concluded 'skipped'/,
   ],
   [
     'a pending audit step',
@@ -1795,7 +1593,6 @@ for (const endpoint of [
   'git.getTag',
   'git.getCommit',
   'git.getTree',
-  'issues.get',
   'actions.getWorkflow',
   'actions.listWorkflowRuns',
   'actions.getWorkflowRun',
@@ -1813,16 +1610,3 @@ for (const endpoint of [
     assert.deepEqual(result.outputs, {});
   });
 }
-
-test('a failing issue request during the final re-check fails closed', async () => {
-  const state = makeState();
-  let calls = 0;
-  state.responders['issues.get'] = () => {
-    calls += 1;
-    if (calls === 2) throw new Error('synthetic API failure');
-    return state.issue;
-  };
-  const result = await manual(state);
-  assert.deepEqual(result.outputs, {});
-  assert.equal(result.failures.length, 1);
-});

@@ -3,7 +3,9 @@
 Build/test source for a native-architecture PostgreSQL 16 Alpine image. This
 directory deliberately performs **no publishing, registry login/push,
 deployment, compose/policy edit, scanner-threshold change, or workflow edit**.
-The CI publisher owns upload and must keep deployment **OFF**.
+The manual publisher owns upload. Production uses the Docker Official
+PostgreSQL 16 index in `docker-compose.prod.yml` (#400). Keep this recipe
+as a fallback and keep deployment **OFF**.
 
 The image is built from the exact Docker Official multi-arch index:
 

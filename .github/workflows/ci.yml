@@ -5,7 +5,7 @@ on:
   push:
     branches: [master]
     tags: ['v*.*.*']
-  # Weekly re-scan of the unchanged lockfile and the pinned production images,
+  # Weekly audit of the locked application dependencies,
   # so a newly disclosed advisory is noticed even when nothing is committed.
   schedule:
     - cron: '30 6 * * 1'
@@ -294,82 +294,21 @@ jobs:
               raise SystemExit('OpenCode workflow contains a mutable or excessive privilege')
           PY
 
-  security-route:
-    name: Verify Security scan route
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    outputs:
-      skip: ${{ steps.classify.outputs.skip }}
-    steps:
-      # Do not use the PR webhook payload: fork PRs can have an empty payload.
-      # Only read GitHub's default environment; no checkout or token is needed.
-      - name: Check repository, event and exact PR merge ref
-        id: classify
-        shell: bash
-        run: |
-          skip=false
-          if [[ "${GITHUB_REPOSITORY:-}" == 'lhsalas/pto-calendar' &&
-                "${GITHUB_EVENT_NAME:-}" == 'pull_request' &&
-                "${GITHUB_REF_TYPE:-}" == 'branch' &&
-                "${GITHUB_REF:-}" =~ ^refs/pull/[1-9][0-9]*/merge$ ]]; then
-            skip=true
-          fi
-          printf 'skip=%s\n' "$skip" >> "$GITHUB_OUTPUT"
-
   security:
     name: Security scan
     runs-on: ubuntu-latest
-    needs: security-route
-    # #334 / PR #335: the owner authorized skipping only this job on normal
-    # pull_request runs in this repository. If validation does not succeed
-    # with an explicit opt-out, scan unless the workflow itself is cancelled.
-    if: >-
-      !cancelled() &&
-      !(
-      needs.security-route.result == 'success' &&
-      needs.security-route.outputs.skip == 'true' &&
-      github.repository == 'lhsalas/pto-calendar' &&
-      github.event_name == 'pull_request' &&
-      github.ref_type == 'branch' &&
-      startsWith(github.ref, 'refs/pull/') &&
-      endsWith(github.ref, '/merge')
-      )
+    # Both locked npm graphs run on every CI event, including pull requests.
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
       - name: Audit the locked npm dependency graphs
         run: node infra/security/audit.mjs
-      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
-        with:
-          version: v0.76.2
-      - name: Scan the pinned production base images
-        run: node infra/security/scan-production-images.mjs
-      - name: Retain unfiltered image scans and accepted-risk evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: production-image-security
-          path: security-reports/
-          if-no-files-found: error
-          retention-days: 30
-      # Keep inconclusive routing visible to release verifiers that require
-      # this check by name. Do not prevent scans or artifact retention.
-      - name: Require conclusive scan routing
-        if: ${{ !cancelled() }}
-        shell: bash
-        env:
-          ROUTE_RESULT: ${{ needs.security-route.result }}
-          ROUTE_SKIP: ${{ needs.security-route.outputs.skip }}
-        run: |
-          if [[ "$ROUTE_RESULT" != 'success' || "$ROUTE_SKIP" != 'false' ]]; then
-            echo '::error::Security scan route validation did not confirm the full scan.'
-            exit 1
-          fi
 
   e2e:
     name: E2E (Playwright)

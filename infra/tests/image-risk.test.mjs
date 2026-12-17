@@ -26,41 +26,10 @@ import {
 import { productionImages } from '../security/production-images.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const ciWorkflow = resolve(root, '.github/workflows/ci.yml');
-const routeStatusHeading = '\n      - name: Require conclusive scan routing\n';
-const normalizeExpression = (value) => value.replace(/\s+/g, ' ').trim();
-// #334: pin the full exception expression. No other route or environment
-// toggle can opt out; both ref checks prevent a tag from matching the PR route.
-const PR_ONLY_GUARD = `
-  !cancelled() &&
-  !(
-  needs.security-route.result == 'success' &&
-  needs.security-route.outputs.skip == 'true' &&
-  github.repository == 'lhsalas/pto-calendar' &&
-  github.event_name == 'pull_request' &&
-  github.ref_type == 'branch' &&
-  startsWith(github.ref, 'refs/pull/') &&
-  endsWith(github.ref, '/merge')
-  )
-`;
 const committed = JSON.parse(
   readFileSync(resolve(root, 'infra/security/image-risk-acceptances.json'), 'utf8'),
 );
 
-function prOnlyGuard(ci = readFileSync(ciWorkflow, 'utf8')) {
-  const security = ci.split('\n  security:\n')[1].split('\n  e2e:\n')[0];
-  const jobLevelGuards = security.match(/^ {4}if\s*:/gm) ?? [];
-  assert.equal(
-    jobLevelGuards.length,
-    1,
-    'the security job may carry only the PR-only waiver guard',
-  );
-  const block = /^ {4}if:\s*>-\n((?: {6,}.*\n)+)/m.exec(security)?.[1];
-  assert.ok(block, 'the security job must carry the exact PR-only waiver guard');
-  const guard = normalizeExpression(block);
-  assert.equal(guard, normalizeExpression(PR_ONLY_GUARD));
-  return guard;
-}
 const image = `fixture:1@sha256:${'a'.repeat(64)}`;
 const otherImage = `other:1@sha256:${'b'.repeat(64)}`;
 const legacySource = '/fixture/.trivyignore.yaml';
@@ -89,6 +58,7 @@ const entry = {
   ],
 };
 const policy = { ...committed, images: [entry] };
+delete policy.mode; // Historical acceptance fixtures only.
 const metadata = (reference) => ({
   RepoDigests: [reference.replace(/:[^:@/]+@/, '@')],
   Reference: reference.replace(/:[^:@/]+@/, '@'),
@@ -170,7 +140,7 @@ const libxml2Finding = {
 // The old #294 policy is test-only. Keep exercising exact-match behavior
 // after removing the retired digest's exception from the committed policy.
 const historicalPostgresPolicy = {
-  ...committed,
+  ...policy,
   images: [
     {
       image: postgresImage,
@@ -232,374 +202,6 @@ test('committed policy covers exactly the current pinned production inventory', 
     .update(readFileSync(resolve(root, '.trivyignore.yaml')))
     .digest('hex');
   assert.equal(committed.legacyIgnoreSha256, hash, 'legacy scope/expiry must not change silently');
-});
-
-test('all eleven original CI jobs and the full scanning procedure remain', () => {
-  const ci = readFileSync(resolve(root, '.github/workflows/ci.yml'), 'utf8');
-  for (const job of [
-    'lint',
-    'typecheck',
-    'test-backend-unit',
-    'test-backend-integration',
-    'test-frontend',
-    'build',
-    'deployment-config',
-    'security-route',
-    'security',
-    'e2e',
-    'docker-smoke',
-    'coverage-gate',
-  ]) {
-    assert.ok(ci.includes(`\n  ${job}:\n`), `missing required job: ${job}`);
-  }
-  const security = ci.split('\n  security:\n')[1].split('\n  e2e:\n')[0];
-  const [scan, routeStatus, ...extra] = security.split(routeStatusHeading);
-  assert.ok(routeStatus && !extra.length, 'one route status step must follow the full scan');
-  assert.doesNotMatch(routeStatus, /^ {6}- /m, 'route status must be the last step');
-  assert.doesNotMatch(security, /continue-on-error|contents: write|security-events: write/);
-  assert.match(security, /contents: read/);
-  assert.match(scan, /run: node infra\/security\/audit\.mjs/);
-  assert.match(scan, /version: v0\.76\.2/);
-  assert.match(scan, /run: node infra\/security\/scan-production-images\.mjs/);
-  assert.match(scan, /if: always\(\)/);
-  assert.match(scan, /if-no-files-found: error/);
-  assert.match(scan, /retention-days: 30/);
-  assert.match(security, /^ {4}permissions:\n {6}contents: read$/m);
-  assert.equal(
-    (scan.match(/^ {6}- /gm) ?? []).length,
-    6,
-    'all six original scanner steps must precede the routing result',
-  );
-  assert.deepEqual(security.match(/^ {4}needs:.*$/gm), ['    needs: security-route']);
-  assert.doesNotMatch(security, /^ {4}(?:outputs|env|continue-on-error)\s*:/m);
-  assert.doesNotMatch(security, /waive_security_scan|PTO_SOURCE_DELIVERY|source-scan-waiver/i);
-  assert.match(ci, /^on:\n  pull_request:\n/m);
-  assert.match(ci, /^  push:\n    branches: \[master\]\n    tags: \['v\*\.\*\.\*'\]$/m);
-  assert.match(ci, /^  schedule:\n    - cron: '30 6 \* \* 1'$/m);
-  assert.doesNotMatch(prOnlyGuard(ci), /steps\.|secrets\.|env\.|vars\./);
-});
-
-test('tag refs always run the whole Security scan, including malformed tag metadata', () => {
-  // A tag ref or tag ref type individually fails the negated conjunction.
-  const guard = prOnlyGuard();
-  assert.match(guard, /github\.ref_type == 'branch'/);
-  assert.match(guard, /startsWith\(github\.ref, 'refs\/pull\/'\)/);
-  assert.doesNotMatch(guard, /\|\||refs\/tags\//);
-});
-
-test('every push, schedule, and future non-PR event still scans', () => {
-  const guard = prOnlyGuard();
-  assert.deepEqual(
-    [...guard.matchAll(/github\.event_name == '([a-z_]+)'/g)].map((match) => match[1]),
-    ['pull_request'],
-  );
-  assert.doesNotMatch(guard, /refs\/heads\/|pull_request_target|\|\|/);
-});
-
-test('the PR waiver is canonical-repository only and does not depend on the PR payload', () => {
-  const guard = prOnlyGuard();
-  assert.match(guard, /github\.repository == 'lhsalas\/pto-calendar' && /);
-  // It must also work with an empty payload for a PR from a fork to this repo.
-  assert.doesNotMatch(guard, /github\.event\.|github\.(?:head|base)_ref/);
-});
-
-test('failed, skipped or empty route validation cannot opt out of the scan', () => {
-  assert.match(
-    prOnlyGuard(),
-    /^!cancelled\(\) && !\( needs\.security-route\.result == 'success' && needs\.security-route\.outputs\.skip == 'true' && /,
-  );
-});
-
-test('a route failure still fails the named Security scan after successful scanners', async () => {
-  const ci = readFileSync(ciWorkflow, 'utf8');
-  const security = ci.split('\n  security:\n')[1].split('\n  e2e:\n')[0];
-  const status = security.split(routeStatusHeading)[1];
-  assert.match(status, /^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
-  assert.match(status, /^ {10}ROUTE_RESULT: \$\{\{ needs\.security-route\.result \}\}$/m);
-  assert.match(status, /^ {10}ROUTE_SKIP: \$\{\{ needs\.security-route\.outputs\.skip \}\}$/m);
-  const script = /^ {8}run: \|\n((?: {10}.*\n)+)/m.exec(status)?.[1];
-  assert.ok(script, 'missing route result shell step');
-
-  const runStatus = (routeResult, skip) => {
-    const result = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', script], {
-      env: { PATH: '/usr/bin:/bin', ROUTE_RESULT: routeResult, ROUTE_SKIP: skip },
-      encoding: 'utf8',
-    });
-    assert.ifError(result.error);
-    assert.equal(result.signal, null);
-    return result.status;
-  };
-
-  assert.equal(runStatus('success', 'false'), 0);
-  for (const [result, skip] of [
-    ['failure', 'false'],
-    ['skipped', ''],
-    ['cancelled', 'false'],
-    ['', 'false'],
-    ['success', ''],
-    ['success', 'true'],
-  ]) {
-    assert.equal(runStatus(result, skip), 1, `${result}/${skip}`);
-  }
-
-  // Exercise the real replacement verifier (the #308 production release gate),
-  // never a live API or a deployment. Every job other than the route-dependent
-  // Security scan passes, and the run itself is reported as successful, so the
-  // rejection can only come from the named Security scan job.
-  const deploy = readFileSync(resolve(root, '.github/workflows/deploy-oci.yml'), 'utf8');
-  const gateStep = deploy.split('\n      - name: Verify CI succeeded for this commit\n')[1];
-  assert.ok(gateStep, 'the production release gate step must exist');
-  const gateBlock = gateStep.split('\n          script: |\n')[1];
-  assert.ok(gateBlock, 'the production release gate must be an inline script');
-  const gateLines = [];
-  for (const line of gateBlock.split('\n')) {
-    if (/^ {6}- (?:name|uses|run|if|env|id|with)\b/.test(line)) break;
-    if (/^ {2}[A-Za-z0-9_-]+:\s*$/.test(line)) break;
-    gateLines.push(line);
-  }
-  const code = gateLines.join('\n');
-  const jobList = /const EXPECTED_JOBS = \[([\s\S]*?)\];/.exec(code)?.[1];
-  assert.ok(jobList);
-  const originals = [...jobList.matchAll(/'([^']+)'/g)].map((match) => match[1]);
-  assert.ok(originals.includes('Security scan'));
-  const stepList = /const REQUIRED_SECURITY_STEPS = \[([\s\S]*?)\];/.exec(code)?.[1];
-  assert.ok(stepList);
-  const requiredSteps = [...stepList.matchAll(/'([^']+)'/g)].map((match) => match[1]);
-  assert.ok(requiredSteps.includes('Require conclusive scan routing'));
-  const TAG = 'v2.0.7';
-  const sha = 'a'.repeat(40);
-  const runId = 1;
-  const trustedSha = 'b'.repeat(40);
-  const trustedTree = 'c'.repeat(40);
-  const releaseTree = 'd'.repeat(40);
-  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-  const verify = new AsyncFunction('github', 'context', 'core', 'process', code);
-  const snapshotEntry = (path, mode, type, entrySha) => ({ path, mode, type, sha: entrySha });
-  const treeEntries = [
-    snapshotEntry('.github/workflows/ci.yml', '100644', 'blob', 'e'.repeat(40)),
-    snapshotEntry('.nvmrc', '100644', 'blob', 'f'.repeat(40)),
-    snapshotEntry('.trivyignore.yaml', '100644', 'blob', '0'.repeat(40)),
-    snapshotEntry('infra/security', '040000', 'tree', '1'.repeat(40)),
-  ];
-  const verifyRelease = async (routeResult) => {
-    const scanResult = runStatus(routeResult, 'false') === 0 ? 'success' : 'failure';
-    const jobs = originals.map((name) => ({
-      name,
-      status: 'completed',
-      conclusion: name === 'Security scan' ? scanResult : 'success',
-      run_id: runId,
-      run_attempt: 1,
-      head_sha: sha,
-      started_at: '2026-01-02T00:05:00Z',
-      steps:
-        name === 'Security scan'
-          ? requiredSteps.map((stepName) => ({
-              name: stepName,
-              status: 'completed',
-              conclusion: 'success',
-            }))
-          : [{ name: 'Set up job', status: 'completed', conclusion: 'success' }],
-    }));
-    const run = {
-      id: runId,
-      workflow_id: 303070139,
-      name: 'CI',
-      path: '.github/workflows/ci.yml',
-      event: 'push',
-      head_branch: TAG,
-      head_sha: sha,
-      run_attempt: 1,
-      run_number: 299,
-      status: 'completed',
-      conclusion: 'success',
-      repository: { id: 1281882910 },
-      head_repository: { id: 1281882910 },
-      created_at: '2026-01-02T00:00:00Z',
-      run_started_at: '2026-01-02T00:00:00Z',
-    };
-    let passed = false;
-    let failure;
-    await verify(
-      {
-        rest: {
-          repos: {
-            get: async () => ({
-              data: {
-                id: 1281882910,
-                full_name: 'lhsalas/pto-calendar',
-                default_branch: 'master',
-              },
-            }),
-          },
-          git: {
-            getRef: async ({ ref }) => {
-              // The Git API takes the short form and answers with the
-              // canonical full ref.
-              assert.equal(ref, `tags/${TAG}`);
-              return { data: { ref: `refs/tags/${TAG}`, object: { type: 'commit', sha } } };
-            },
-            getTag: async () => assert.fail('the fixture uses a lightweight tag'),
-            getCommit: async ({ commit_sha }) => {
-              assert.ok(commit_sha === trustedSha || commit_sha === sha, commit_sha);
-              return {
-                data: {
-                  sha: commit_sha,
-                  tree: { sha: commit_sha === trustedSha ? trustedTree : releaseTree },
-                },
-              };
-            },
-            getTree: async ({ tree_sha, recursive }) => {
-              assert.equal(recursive, '1');
-              assert.ok(tree_sha === trustedTree || tree_sha === releaseTree, tree_sha);
-              return { data: { sha: tree_sha, truncated: false, tree: treeEntries } };
-            },
-          },
-          issues: {
-            get: async ({ issue_number }) => {
-              assert.equal(issue_number, 247);
-              return {
-                data: {
-                  id: 6355669911,
-                  number: 247,
-                  state: 'closed',
-                  state_reason: 'completed',
-                  // Closed strictly before the chosen attempt started.
-                  closed_at: '2026-01-01T00:00:00Z',
-                  created_at: '2025-12-01T00:00:00Z',
-                  html_url: 'https://github.com/lhsalas/pto-calendar/issues/247',
-                  repository_url: 'https://api.github.com/repos/lhsalas/pto-calendar',
-                },
-              };
-            },
-          },
-          actions: {
-            getWorkflow: async () => ({
-              data: {
-                id: 303070139,
-                name: 'CI',
-                path: '.github/workflows/ci.yml',
-                state: 'active',
-              },
-            }),
-            getWorkflowRun: async ({ run_id }) => {
-              assert.equal(run_id, runId);
-              return { data: run };
-            },
-            listWorkflowRuns: async ({ head_sha, event }) => {
-              assert.equal(head_sha, sha);
-              assert.equal(event, 'push');
-              return { data: { total_count: 1, workflow_runs: [run] } };
-            },
-            listJobsForWorkflowRunAttempt: async ({ run_id, attempt_number }) => {
-              assert.equal(run_id, runId);
-              assert.equal(attempt_number, 1);
-              return { data: { total_count: jobs.length, jobs } };
-            },
-          },
-        },
-      },
-      {
-        repo: { owner: 'lhsalas', repo: 'pto-calendar' },
-        eventName: 'workflow_run',
-        ref: 'refs/heads/master',
-        payload: {
-          workflow_run: {
-            id: runId,
-            run_attempt: 1,
-            event: 'push',
-            head_branch: TAG,
-            head_sha: sha,
-          },
-        },
-      },
-      {
-        info: () => {},
-        notice: () => assert.fail('the complete fixture must not be ignored'),
-        setFailed: (message) => {
-          failure = message;
-        },
-        setOutput: (key, value) => {
-          if (key === 'accepted' && value === 'true') passed = true;
-        },
-      },
-      { env: { DEPLOY_RUN_ATTEMPT: '1', DEPLOY_WORKFLOW_SHA: trustedSha } },
-    );
-    return { passed, failure };
-  };
-  assert.deepEqual(await verifyRelease('success'), { passed: true, failure: undefined });
-  const failedRoute = await verifyRelease('failure');
-  assert.equal(failedRoute.passed, false);
-  assert.match(failedRoute.failure, /Security scan.*concluded 'failure'/);
-});
-
-test('the permissionless route step recognizes only exact numeric PR merge refs', (t) => {
-  const ci = readFileSync(ciWorkflow, 'utf8');
-  const route = ci.split('\n  security-route:\n')[1].split('\n  security:\n')[0];
-  assert.match(route, /^ {4}permissions: \{\}$/m);
-  assert.match(route, /^ {4}outputs:\n {6}skip: \$\{\{ steps\.classify\.outputs\.skip \}\}$/m);
-  assert.doesNotMatch(route, /uses:|github\.event\.|GH_TOKEN|GITHUB_TOKEN|secrets\./);
-  assert.doesNotMatch(route, /^ {4}(?:if|needs):/m);
-  const script = /^ {8}run: \|\n((?: {10}.*\n)+)/m.exec(route)?.[1];
-  assert.ok(script, 'the route step must use explicit shell validation');
-  const directory = mkdtempSync(join(tmpdir(), 'scan-route-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const output = join(directory, 'output');
-  const pr = {
-    PATH: '/usr/bin:/bin',
-    HOME: directory,
-    GITHUB_OUTPUT: output,
-    GITHUB_REPOSITORY: 'lhsalas/pto-calendar',
-    GITHUB_EVENT_NAME: 'pull_request',
-    GITHUB_REF_TYPE: 'branch',
-    GITHUB_REF: 'refs/pull/335/merge',
-  };
-  const cases = [
-    ['valid PR without payload, including forks', {}, true],
-    ['another positive PR number', { GITHUB_REF: 'refs/pull/1/merge' }, true],
-    ['empty ref', { GITHUB_REF: '' }, false],
-    ['nonnumeric PR ref', { GITHUB_REF: 'refs/pull/not-a-number/merge' }, false],
-    ['extra segment', { GITHUB_REF: 'refs/pull/123/extra/merge' }, false],
-    ['empty number', { GITHUB_REF: 'refs/pull//merge' }, false],
-    ['zero', { GITHUB_REF: 'refs/pull/0/merge' }, false],
-    ['leading zero', { GITHUB_REF: 'refs/pull/0335/merge' }, false],
-    ['wrong case', { GITHUB_REF: 'REFS/PULL/335/MERGE' }, false],
-    ['non-merge ref', { GITHUB_REF: 'refs/pull/335/head' }, false],
-    ['tag ref', { GITHUB_REF: 'refs/tags/v1.2.3' }, false],
-    ['tag type', { GITHUB_REF_TYPE: 'tag' }, false],
-    ['missing ref type', { GITHUB_REF_TYPE: '' }, false],
-    ['missing event', { GITHUB_EVENT_NAME: '' }, false],
-    ['push', { GITHUB_EVENT_NAME: 'push' }, false],
-    ['schedule', { GITHUB_EVENT_NAME: 'schedule' }, false],
-    ['PR target event', { GITHUB_EVENT_NAME: 'pull_request_target' }, false],
-    ['noncanonical repo', { GITHUB_REPOSITORY: 'fork/pto-calendar' }, false],
-  ];
-  for (const [name, overrides, expected] of cases) {
-    writeFileSync(output, '');
-    const result = spawnSync(
-      'bash',
-      ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', script],
-      {
-        env: { ...pr, ...overrides },
-        encoding: 'utf8',
-      },
-    );
-    assert.ifError(result.error);
-    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
-    assert.equal(readFileSync(output, 'utf8'), `skip=${expected}\n`, name);
-  }
-});
-
-test('missing or unrecognized branch types and non-merge refs still scan', () => {
-  assert.match(
-    prOnlyGuard(),
-    /github\.ref_type == 'branch' && startsWith\(github\.ref, 'refs\/pull\/'\) && endsWith\(github\.ref, '\/merge'\) \)$/,
-  );
-});
-
-test('the old source-scan opt-in cannot pause master or scheduled scans', () => {
-  const ci = readFileSync(ciWorkflow, 'utf8');
-  prOnlyGuard(ci);
-  assert.doesNotMatch(ci, /PTO_TAG_ONLY_SECURITY_SCAN/);
 });
 
 test('exact tuple is accepted visibly without changing the raw report', () => {
@@ -735,24 +337,28 @@ test('the retired CVE-2026-86144 exception is test-only and remains exactly scop
   assert.ok(committed.images.every((entry) => entry.image !== postgresImage));
 });
 
-test('only the five reviewed Caddy advisory matches remain accepted', () => {
+test('all temporary acceptances are retired', () => {
   const total = committed.images.reduce(
     (sum, entry) => sum + entry.packages.reduce((count, pkg) => count + pkg.advisories.length, 0),
     0,
   );
-  assert.equal(total, 5);
-  assert.ok(
-    committed.images.every(
-      (entry) => entry.packages.length === 0 || entry.image.startsWith('caddy:'),
-    ),
-  );
+  assert.equal(total, 0);
+  assert.equal(committed.mode, 'strict');
+  assert.throws(() => validatePolicy({ ...committed, images: [entry] }));
+  assert.throws(() => validatePolicy({ ...committed, legacyIgnoreSha256: '0'.repeat(64) }));
+  const strict = { ...committed, images: [{ ...entry, packages: [] }] };
+  const evaluated = evaluateImage(image, report, clone(report), strict, legacySource, '2027-01-01');
+  assert.equal(evaluated.accepted.length, 0);
+  assert.equal(evaluated.rejected.length, 1);
+  assert.ok(committed.images.every((entry) => entry.packages.length === 0));
 });
 
-test('Nginx, Node and PostgreSQL images keep exact inventory coverage without exceptions', () => {
+test('all official images keep exact inventory coverage without exceptions', () => {
   for (const [prefix, runtimeTargets] of [
-    ['ghcr.io/lhsalas/pto-calendar-nginx:', []],
+    ['caddy:', ['usr/bin/caddy']],
+    ['nginx:', []],
     ['node:', ['Node.js']],
-    ['ghcr.io/lhsalas/pto-calendar-postgres:', [gosuTarget]],
+    ['postgres:', [gosuTarget]],
   ]) {
     const entry = committed.images.find((candidate) => candidate.image.startsWith(prefix));
     assert.ok(entry);
@@ -1465,6 +1071,15 @@ function withLegacy() {
   return { raw, legacy };
 }
 
+test('strict mode rejects even a fully reconciled legacy suppression', () => {
+  const { raw, legacy } = withLegacy();
+  const strict = { ...committed, images: [{ ...entry, packages: [] }] };
+  assert.throws(
+    () => evaluateImage(image, raw, legacy, strict, legacySource, '2027-01-01'),
+    /unexpected suppression/,
+  );
+});
+
 test('unchanged legacy filtering is visible and reconciled with every raw finding', () => {
   const { raw, legacy } = withLegacy();
   const result = evaluate(raw, legacy);
@@ -1792,7 +1407,7 @@ if (args[0] === 'image') {
   put(
     'date-preload.cjs',
     `const RealDate = Date;
-const fixed = new RealDate('2026-12-15T00:00:00.000Z').getTime();
+const fixed = new RealDate(process.env.FIXTURE_TIME).getTime();
 global.Date = class extends RealDate {
   constructor(...args) {
     super(...(args.length === 0 ? [fixed] : args));
@@ -1812,10 +1427,9 @@ global.Date = class extends RealDate {
       IMAGE_RISK_TEST_MODE: mode ?? '',
       GITHUB_STEP_SUMMARY: join(directory, 'step-summary.md'),
     };
-    if (options.fixedDate) {
-      env.NODE_OPTIONS =
-        `${env.NODE_OPTIONS ?? ''} --require ${join(directory, 'date-preload.cjs')}`.trim();
-    }
+    env.FIXTURE_TIME = options.fixedDate ? '2026-12-15T00:00:00.000Z' : '2026-12-14T23:59:59.999Z';
+    env.NODE_OPTIONS =
+      `${env.NODE_OPTIONS ?? ''} --require ${join(directory, 'date-preload.cjs')}`.trim();
     return spawnSync(
       process.execPath,
       [join(directory, 'infra/security/scan-production-images.mjs')],
@@ -1832,6 +1446,25 @@ global.Date = class extends RealDate {
 function warningEvidenceOf(f, target = image) {
   return f.summary().warningEvidence.images.find((item) => item.image === target);
 }
+
+test('strict runner rejects a former match at the deadline and keeps both inventories', (t) => {
+  const f = fixture(t);
+  f.acceptance.mode = 'strict';
+  for (const item of f.acceptance.images) item.packages[0].advisories = [];
+  f.savePolicy();
+  const result = f.run(undefined, { fixedDate: true });
+  assert.equal(result.status, 1);
+  const summary = f.summary();
+  assert.deepEqual(summary.errors, []);
+  assert.equal(summary.status, 'strict');
+  assert.ok(!Object.hasOwn(summary, 'expiresOn'));
+  assert.equal(summary.warningEvidence.status, 'complete');
+  assert.deepEqual(
+    summary.images.map((r) => r.rejected.length),
+    [1, 0],
+  );
+  assert.match(result.stdout, /No exceptions permitted/);
+});
 
 test('runner retains complete evidence, logs and conspicuous accepted-risk summaries', (t) => {
   const f = fixture(t);
@@ -2289,14 +1922,20 @@ test('step summary bounds rendered warnings while summary retains full evidence'
       new RegExp(`\\*\\*${summary.warningEvidence.omitted}\\*\\* more warning-only`),
     );
     assert.match(output, /summary\.json/);
-    assert.match(output, /production-image-security/);
+    assert.match(output, /unfiltered raw reports in the output directory/);
     assert.doesNotMatch(output, /x{2000}/);
   }
   assert.ok(Buffer.byteLength(stepSummary, 'utf8') < 64 * 1024);
   assert.equal(stepSummary, markdown);
 });
 
-for (const problem of ['unknown-digest', 'legacy-changed', 'policy-missing', 'policy-malformed']) {
+for (const problem of [
+  'unknown-digest',
+  'legacy-changed',
+  'policy-missing',
+  'policy-malformed',
+  'invalid-mode',
+]) {
   test(`runner blocks ${problem} without skipping later raw scans`, (t) => {
     const f = fixture(t);
     if (problem === 'unknown-digest') {
@@ -2306,10 +1945,17 @@ for (const problem of ['unknown-digest', 'legacy-changed', 'policy-missing', 'po
       f.put('.trivyignore.yaml', 'vulnerabilities: []\n# changed\n');
     } else if (problem === 'policy-missing') {
       rmSync(join(f.directory, 'infra/security/image-risk-acceptances.json'));
+    } else if (problem === 'invalid-mode') {
+      f.acceptance.mode = 'unknown';
+      f.savePolicy();
     } else {
       f.put('infra/security/image-risk-acceptances.json', '{not JSON');
     }
-    assert.equal(f.run().status, 1);
+    const result = f.run();
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /Verification incomplete/);
+    assert.equal(f.summary().status, 'unverified');
+    assert.ok(!Object.hasOwn(f.summary(), 'expiresOn'));
     assert.equal(f.summary().passedPolicy, false);
     assert.equal(f.calls().filter((args) => args[0] === 'image').length, 2);
   });

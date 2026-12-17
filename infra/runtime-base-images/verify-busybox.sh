@@ -33,12 +33,12 @@ umask 077
 # for those indexes. They never change: the r31 -> r32 derivation stays pinned to
 # these immutable inputs even after production adopts the r32 successor.
 #
-# ACTIVE index digests are the approved BusyBox r32 production pins adopted by
-# #348. The proof validates that production is pinned to exactly these digests
+# ACTIVE index digests identify the official production images from #400.
+# The fallback proof validates that production still uses these digests
 # and rejects any other reference.
 readonly NGINX_REPO="ghcr.io/lhsalas/pto-calendar-nginx"
 readonly NGINX_INDEX_SHA="2300d16888a2f04c3d19a0223583b730a87c28415b4c425c2a4727fc2140a978"
-readonly NGINX_ACTIVE_INDEX_SHA="bb6309edf2577bc8a843303040cbf2a64823d0c5b4b93a7a33d9955f0620194a"
+readonly NGINX_ACTIVE_INDEX_SHA="2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682"
 readonly NGINX_AMD64_CHILD_SHA="fdb754216fd53f45163e444de400785fa4b179fcabf8a03e4c76b44e14da514c"
 readonly NGINX_AMD64_CONFIG_SHA="e6f97c3f94b7fcb73499258143a59c13078737d472205a0a61c36ec62a0dbd13"
 readonly NGINX_ARM64_CHILD_SHA="de5001d6196e0be17811fb5c1be5b38dba001c98ca75f53440528285831903e1"
@@ -46,7 +46,7 @@ readonly NGINX_ARM64_CONFIG_SHA="2ff353682c991a5c8f1f1ea215020482e4d1996d08bacb9
 
 readonly POSTGRES_REPO="ghcr.io/lhsalas/pto-calendar-postgres"
 readonly POSTGRES_INDEX_SHA="eb71c07c7f8f05ac077223698034a84d26e9b0f3c245fcba858ccf50604fdcba"
-readonly POSTGRES_ACTIVE_INDEX_SHA="6aac3deefc6c267e76f1cc99f0d47920d205cd3b014974d5ebdcdc8e0485b051"
+readonly POSTGRES_ACTIVE_INDEX_SHA="39c81b2e7ff2cfdfbe6397eb75bffe03963fe596e17cfe73c0836fc6a8a79ca3"
 readonly POSTGRES_AMD64_CHILD_SHA="fd493d6fa136ca80e1fe09ff111d0547cf4f21091e8362b8787a3c97bd156c93"
 readonly POSTGRES_AMD64_CONFIG_SHA="0523ecff81e5c88e238e8928f19b673057f5a12829cd00316dd09cb11f523016"
 readonly POSTGRES_ARM64_CHILD_SHA="2d57308a57c2a2ae743021d16b0ff51842f90d74c61de8e7854a93ad9034c9a7"
@@ -133,6 +133,7 @@ case "$IMAGE_NAME" in
     BASE_REPO="$NGINX_REPO"
     BASE_INDEX_SHA="$NGINX_INDEX_SHA"
     ACTIVE_INDEX_SHA="$NGINX_ACTIVE_INDEX_SHA"
+    ACTIVE_TAG="nginx:1.30-alpine-slim"
     RUNTIME_VERSION="$NGINX_VERSION"
     PIN_SOURCE="$FRONTEND_DOCKERFILE"
     PIN_KEYWORD="FROM"
@@ -141,6 +142,7 @@ case "$IMAGE_NAME" in
     BASE_REPO="$POSTGRES_REPO"
     BASE_INDEX_SHA="$POSTGRES_INDEX_SHA"
     ACTIVE_INDEX_SHA="$POSTGRES_ACTIVE_INDEX_SHA"
+    ACTIVE_TAG="postgres:16-alpine3.24"
     RUNTIME_VERSION="$POSTGRES_VERSION"
     PIN_SOURCE="$COMPOSE_FILE"
     PIN_KEYWORD="image:"
@@ -189,14 +191,12 @@ BASE_INDEX_REF="${BASE_REPO}@sha256:${BASE_INDEX_SHA}"
 
 # --- Read-only repository anchors -------------------------------------------
 # The candidate is derived from the immutable BusyBox r31 predecessor child
-# above. Production must be pinned to the approved BusyBox r32 successor index
-# for the same repository; any other reference is rejected. The anchors are
-# read, never written.
+# above. Check the official production reference independently of that donor.
 for anchor in "$COMPOSE_FILE" "$FRONTEND_DOCKERFILE" "$NGINX_CONF" "$PRODUCTION_IMAGES"; do
   [ -f "$anchor" ] || fail "missing read-only anchor: ${anchor#"$REPO_ROOT"/}"
 done
 
-PIN_PATTERN="^[[:space:]]*${PIN_KEYWORD}[[:space:]]+${BASE_REPO}:[A-Za-z0-9][A-Za-z0-9._-]*@sha256:${ACTIVE_INDEX_SHA}([[:space:]]+AS[[:space:]]+[A-Za-z0-9._-]+)?[[:space:]]*$"
+PIN_PATTERN="^[[:space:]]*${PIN_KEYWORD}[[:space:]]+${ACTIVE_TAG}@sha256:${ACTIVE_INDEX_SHA}([[:space:]]+AS[[:space:]]+[A-Za-z0-9._-]+)?[[:space:]]*$"
 [ "$(grep -cE "$PIN_PATTERN" "$PIN_SOURCE")" -eq 1 ] \
   || fail "pinned production reference for ${IMAGE_NAME} is not the approved active index digest in ${PIN_SOURCE#"$REPO_ROOT"/}"
 PIN_LINE="$(grep -E "$PIN_PATTERN" "$PIN_SOURCE" | head -1)"
@@ -205,8 +205,8 @@ PINNED_REF="$(printf '%s\n' "$PIN_LINE" \
           -e 's/[[:space:]]+AS[[:space:]]+[^[:space:]]+[[:space:]]*$//' \
           -e 's/[[:space:]]+$//')"
 case "$PINNED_REF" in
-  "${BASE_REPO}":*@sha256:"${ACTIVE_INDEX_SHA}") ;;
-  *) fail "pinned production reference is not ${BASE_REPO} pinned to the approved active index digest" ;;
+  "${ACTIVE_TAG}"@sha256:"${ACTIVE_INDEX_SHA}") ;;
+  *) fail "pinned production reference is not ${ACTIVE_TAG} pinned to the approved active index digest" ;;
 esac
 grep -Fq "'docker-compose.prod.yml'" "$PRODUCTION_IMAGES" \
   || fail "production image anchor no longer reads docker-compose.prod.yml"

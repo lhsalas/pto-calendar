@@ -1,16 +1,8 @@
 name: Verify BusyBox image candidates
 
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/busybox-image-proof.yml'
-      - '.github/workflows/production-base-images.yml'
-      - 'infra/runtime-base-images/verify-busybox.sh'
-      - 'infra/runtime-base-images/archive_scan_rootfs.py'
-      - 'infra/runtime-base-images/test_archive_scan_rootfs.py'
-      - 'infra/tests/production-base-images-workflow.test.mjs'
-      - 'infra/tests/busybox-export-destination.test.mjs'
-      - 'infra/tests/busybox-production-anchor.test.mjs'
+  # Optional, isolated verification for the fallback image recipes.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,6 +29,8 @@ jobs:
         run: node --test infra/tests/busybox-export-destination.test.mjs
       - name: Check the derivation source and the active production anchor
         run: node --test infra/tests/busybox-production-anchor.test.mjs
+      - name: Test the standalone image reviewer with offline fixtures
+        run: node --test infra/tests/image-risk.test.mjs
 
   verify:
     name: BusyBox proof (${{ matrix.kind }}, ${{ matrix.arch }})

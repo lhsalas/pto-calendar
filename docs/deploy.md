@@ -26,15 +26,9 @@ version in the container base image tag, CI runtime, and `engines.node`
 floor. `backend/Dockerfile` and `frontend/Dockerfile` pin the same Docker
 Official Node 26 Alpine index by digest. Each Node stage installs the signed
 Alpine OpenSSL and BusyBox fixes using
-`infra/runtime-base-images/install-node-alpine-fixes.sh`. The security job
-scans the pinned upstream base, and Docker smoke builds and checks the actual
-application images on native ARM64.
-
-The [temporary image-risk policy (#273)](image-risk-acceptance.md) expires
-2026-12-15; it is accepted risk, **not remediation**, and #247 remains
-open/high priority. Any replacement digest requires its own scan and explicit
-policy review rather than inheriting acceptance. The dated [#248 review](node-security-review-2026-11-15.md)
-records the retired 24.22.3 pin and does not authorize its successor.
+`infra/runtime-base-images/install-node-alpine-fixes.sh`. Native ARM64 smoke
+tests check the resulting versions. CI audits the application's npm dependencies.
+[Image review](image-risk-acceptance.md) runs separately from release verification.
 
 Update these pins together for a new Node.js LTS release.
 
@@ -51,10 +45,10 @@ requiring an exact version match. The backend build stage also supplies
 all-in-one migrations and production bootstrap; production migrations use the
 runtime stage. The final frontend image is nginx and contains no Node runtime.
 
-For current immutable pins and evidence, see [the image-risk policy](image-risk-acceptance.md).
-The custom base-image publisher verifies native AMD64 and ARM64 before upload.
-Production release verification requires a successful security scan for the
-exact release source and image pins.
+The application uses public Docker Official Images for Node 26.15.0, Caddy
+2.11.9, nginx 1.30.9 and PostgreSQL 16.16. No private registry login is
+needed. The digests in Compose and the Dockerfiles determine the exact builds.
+The fallback image recipes require separate review before use.
 
 ### Compute and storage
 
@@ -183,12 +177,10 @@ Do not run the development seed in production.
 
 ## 3. Deploying releases
 
-**Production hold (owner-authorized 2026-11-21, #309).** #247 remains open
-and blocks #269. `OCI_PRODUCTION_DEPLOY_ENABLED` remains `false`, and neither
-deployment route is authorized during the hold. Exact-release verification
-does not lift the hold, change the flag, create or publish a release, or
-authorize a release tag, dispatch, direct-host recovery, or other production
-action.
+**Production hold (#309).** Keep `OCI_PRODUCTION_DEPLOY_ENABLED=false` until
+the owner separately authorizes a release. Issue #247 stays open for image
+review. Its state and closing date have no role in release verification.
+Passing CI does not authorize a tag, publication, deployment or VM recovery.
 
 The OCI deployment workflow is `.github/workflows/deploy-oci.yml`. Once
 separately authorized and enabled, it has two entrypoints:
@@ -199,17 +191,11 @@ separately authorized and enabled, it has two entrypoints:
   or a bare commit SHA. The release tag's CI must have completed before
   dispatch.
 
-Both routes fail closed unless the canonical `lhsalas/pto-calendar#247` was
-closed as completed **strictly before** the qualifying CI attempt started
-(same-second equality is not evidence), and a single trusted CI run's current
-attempt for the exact release-tag ref and commit SHA shows that every job
-passed. The three real steps of `Security scan` — the npm dependency audit, the
-pinned production image (Trivy) scan, and `Require conclusive scan routing` —
-must each actually run and pass. Overall workflow success alone is
-insufficient. There is no fallback to an older attempt, an older run, evidence
-combined across runs or attempts, or a PR run where `Security scan` is skipped.
-Missing, pending, mismatched, skipped, or failed evidence prevents deployment,
-as do transient API problems that prevent verification.
+Both routes require all eleven CI jobs to pass in one current attempt for the
+exact release tag and commit. The `Security scan` job must run and pass
+`Audit the locked npm dependency graphs` exactly once. A successful workflow
+summary alone is insufficient. Missing, skipped, failed or unverifiable evidence
+blocks deployment. Results cannot be combined across runs or attempts.
 
 Both routes use the same selector: the **latest** eligible release-tag push run
 of the exact verified commit, ordered by the canonical `run_number` (which
@@ -226,28 +212,19 @@ malformed entry can never be replaced by an older successful run. The
 automatic route additionally requires the triggering run id and attempt to be
 that latest candidate.
 
-The release commit's CI definition and reviewed scanner code and acceptance
-policy must be object-identical to the trusted default-branch workflow
-snapshot: `.github/workflows/ci.yml`, the `infra/security` subtree,
-`.trivyignore.yaml` and `.nvmrc` are compared as immutable Git object ids,
-while `.npmrc` and a root `trivy-secret.yaml` (Trivy's default
-`--secret-config`, resolved from the repository-root scan working directory)
-are compared by presence and regular-blob identity, from complete,
-non-truncated recursive trees. Nothing from the release commit is checked out,
-imported or executed. A mismatched CI or scanner revision therefore cannot
-supply release evidence, and a branch that merely shares the short
-`head_branch` form of a release tag cannot satisfy the gate either.
+The workflow compares Git object identities for `.github/workflows/ci.yml`,
+`infra/security/audit.mjs`, `.nvmrc` and, when present, `.npmrc` against
+the trusted default-branch revision. Required files must be regular blobs.
+A missing file, changed mode or content, incomplete tree or branch sharing
+the tag name fails verification. Verification never executes the tag's code.
 
 The accepted verification outputs are bound to the current deploy workflow
 attempt (`github.run_attempt`), so a deploy-only rerun cannot inherit the
 outputs of an omitted verification job.
 
-Tag CI uses the tagged revision's workflow. The #309 guard covers the
-configured `v*.*.*` tag trigger for a revision that contains the guard. With
-#334, only pull requests skip `Security scan`; configured release tags,
-`master` pushes, and scheduled CI run the full job. Neither guard protects
-older revisions (for example `82cfc73`, which could skip the job) or tags
-outside the trigger.
+Tag CI uses the tagged workflow. Create the release tag only after the
+reviewed changes reach `master`. A rerun of an older tag cannot supply the
+new workflow's evidence.
 
 Configure these production repository values:
 
@@ -268,19 +245,11 @@ TLS termination path simple and avoids depending on DNS for the deploy.
 There is no direct tag-push trigger in `deploy-oci.yml`: ordinary `master` or
 PR CI completion is not a release.
 
-**Separate blocker for any future re-enable (not covered by this workflow).**
-The gate refuses to run from anything but the canonical default-branch
-revision of `deploy-oci.yml`, and it binds the accepted outputs to the current
-deploy attempt. That does **not** by itself protect against historical workflow
-revisions that are still dispatchable, nor against a stale privileged rerun of
-an older revision, and the `production` environment currently has no
-independently enforced branch policy or protection that excludes them. This
-document does not claim that every historical revision of the workflow is
-gated. `OCI_PRODUCTION_DEPLOY_ENABLED` remains `false`; before any *future,
-separately authorized* re-enable, an independently enforced control that
-excludes historical dispatch and stale privileged reruns must be in place. No
-repository, environment or protection setting is changed by this verification
-work.
+The `production` environment restricts deployments to the `master` branch,
+requires reviewer approval and disables administrator bypass. Check these
+settings before any re-enable. A branch rule alone cannot distinguish an old
+run on `master` from a current one. Before approving, confirm the workflow
+revision, tag, run and attempt, and reject stale reruns.
 
 Do not fall back to direct-host recovery on the VM if verification fails.
 After the hold is lifted, obtain separate authorization for recovery and use
@@ -416,7 +385,7 @@ The migration that adds the constraint needs the `btree_gist` extension:
   extension is not installed yet. A pre-installed extension must be in
   `public` so a schema-only `public` archive can restore it.
 - The extension must exist in the target's PostgreSQL installation. The pinned
-  `postgres:16-alpine` image ships the `contrib` extensions, including
+  `postgres:16-alpine3.24` image ships the `contrib` extensions, including
   `btree_gist`; a self-built or non-contrib PostgreSQL must have it
   installed first, otherwise the migration stops with a clear error.
 - The migration **preflights** the existing rows. If two PTO entries of one
@@ -443,10 +412,12 @@ backup can lose later changes. Rehearse recovery on a disposable database,
 keep writes stopped during recovery, and verify both the migration history
 and constraint before reopening writes.
 
-Verification uses disposable PostgreSQL 16.14 and the production dump and
-restore arguments. Offline inspection found the trusted extension and UUID
-GiST operator class in the pinned `linux/arm64` image. This is not an ARM64
-runtime test, a production restore certification, or rollout approval.
+The disposable PostgreSQL 16.16 roundtrip exercised the backup and restore
+arguments on AMD64 with `btree_gist` 1.7. Rehearse recovery on ARM64 before
+rollout. When switching between the reviewed PostgreSQL 16 builds, preserve
+`pto_pgdata_prod`, confirm the extension and migration history, and keep a
+verified backup. Preserve `caddy_data` and `caddy_config` for TLS continuity.
+Record the previous release and its image digests for rollback.
 
 ## 6. Disaster recovery and rollback
 

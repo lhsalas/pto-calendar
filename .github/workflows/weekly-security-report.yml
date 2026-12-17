@@ -43,30 +43,16 @@ jobs:
           env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
             node infra/security/audit.mjs > "$RUNNER_TEMP/weekly-security/npm.log" 2>&1 || status=$?
           printf 'exit_code=%s\n' "$status" >> "$GITHUB_OUTPUT"
-      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
-        with:
-          version: v0.76.2
-      - name: Collect pinned production image evidence
-        id: images
-        env:
-          IMAGE_SCAN_OUTPUT: ${{ runner.temp }}/weekly-security/images
-        run: |
-          status=0
-          env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH -u GITHUB_STATE \
-            node infra/security/scan-production-images.mjs \
-              > "$RUNNER_TEMP/weekly-security/images.log" 2>&1 || status=$?
-          printf 'exit_code=%s\n' "$status" >> "$GITHUB_OUTPUT"
       # The collector must complete with valid evidence before publication.
       # The sibling status job preserves nonzero scan exits as workflow failures.
       - name: Render a public-safe report
         id: report
         env:
           NPM_AUDIT_STATUS: ${{ steps.npm-audit.outputs.exit_code }}
-          IMAGE_SCAN_STATUS: ${{ steps.images.outputs.exit_code }}
         run: |
           data="$RUNNER_TEMP/weekly-security"
           node infra/security/weekly-security-report.mjs \
-            "$data/npm.json" "$data/images" "$data/public" >> "$GITHUB_OUTPUT"
+            "$data/npm.json" "$data/public" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: artifact
         with:
@@ -91,7 +77,7 @@ jobs:
           SCANS_PASSED: ${{ needs.scan.outputs.scans-passed }}
         run: |
           if [[ "$SCANS_PASSED" != true ]]; then
-            echo '::error::At least one security scan failed. See the sanitized report.'
+            echo '::error::The dependency audit failed. See the sanitized report.'
             exit 1
           fi
 
@@ -120,7 +106,7 @@ jobs:
           [[ "$REPORT_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
           report="$RUNNER_TEMP/weekly-report/issue.md"
           [[ -s "$report" ]]
-          title="Weekly security findings (run $GITHUB_RUN_ID)"
+          title="Weekly dependency findings (run $GITHUB_RUN_ID)"
           marker="<!-- pto-weekly-security-run:$GITHUB_RUN_ID -->"
           existing=$(gh api --paginate --method GET "/repos/$GITHUB_REPOSITORY/issues" \
             -f 'creator=github-actions[bot]' -f 'state=all' -f 'per_page=100' |

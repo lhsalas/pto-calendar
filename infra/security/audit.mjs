@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 // npm dependency audit policy for the release pipeline.
 //
-// The production graph and the development graph are audited separately so a
-// development-only advisory is reported without being able to block a
-// production release, and the other way around. High and critical findings
-// block in both graphs; lower severities are reported.
+// Audit production alone and the full lockfile including dev dependencies.
+// High and critical findings block in either graph.
 //
 // A scanner failure (registry unreachable, unreadable lockfile, malformed
 // report) is treated as a failure, never as a clean result.
@@ -17,11 +15,9 @@ const EXIT_FAILURE = 1;
 const capturePath = process.env.NPM_AUDIT_OUTPUT;
 
 function runAudit({ omitDev }) {
-  const args = ['audit', '--json', '--package-lock-only'];
+  // Ask npm for a nonzero status on any finding. Apply our threshold below.
+  const args = ['audit', '--json', '--package-lock-only', '--audit-level=info'];
   if (omitDev) args.push('--omit=dev');
-  // Make npm's child status deterministic for the weekly evidence capture,
-  // independently of local npm configuration. The existing CI call is unchanged.
-  if (capturePath) args.push('--audit-level=info');
 
   const result = spawnSync('npm', args, { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
 
@@ -44,19 +40,24 @@ function runAudit({ omitDev }) {
     process.exit(EXIT_FAILURE);
   }
 
-  if (capturePath) {
-    const total = report.metadata.vulnerabilities?.total;
-    const expectedStatus = total > 0 ? 1 : 0;
-    if (
-      !Number.isSafeInteger(total) ||
-      total < 0 ||
-      result.error ||
-      result.signal ||
-      result.status !== expectedStatus
-    ) {
-      console.error('error: npm audit did not complete with the expected scan status');
-      process.exit(EXIT_FAILURE);
-    }
+  const counts = report.metadata.vulnerabilities;
+  const entries = report.vulnerabilities;
+  const levels = ['info', 'low', 'moderate', 'high', 'critical'];
+  const findings = Object.values(entries ?? {});
+  if (
+    result.error ||
+    result.signal ||
+    result.status !== (findings.length ? 1 : 0) ||
+    report.auditReportVersion !== 2 ||
+    !entries ||
+    typeof entries !== 'object' ||
+    Array.isArray(entries) ||
+    counts?.total !== findings.length ||
+    findings.some((finding) => !levels.includes(finding?.severity)) ||
+    levels.some((level) => counts[level] !== findings.filter((f) => f.severity === level).length)
+  ) {
+    console.error('error: npm audit returned inconsistent findings or exit status');
+    process.exit(EXIT_FAILURE);
   }
 
   return report;
@@ -116,7 +117,7 @@ if (capturePath) {
 
 const blocking = [
   ...report('production', production).map((finding) => ({ graph: 'production', ...finding })),
-  ...report('development', development).map((finding) => ({ graph: 'development', ...finding })),
+  ...report('full graph', development).map((finding) => ({ graph: 'full graph', ...finding })),
 ];
 
 if (blocking.length > 0) {

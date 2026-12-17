@@ -9,7 +9,7 @@ name: pto-calendar-prod
 
 services:
   db:
-    image: ghcr.io/lhsalas/pto-calendar-postgres:16.16-alpine3.24-openssl-3.5.10-r0-9fe89f7d4a76-47964429126-1@sha256:6aac3deefc6c267e76f1cc99f0d47920d205cd3b014974d5ebdcdc8e0485b051
+    image: postgres:16-alpine3.24@sha256:39c81b2e7ff2cfdfbe6397eb75bffe03963fe596e17cfe73c0836fc6a8a79ca3
     container_name: pto-calendar-db-prod
     restart: unless-stopped
     environment:
@@ -20,8 +20,12 @@ services:
       - pto_pgdata_prod:/var/lib/postgresql/data
     healthcheck:
       test:
-        - CMD-SHELL
-        - pg_isready -U ${DB_USER:-pto} -d ${DB_NAME:-pto}
+        - CMD
+        - pg_isready
+        - -U
+        - ${DB_USER:-pto}
+        - -d
+        - ${DB_NAME:-pto}
       interval: 10s
       timeout: 5s
       retries: 10
@@ -142,7 +146,7 @@ services:
     restart: unless-stopped
 
   caddy:
-    image: caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     container_name: pto-calendar-caddy-prod
     depends_on:
       nginx:

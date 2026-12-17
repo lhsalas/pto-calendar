@@ -304,7 +304,7 @@ diagnosis and is not part of the publication set.
 ## BusyBox candidate proof (verification only)
 
 [#339](https://github.com/lhsalas/pto-calendar/issues/339) adds a separate
-pull-request proof for Nginx and PostgreSQL candidates. Each is checked on
+manual proof for the fallback Nginx and PostgreSQL candidates. Each is checked on
 native AMD64 (`ubuntu-24.04`) and native ARM64 (`ubuntu-24.04-arm`) with Docker.
 Only sanitized proof summaries are emitted; no raw reports or images are
 uploaded. This proof does not change image pins, authorize production use or
@@ -312,11 +312,10 @@ publication, or close [#247](https://github.com/lhsalas/pto-calendar/issues/247)
 The existing publication workflow is unchanged.
 
 The candidate is always derived from the immutable child of the fixed BusyBox
-r31 predecessor index, so the r31 to r32 derivation inputs never move. Production
-is validated separately: the pinned production reference must be the approved
-BusyBox r32 successor index adopted by
-[#348](https://github.com/lhsalas/pto-calendar/issues/348), and any other
-reference is rejected.
+r31 predecessor index. The historical r31 to r32 derivation stays fixed.
+The production reference is validated separately against the reviewed
+official nginx or PostgreSQL digest (#400). Update the matching anchor
+and regression fixture when reviewing a new production digest.
 
 The supplemental filesystem scan uses Umoci to merge layers from the verified
 image archive, so container initialization cannot replace inherited files.

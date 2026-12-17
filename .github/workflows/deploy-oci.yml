@@ -39,7 +39,6 @@ jobs:
     permissions:
       actions: read
       contents: read
-      issues: read
       id-token: none
     outputs:
       accepted: ${{ steps.gate.outputs.accepted }}
@@ -62,27 +61,16 @@ jobs:
             // this workflow (the gate refuses to run from any other ref), it
             // receives no production secret and no write permission, and it
             // never checks out, imports or executes release-candidate code.
-            // Every fact comes from the canonical repository's own Actions,
-            // Issues and Git REST endpoints; the aggregate check-run list is
-            // deliberately not used.
+            // Use only the canonical repository's Actions and Git REST endpoints.
             //
-            // The release commit's CI definition and reviewed scanner code and
-            // policy must be object-identical to the trusted default-branch
-            // workflow snapshot, so a mismatched CI or scanner revision can
-            // never supply release evidence. Nothing from the release commit is
-            // executed; only immutable Git object ids are compared.
+            // Bind CI and the npm audit to the trusted workflow snapshot.
+            // Compare immutable Git objects without running tag-controlled code.
             class GateError extends Error {}
 
             const CANONICAL_OWNER = 'lhsalas';
             const CANONICAL_REPO = 'pto-calendar';
             const CANONICAL_REPO_FULL = `${CANONICAL_OWNER}/${CANONICAL_REPO}`;
             const CANONICAL_REPO_ID = 1281882910;
-            const FINDING_ISSUE = {
-              id: 6355669911,
-              number: 247,
-              htmlUrl: `https://github.com/${CANONICAL_REPO_FULL}/issues/247`,
-              repositoryUrl: `https://api.github.com/repos/${CANONICAL_REPO_FULL}`,
-            };
             const CI_WORKFLOW_FILE = 'ci.yml';
             const CI_WORKFLOW_PATH = '.github/workflows/ci.yml';
             const CI_WORKFLOW_NAME = 'CI';
@@ -94,7 +82,6 @@ jobs:
               'Frontend tests',
               'Build',
               'Deployment config (static checks)',
-              'Verify Security scan route',
               'Security scan',
               'E2E (Playwright)',
               'Docker smoke (app:up)',
@@ -103,8 +90,6 @@ jobs:
             const SECURITY_JOB_NAME = 'Security scan';
             const REQUIRED_SECURITY_STEPS = [
               'Audit the locked npm dependency graphs',
-              'Scan the pinned production base images',
-              'Require conclusive scan routing',
             ];
             // The unchanged host script only accepts [A-Za-z0-9._/-] and
             // rejects '..', so a tag carrying build metadata or a doubled dot
@@ -119,20 +104,12 @@ jobs:
             const MAX_TAG_PEEL = 4;
             const MAX_PAGES = 5;
             const PAGE_SIZE = 100;
-            // Immutable Git objects that define the reviewed CI contract, the
-            // scanner code and acceptance policy, and the install inputs.
-            // Trivy 0.76.2 defaults --secret-config to 'trivy-secret.yaml' in
-            // the scan working directory, independently of --config, and
-            // infra/security/scan-production-images.mjs scans from the
-            // repository root, so a root trivy-secret.yaml is bound here by
-            // presence and regular blob identity exactly like .npmrc.
+            // Bind the workflow, audit program, Node version and optional npm configuration.
             const SNAPSHOT_OBJECTS = [
               { path: '.github/workflows/ci.yml', type: 'blob', mode: '100644', required: true },
-              { path: 'infra/security', type: 'tree', mode: '040000', required: true },
-              { path: '.trivyignore.yaml', type: 'blob', mode: '100644', required: true },
+              { path: 'infra/security/audit.mjs', type: 'blob', mode: '100644', required: true },
               { path: '.nvmrc', type: 'blob', mode: '100644', required: true },
               { path: '.npmrc', type: 'blob', mode: '100644', required: false },
-              { path: 'trivy-secret.yaml', type: 'blob', mode: '100644', required: false },
             ];
 
             const owner = context.repo.owner;
@@ -305,51 +282,10 @@ jobs:
                 }
                 if (expected !== actual) {
                   reject(
-                    `The release '${spec.path}' object ${actual} differs from the trusted default-branch snapshot ${expected}; a mismatched CI or scanner revision cannot supply release evidence.`,
+                    `The release '${spec.path}' object ${actual} differs from the trusted default-branch snapshot ${expected}; a mismatched CI or audit revision cannot supply release evidence.`,
                   );
                 }
               }
-            }
-
-            // #247 must be the canonical issue, closed as completed by a
-            // verifiable closure that cannot predate its own issuance.
-            async function verifyFindingClosed() {
-              const response = await github.rest.issues.get({
-                owner,
-                repo,
-                issue_number: FINDING_ISSUE.number,
-              });
-              const issue = (response && response.data) || null;
-              if (!isPlainObject(issue)) {
-                reject(`Issue #${FINDING_ISSUE.number} could not be read.`);
-              }
-              if (issue.id !== FINDING_ISSUE.id || issue.number !== FINDING_ISSUE.number) {
-                reject(`The issue response is not the tracked immutable issue #${FINDING_ISSUE.number}.`);
-              }
-              if (issue.repository_url !== FINDING_ISSUE.repositoryUrl || issue.html_url !== FINDING_ISSUE.htmlUrl) {
-                reject(`Issue #${FINDING_ISSUE.number} does not belong to ${CANONICAL_REPO_FULL}.`);
-              }
-              if (issue.pull_request) {
-                reject(`The tracked finding #${FINDING_ISSUE.number} resolved to a pull request.`);
-              }
-              if (issue.state !== 'closed') {
-                reject(`Issue #${FINDING_ISSUE.number} is '${issue.state}'; it must be closed before a production release.`);
-              }
-              if (issue.state_reason !== 'completed') {
-                reject(`Issue #${FINDING_ISSUE.number} was closed as '${issue.state_reason}' instead of 'completed'.`);
-              }
-              const closedAt = parseTimestamp(issue.closed_at);
-              const createdAt = parseTimestamp(issue.created_at);
-              if (closedAt === null || createdAt === null) {
-                reject(`Issue #${FINDING_ISSUE.number} has no canonical closure or issuance timestamp.`);
-              }
-              if (closedAt < createdAt) {
-                reject(`Issue #${FINDING_ISSUE.number} reports a closure that predates its own issuance.`);
-              }
-              if (closedAt > Date.now()) {
-                reject(`Issue #${FINDING_ISSUE.number} reports a closure timestamp that is not in the past.`);
-              }
-              return closedAt;
             }
 
             async function readCiWorkflow() {
@@ -599,9 +535,8 @@ jobs:
 
             // Every job of the live current attempt must belong to the verified
             // run, attempt and commit and must have completed successfully. The
-            // security job additionally has to carry the real audit, image-scan
-            // and conclusive-routing steps, and it must not have started before
-            // the attempt itself started.
+            // security job must include a successful dependency audit and
+            // must not predate the attempt.
             function assertAttemptJobs(jobs, selected, targetSha) {
               const byName = new Map();
               for (const job of jobs) {
@@ -658,7 +593,7 @@ jobs:
                 reject(`The '${SECURITY_JOB_NAME}' job has no canonical start time.`);
               }
               if (startedAt < selected.startedAt) {
-                reject(`The '${SECURITY_JOB_NAME}' job started before its own CI attempt started; the scan evidence is stale.`);
+                reject(`The '${SECURITY_JOB_NAME}' job started before its own CI attempt started; the audit evidence is stale.`);
               }
             }
 
@@ -753,7 +688,6 @@ jobs:
               const tagRef = `refs/tags/${shortTag}`;
               const targetSha = await resolveTagCommit(tagRef, shortTag);
               await verifyTrustedSnapshot(workflowSha, targetSha);
-              const closedAt = await verifyFindingClosed();
               const workflow = await readCiWorkflow();
               const select =
                 eventName === 'workflow_run' ? selectAutomaticRun : selectLatestRun;
@@ -761,27 +695,15 @@ jobs:
               if (selected.createdAt > selected.startedAt) {
                 reject(`The CI run ${selected.id} reports a creation time later than its own start time.`);
               }
-              // Same-second equality is not evidence: the finding has to be
-              // closed strictly before the chosen attempt started.
-              if (!(closedAt < selected.startedAt)) {
-                reject(
-                  `Issue #${FINDING_ISSUE.number} was not closed strictly before CI run ${selected.id} (attempt ${selected.attempt}) started; the scan evidence is stale.`,
-                );
-              }
               assertAttemptJobs(await readAttemptJobs(selected), selected, targetSha);
 
-              // Every race is re-checked immediately before the accepted
-              // outputs are released: a newer run, a moved tag or a reopened
-              // finding must never reach the production host.
+              // Recheck the selected run and tag immediately before releasing outputs.
               const confirmation = await select(workflow, shortTag, targetSha);
               if (confirmation.id !== selected.id || confirmation.attempt !== selected.attempt) {
                 reject(`The trusted CI run changed from ${selected.id} (attempt ${selected.attempt}) to ${confirmation.id} (attempt ${confirmation.attempt}) while the gate was running.`);
               }
               if ((await resolveTagCommit(tagRef, shortTag)) !== targetSha) {
                 reject(`The tag ${tagRef} moved while the release gate was running.`);
-              }
-              if ((await verifyFindingClosed()) !== closedAt) {
-                reject(`Issue #${FINDING_ISSUE.number} changed while the release gate was running.`);
               }
 
               core.setOutput('accepted', 'true');

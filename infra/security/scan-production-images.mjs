@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Save raw evidence first; only the exact #273 tuples can affect the exit status.
+// Preserve every raw report even when the reviewed inventory is invalid.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -15,8 +15,7 @@ const trivy = process.env.TRIVY_BIN ?? 'trivy';
 const policyPath = resolve(root, 'infra/security/image-risk-acceptances.json');
 const legacySource = resolve(root, '.trivyignore.yaml');
 const summary = {
-  status: 'accepted risk, NOT remediated',
-  expiresOn: EXPIRY,
+  status: 'unverified',
   remediationIssue: 247,
   images: [],
   errors: [],
@@ -87,6 +86,7 @@ function run(command, args, log) {
 }
 
 let images = [];
+let validatedMode;
 try {
   images = run(
     process.execPath,
@@ -215,10 +215,14 @@ try {
         policy,
         legacySource,
       );
+      const mode = policy.mode ?? 'temporary';
+      validatedMode ??= mode;
+      assert.equal(mode, validatedMode, 'policy mode changed during the scan');
       const result = { ...evaluated, warningOnly: evaluated.warningOnly.map(warningDetails) };
       summary.images.push(result);
+      const label = policy.mode === 'strict' ? 'no exceptions' : 'accepted risk, NOT remediated';
       console.log(
-        `${image}: accepted risk, NOT remediated; new=${result.accepted.length}, legacy=${result.legacyAccepted.length}, rejected=${result.rejected.length}, warning-only(no fix)=${result.warningOnly.length}`,
+        `${image}: ${label}; new=${result.accepted.length}, legacy=${result.legacyAccepted.length}, rejected=${result.rejected.length}, warning-only(no fix)=${result.warningOnly.length}`,
       );
     } catch (error) {
       summary.errors.push({ image, error: error.message });
@@ -279,7 +283,7 @@ const coverageLines =
 const overflowLines =
   warningEvidence.omitted > 0
     ? [
-        `- **${warningEvidence.omitted}** more warning-only finding(s) are not rendered in this step summary. Full details: \`summary.json\` and the \`production-image-security\` artifact (unfiltered raw reports).`,
+        `- **${warningEvidence.omitted}** more warning-only finding(s) are not rendered in this step summary. Full details: \`summary.json\` and the unfiltered raw reports in the output directory.`,
       ]
     : [];
 const warningSectionLines =
@@ -291,13 +295,26 @@ const warningSectionLines =
 
 const failed =
   summary.errors.length > 0 || summary.images.some((image) => image.rejected.length > 0);
+// Never represent a failed input validation as a reviewed policy decision.
+if (!summary.errors.length && validatedMode === 'strict') {
+  summary.status = 'strict';
+} else if (!summary.errors.length && validatedMode === 'temporary') {
+  summary.status = 'accepted risk, NOT remediated';
+  summary.expiresOn = EXPIRY;
+}
 summary.passedPolicy = !failed;
 writeFileSync(resolve(output, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`);
 const lines = [
-  '# Production image scan: accepted risk, NOT remediated',
+  '# Production image scan',
   '',
-  `Policy result: **${failed ? 'FAIL' : 'PASS WITH ACCEPTED RISK'}**. Owner-approved 2026-11-15; owner: Repository maintainers.`,
-  `Temporary expiry: **${EXPIRY} (00:00 UTC)**. Permanent remediation **#247 stays OPEN, priority:high**.`,
+  ...(summary.expiresOn
+    ? [
+        `Policy result: **${failed ? 'FAIL' : 'PASS WITH ACCEPTED RISK'}**. Owner-approved 2026-11-15; owner: Repository maintainers.`,
+        `Temporary expiry: **${EXPIRY} (00:00 UTC)**. Permanent remediation **#247 stays OPEN, priority:high**.`,
+      ]
+    : summary.status === 'strict'
+      ? [`Policy result: **${failed ? 'FAIL' : 'PASS'}**. No exceptions permitted.`]
+      : ['Policy result: **FAIL**. Verification incomplete.']),
   'Raw reports are unfiltered by severity, fix availability or exceptions; legacy reports retain suppressed entries.',
   '',
   ...summary.images.map(
@@ -307,7 +324,7 @@ const lines = [
   '',
   '## Warning-only HIGH/CRITICAL findings (no fixed version reported by scanner)',
   '',
-  'These findings are **NOT remediated** and do **not** block this policy; permanent remediation is tracked in **#247**. Observed warnings from strict-validated raw reports remain listed even when expected-inventory coverage is incomplete; coverage is verified only after the existing full policy target/package inventory check. `summary.json` and the `production-image-security` artifact retain full details.',
+  'These findings are **NOT remediated** and do **not** block this policy; permanent remediation is tracked in **#247**. Observed warnings from strict-validated raw reports remain listed even when expected-inventory coverage is incomplete; coverage is verified only after the existing full policy target/package inventory check. `summary.json` and the unfiltered raw reports in the output directory retain full details.',
   '',
   ...warningSectionLines,
   ...overflowLines,

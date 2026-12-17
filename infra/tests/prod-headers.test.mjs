@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const frontend = readFileSync(resolve(root, 'frontend/Dockerfile'), 'utf8');
 const nginx = readFileSync(resolve(root, 'frontend/nginx.conf'), 'utf8');
 const caddy = readFileSync(resolve(root, 'Caddyfile'), 'utf8');
 const compose = readFileSync(resolve(root, 'docker-compose.prod.yml'), 'utf8');
@@ -46,6 +47,7 @@ for (const route of ['auth', 'pto', 'holidays', 'users']) {
 console.log('\nCaddy topology:');
 check('Caddy terminates HSTS', /Strict-Transport-Security\s+"max-age=31536000; includeSubDomains; preload"/.test(caddy));
 check('Caddy proxies to nginx', /reverse_proxy\s+nginx:80/.test(caddy));
+check('Caddy removes upstream HSTS', /^\s*header_down -Strict-Transport-Security\s*$/m.test(caddy));
 check('Caddy forwards X-Forwarded-For', /header_up X-Forwarded-For/.test(caddy));
 check('Caddy forwards X-Forwarded-Proto', /header_up X-Forwarded-Proto/.test(caddy));
 check('Caddy forwards X-Forwarded-Host', /header_up X-Forwarded-Host/.test(caddy));
@@ -60,7 +62,8 @@ check('backend uses secure lax host cookies', /COOKIE_SECURE: 'true'[\s\S]*?COOK
 check('backend uses the Upstash URL', /RATE_LIMIT_REDIS_URL: \$\{RATE_LIMIT_REDIS_URL:\?/.test(compose));
 check('backend trusts Caddy and nginx', /TRUST_PROXY_HOPS: '2'/.test(compose));
 check('production image bases are digest-pinned',
-  /^\s+image: ghcr\.io\/lhsalas\/pto-calendar-postgres:16\.\d+-alpine3\.24-openssl-3\.5\.10-r0-[0-9a-f]{12}-[0-9]+-[0-9]+@sha256:[0-9a-f]{64}$/m.test(compose) &&
+  /^\s+image: postgres:16-alpine3\.24@sha256:[0-9a-f]{64}$/m.test(compose) &&
+  /^FROM nginx:1\.30-alpine-slim@sha256:[0-9a-f]{64} AS runtime$/m.test(frontend) &&
   /caddy:2-alpine@sha256:[0-9a-f]{64}/.test(compose));
 
 const inlineScript = indexHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
