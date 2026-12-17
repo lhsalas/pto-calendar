@@ -1,4 +1,5 @@
-// #273 is explicit temporary risk acceptance, not vulnerability remediation.
+// Strict inventory permits zero exceptions. The dated #273 policy still
+// rejects expired documents and supports replaying historical fixtures.
 import assert from 'node:assert/strict';
 import { IMAGE_PATTERN } from './production-images.mjs';
 
@@ -207,10 +208,18 @@ export function validatePolicy(policy, today = new Date().toISOString().slice(0,
   assert.equal(policy.issue, 273);
   assert.equal(policy.remediationIssue, 247);
   assert.match(policy.legacyIgnoreSha256, /^[a-f0-9]{64}$/);
-  assert.ok(
-    today >= policy.approvedOn && today < policy.expiresOn,
-    'temporary acceptance expired or not yet authorized',
-  );
+  if (policy.mode === 'strict') {
+    assert.equal(
+      policy.legacyIgnoreSha256,
+      '0944c6a1e87ece8c4cd87aa66493cd2991597e526caa656be1de2e38dae52513',
+    );
+  } else {
+    assert.ok(!Object.hasOwn(policy, 'mode'));
+    assert.ok(
+      today >= policy.approvedOn && today < policy.expiresOn,
+      'temporary acceptance expired or not yet authorized',
+    );
+  }
   assert.ok(Array.isArray(policy.images) && policy.images.length > 0);
   const images = new Set();
   for (const entry of policy.images) {
@@ -229,7 +238,9 @@ export function validatePolicy(policy, today = new Date().toISOString().slice(0,
       assert.ok(!/[*?]/.test(pkg.path), 'paths are literal, not globs');
       assert.ok(entry.targets.includes(pkg.target));
       assert.ok(['HIGH', 'CRITICAL'].includes(pkg.severity));
-      assert.ok(Array.isArray(pkg.advisories) && pkg.advisories.length > 0);
+      assert.ok(Array.isArray(pkg.advisories));
+      if (policy.mode === 'strict') assert.equal(pkg.advisories.length, 0);
+      else assert.ok(pkg.advisories.length > 0);
       for (const id of pkg.advisories) {
         assert.match(id, /^CVE-\d{4}-\d+$/);
         const key = JSON.stringify([
@@ -396,9 +407,6 @@ function findings(report, suppressed = false, legacySource) {
   return entries;
 }
 
-// Policy-independent warning evidence from a strict, unsuppressed raw report.
-// This must run before conversion/policy so verified warnings survive later
-// failures; it never changes acceptance or exit decisions.
 export function rawWarningOnly(image, report) {
   validateRawReport(image, report);
   assertRawUnsuppressed(report);
@@ -445,6 +453,7 @@ export function evaluateImage(image, raw, legacy, policy, legacySource, today) {
   const all = findings(raw);
   const remaining = findings(legacy);
   const ignored = findings(legacy, true, legacySource);
+  if (policy.mode === 'strict') assert.equal(ignored.length, 0, 'unexpected suppression');
   const keys = (list) => list.map((finding) => JSON.stringify(finding)).sort();
   assert.deepEqual(
     keys(all),

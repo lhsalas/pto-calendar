@@ -2,12 +2,12 @@
 // Native Node tests: no npm install beyond the repo lockfile, no container
 // daemon, Trivy, Umoci, DB or network required.
 //
-// Focused regression for the #348 production anchor change in
+// Focused regression for the #400 production anchor change in
 // infra/runtime-base-images/verify-busybox.sh.
 //
 // The proof still derives its candidate from the immutable BusyBox r31
 // predecessor index/child/config, but production must now be pinned to the
-// approved BusyBox r32 successor index. The anchor check runs before any tool,
+// approved official index. The anchor check runs before any tool,
 // engine or scanner precondition, so these cases execute without a container
 // runtime.
 //
@@ -24,9 +24,9 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const scriptPath = join(repoRoot, 'infra', 'runtime-base-images', 'verify-busybox.sh');
 
 const NGINX_SOURCE = '2300d16888a2f04c3d19a0223583b730a87c28415b4c425c2a4727fc2140a978';
-const NGINX_ACTIVE = 'bb6309edf2577bc8a843303040cbf2a64823d0c5b4b93a7a33d9955f0620194a';
+const NGINX_ACTIVE = '2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682';
 const POSTGRES_SOURCE = 'eb71c07c7f8f05ac077223698034a84d26e9b0f3c245fcba858ccf50604fdcba';
-const POSTGRES_ACTIVE = '6aac3deefc6c267e76f1cc99f0d47920d205cd3b014974d5ebdcdc8e0485b051';
+const POSTGRES_ACTIVE = '39c81b2e7ff2cfdfbe6397eb75bffe03963fe596e17cfe73c0836fc6a8a79ca3';
 
 const script = readFileSync(scriptPath, 'utf8');
 
@@ -102,7 +102,7 @@ test('the derivation source identities stay pinned to the immutable r31 predeces
   );
 });
 
-test('the active anchors are the adopted r32 production pins', () => {
+test('the active anchors are the approved official production pins', () => {
   assert.equal(constant('NGINX_ACTIVE_INDEX_SHA'), NGINX_ACTIVE);
   assert.equal(constant('POSTGRES_ACTIVE_INDEX_SHA'), POSTGRES_ACTIVE);
   assert.notEqual(
@@ -120,8 +120,8 @@ test('the active anchors are the adopted r32 production pins', () => {
 test('the repository production pins equal the approved active anchors', () => {
   const dockerfile = readFileSync(join(repoRoot, 'frontend/Dockerfile'), 'utf8');
   const compose = readFileSync(join(repoRoot, 'docker-compose.prod.yml'), 'utf8');
-  assert.match(dockerfile, new RegExp(`pto-calendar-nginx:[^\\s]*@sha256:${NGINX_ACTIVE}`));
-  assert.match(compose, new RegExp(`pto-calendar-postgres:[^\\s]*@sha256:${POSTGRES_ACTIVE}`));
+  assert.match(dockerfile, new RegExp(`nginx:[^\\s]*@sha256:${NGINX_ACTIVE}`));
+  assert.match(compose, new RegExp(`postgres:[^\\s]*@sha256:${POSTGRES_ACTIVE}`));
   assert.ok(
     !dockerfile.includes(NGINX_SOURCE),
     'production must no longer pin the r31 predecessor',
