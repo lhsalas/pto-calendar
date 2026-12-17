@@ -4,61 +4,20 @@
   "owner": "Repository maintainers",
   "issue": 273,
   "remediationIssue": 247,
-  "legacyIgnoreSha256": "6db151aca8c42ae84cba9cd524e8d94da84e4408d726acee709ce0f4417c91bc",
+  "legacyIgnoreSha256": "0944c6a1e87ece8c4cd87aa66493cd2991597e526caa656be1de2e38dae52513",
   "images": [
     {
-      "image": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f",
+      "image": "caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
       "targets": [
-        "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
+        "caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 (alpine 3.24.4)",
         "usr/bin/caddy"
       ],
-      "packages": [
-        {
-          "name": "brotli-libs",
-          "target": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
-          "path": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
-          "installedVersion": "1.2.0-r0",
-          "severity": "CRITICAL",
-          "advisories": ["CVE-2026-111497"]
-        },
-        {
-          "name": "curl",
-          "target": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
-          "path": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
-          "installedVersion": "8.22.0-r0",
-          "severity": "HIGH",
-          "advisories": ["CVE-2026-92392"]
-        },
-        {
-          "name": "libcurl",
-          "target": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
-          "path": "caddy:2-alpine@sha256:eb4d35b7452d1ab6171fbdbe8d9275b2301dad6dad92115d91e19fb9b24d510f (alpine 3.23.7)",
-          "installedVersion": "8.22.0-r0",
-          "severity": "HIGH",
-          "advisories": ["CVE-2026-92392"]
-        },
-        {
-          "name": "github.com/go-jose/go-jose/v4",
-          "target": "usr/bin/caddy",
-          "path": "usr/bin/caddy",
-          "installedVersion": "v4.1.5",
-          "severity": "HIGH",
-          "advisories": ["CVE-2026-116587"]
-        },
-        {
-          "name": "golang.org/x/net",
-          "target": "usr/bin/caddy",
-          "path": "usr/bin/caddy",
-          "installedVersion": "v0.59.0",
-          "severity": "HIGH",
-          "advisories": ["CVE-2026-78661"]
-        }
-      ]
+      "packages": []
     },
     {
-      "image": "ghcr.io/lhsalas/pto-calendar-nginx:1.30.8-alpine3.24-slim-openssl-3.5.10-r0-9fe89f7d4a76-47964424691-1@sha256:bb6309edf2577bc8a843303040cbf2a64823d0c5b4b93a7a33d9955f0620194a",
+      "image": "nginx:1.30-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682",
       "targets": [
-        "ghcr.io/lhsalas/pto-calendar-nginx:1.30.8-alpine3.24-slim-openssl-3.5.10-r0-9fe89f7d4a76-47964424691-1@sha256:bb6309edf2577bc8a843303040cbf2a64823d0c5b4b93a7a33d9955f0620194a (alpine 3.24.4)"
+        "nginx:1.30-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682 (alpine 3.24.4)"
       ],
       "packages": []
     },
@@ -71,12 +30,13 @@
       "packages": []
     },
     {
-      "image": "ghcr.io/lhsalas/pto-calendar-postgres:16.16-alpine3.24-openssl-3.5.10-r0-9fe89f7d4a76-47964429126-1@sha256:6aac3deefc6c267e76f1cc99f0d47920d205cd3b014974d5ebdcdc8e0485b051",
+      "image": "postgres:16-alpine3.24@sha256:39c81b2e7ff2cfdfbe6397eb75bffe03963fe596e17cfe73c0836fc6a8a79ca3",
       "targets": [
-        "ghcr.io/lhsalas/pto-calendar-postgres:16.16-alpine3.24-openssl-3.5.10-r0-9fe89f7d4a76-47964429126-1@sha256:6aac3deefc6c267e76f1cc99f0d47920d205cd3b014974d5ebdcdc8e0485b051 (alpine 3.24.4)",
+        "postgres:16-alpine3.24@sha256:39c81b2e7ff2cfdfbe6397eb75bffe03963fe596e17cfe73c0836fc6a8a79ca3 (alpine 3.24.4)",
         "usr/local/bin/gosu"
       ],
       "packages": []
     }
-  ]
+  ],
+  "mode": "strict"
 }
