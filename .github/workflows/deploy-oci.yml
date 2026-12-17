@@ -26,11 +26,9 @@ env:
   OCI_DEPLOY_USER: ${{ vars.OCI_DEPLOY_USER || 'deploy' }}
 
 jobs:
-  # #308: the single fail-closed release gate. It runs before the production
-  # environment, its secrets and the SSH connection exist, with a read-only
-  # token, and it never checks out, imports or executes release-candidate
-  # code. The deploy job can only start when this job explicitly emits the
-  # accepted outputs for the current deploy workflow attempt.
+  # The verifier uses a read-only token and never executes candidate code.
+  # Only the deploy job receives SSH credentials, after the verifier accepts
+  # the exact release for the current workflow attempt.
   verify:
     name: Verify release gate
     if: vars.OCI_PRODUCTION_DEPLOY_ENABLED == 'true'
@@ -728,7 +726,6 @@ jobs:
       vars.OCI_PRODUCTION_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: production
     permissions: {}
     steps:
       - name: Deploy exact ref on OCI

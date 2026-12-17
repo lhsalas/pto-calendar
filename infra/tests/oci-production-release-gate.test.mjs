@@ -406,17 +406,16 @@ test('the gate contract is tied to the real committed CI workflow', () => {
 
 // ---------------------------------------------------------------- wiring ----
 
-test('the gate is the single verifier and runs before the production environment', () => {
+test('the gate is the single verifier and neither job binds a GitHub environment', () => {
   assert.ok(verifyBlock, 'the verify job must exist');
   assert.match(deployBlock, /^ {4}needs: verify$/m);
-  assert.match(deployBlock, /^ {4}environment: production$/m);
+  assert.doesNotMatch(workflow, /^\s*["']?environment["']?\s*:/m);
   assert.equal((workflow.match(/uses: actions\/github-script@/g) ?? []).length, 1);
   assert.equal((workflow.match(/listForRef|checks\.listFor/g) ?? []).length, 0);
 });
 
-test('the gate job receives no production secret, environment or candidate code', () => {
+test('the gate job receives no production secret or candidate code', () => {
   assert.doesNotMatch(verifyBlock, /secrets\./);
-  assert.doesNotMatch(verifyBlock, /environment:/);
   assert.doesNotMatch(verifyBlock, /actions\/checkout/);
   assert.doesNotMatch(verifyBlock, /^ {8}run:/m);
   assert.equal((verifyBlock.match(/^ {8}uses: /gm) ?? []).length, 1);
@@ -430,8 +429,7 @@ test('the gate declares the deploy attempt and the trusted workflow snapshot', (
   assert.match(verifyBlock, /^ {10}DEPLOY_RUN_ATTEMPT: \$\{\{ github\.run_attempt \}\}$/m);
   assert.match(verifyBlock, /^ {10}DEPLOY_WORKFLOW_SHA: \$\{\{ github\.workflow_sha \}\}$/m);
   assert.match(verifyBlock, /^ {6}gate_attempt: \$\{\{ steps\.gate\.outputs\.gate_attempt \}\}$/m);
-  // The deploy job condition must bind the outputs to this deploy attempt and
-  // is evaluated at job level, before the production environment.
+  // Check the current attempt before any deployment step can run.
   assert.match(deployCondition, /needs\.verify\.outputs\.accepted == 'true'/);
   assert.match(
     deployCondition,
@@ -439,8 +437,8 @@ test('the gate declares the deploy attempt and the trusted workflow snapshot', (
   );
   assert.match(deployCondition, /vars\.OCI_PRODUCTION_DEPLOY_ENABLED == 'true'/);
   const conditionIndex = deployBlock.indexOf('    if: >-');
-  const environmentIndex = deployBlock.indexOf('    environment: production');
-  assert.ok(conditionIndex > -1 && conditionIndex < environmentIndex);
+  const stepsIndex = deployBlock.indexOf('    steps:');
+  assert.ok(conditionIndex > -1 && stepsIndex > -1 && conditionIndex < stepsIndex);
 });
 
 test('the deploy job condition fails closed for missing or prior-attempt outputs', () => {
@@ -524,7 +522,6 @@ test('the deploy workflow keeps its existing production guards', () => {
     'OCI_SSH_PRIVATE_KEY',
     'Verify CI succeeded for this commit',
     'StrictHostKeyChecking=yes',
-    'environment: production',
     'production-deploy-oci',
     'id-token: none',
     '/opt/pto-calendar/infra/deploy/deploy.sh',

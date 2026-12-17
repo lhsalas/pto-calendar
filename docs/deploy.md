@@ -177,13 +177,16 @@ Do not run the development seed in production.
 
 ## 3. Deploying releases
 
-**Production hold (#309).** Keep `OCI_PRODUCTION_DEPLOY_ENABLED=false` until
-the owner separately authorizes a release. The owner retired the image gate
-in #247. Its closure date has no role in tag CI or release verification.
-Passing CI does not authorize a tag, publication, deployment or VM recovery.
+**Release control.** With `OCI_PRODUCTION_DEPLOY_ENABLED=true`, a verified
+release deploys automatically. There is no reviewer prompt between verification
+and SSH. Obtain release approval and complete the
+[database preflight](#52-applying-the-exclusion-constraint-migration-safely)
+before pushing a release tag or starting a manual deployment. The tag pattern
+also accepts prereleases such as `v3.0.0-rc.1`. Set the repository switch to
+`false` to pause new deployments.
 
-The OCI deployment workflow is `.github/workflows/deploy-oci.yml`. Once
-separately authorized and enabled, it has two entrypoints:
+The OCI deployment workflow in `.github/workflows/deploy-oci.yml` supports
+automatic and manual releases.
 
 - `workflow_run: workflows: [CI], types: [completed]` — observes completed
   CI. Only CI triggered by an eligible release-tag push can qualify.
@@ -245,15 +248,15 @@ TLS termination path simple and avoids depending on DNS for the deploy.
 There is no direct tag-push trigger in `deploy-oci.yml`: ordinary `master` or
 PR CI completion is not a release.
 
-The `production` environment restricts deployments to the `master` branch,
-requires reviewer approval and disables administrator bypass. Check these
-settings before any re-enable. A branch rule alone cannot distinguish an old
-run on `master` from a current one. Before approving, confirm the workflow
-revision, tag, run and attempt, and reject stale reruns.
+The verifier requires the workflow to run from the default branch (`master`).
+It reads no SSH secrets. Only the deploy job uses the three repository secrets
+listed above, after the verifier accepts the tag and commit for that attempt.
+For a manual deployment, select `master` as the workflow branch and enter the
+exact release tag. Confirm the tagged commit was merged into `master`.
 
 Do not fall back to direct-host recovery on the VM if verification fails.
-After the hold is lifted, obtain separate authorization for recovery and use
-the verified release ref and expected commit SHA:
+For an authorized recovery, supply the verified release ref and expected commit
+SHA to the recovery command.
 
 ```bash
 ssh deploy@<reserved-public-ip>
