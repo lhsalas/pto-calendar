@@ -8,12 +8,65 @@ This repository contains planning and technical documentation for a small intern
 pto-calendar/
 ├── backend/     # Node.js + Express + TypeScript + Prisma + PostgreSQL
 ├── frontend/    # React + TypeScript (Vite) + Tailwind CSS
-├── cli/         # Private read-only PTO terminal client (#261)
+├── cli/         # PTO terminal client and optional agent skill
+├── mcp/         # Local stdio MCP server
 ├── packages/
 │   ├── api-client/  # Shared typed HTTP client for the REST API (#259)
 │   └── agent-auth/  # Origin-bound local profiles for agent adapters (#260)
 └── docs/        # Project documentation (see below)
 ```
+
+## Install the CLI and MCP with an agent
+
+Copy the prompt below into a local agent that can run commands on your Linux
+machine. One private bundle installs both tools. For a fresh install, get
+the bundle and a separately trusted `SHA256SUMS` from the maintainer.
+Check the [runtime requirements](docs/agent-artifacts.md#runtime-floor)
+and [offline npm cache](docs/agent-artifacts.md#install-in-a-fresh-private-slot-consumer).
+For the optional global CLI skill, also make the reviewed
+[`SKILL.md`](cli/skills/pto-calendar-cli/SKILL.md) available locally.
+**Installation needs no access token.** Keep passwords and tokens out of chat.
+
+```text
+Install PTO Calendar 0.1.0 for my user. Never ask for, look up, save or
+display an access token or password. Do not run auth commands, read secret
+stores or .env files, enable writes, or access calendar data.
+
+Use only $HOME/.local/share/pto-calendar/agent-slots/0.1.0/node_modules/.bin
+for PTO commands. Reuse that slot only if I identified it as verified.
+Otherwise install into a fresh slot. Never overwrite an install.
+
+Follow "Install in a fresh private slot" in a trusted local copy of
+docs/agent-artifacts.md or read it anonymously at
+https://github.com/lhsalas/pto-calendar/blob/b181b806cbc69dcbdfb0f9ae6424a909fc284b50/docs/agent-artifacts.md#install-in-a-fresh-private-slot-consumer
+Check Linux, Node >=26.15.0, npm >=10, Bash, GNU tar and GNU mv as documented.
+Ask only for missing non-secret paths (guide, private bundle, separately
+trusted SHA256SUMS outside it, warmed npm cache, optional local SKILL.md).
+Verify and install offline. Stop on missing prerequisites or failed checks.
+Never sign in to fetch files or install PTO from a registry.
+
+Check pto --version and pto --help by absolute path. If supported, copy
+cli/skills/pto-calendar-cli/SKILL.md from a trusted local source into
+pto-calendar-cli/ in your user-level skills directory for all projects.
+If unavailable or already present, report it. Do not clone or overwrite.
+
+Register pto in this client's user-level MCP settings only. Use the
+absolute installed pto-mcp path, local stdio, arguments --profile work
+and PTO_MCP_WRITES=0. Leave PTO_API_ORIGIN and PTO_API_TOKEN unset.
+Keep credentials out of config. Preserve unrelated settings and require
+per-call approval. If unsupported, report that and skip registration.
+
+If registered, initialize, send notifications/initialized and request
+tools/list. Expect only pto_list and pto_get with descriptions and schemas.
+Do not call the tools.
+Report paths, checks and pending steps. Leave authentication to me.
+```
+
+Use the [CLI prompt](cli/README.md#install-the-cli-with-an-agent)
+or the [MCP prompt](mcp/README.md#install-mcp-with-an-agent) for just one
+integration. MCP supplies its own tool descriptions and schemas.
+When access is approved, [set up the shared profile privately](cli/README.md#connect-your-account-privately).
+Production access remains gated by [#269](https://github.com/lhsalas/pto-calendar/issues/269).
 
 ## Documents
 
@@ -80,9 +133,8 @@ secret.
 - **File:** [`docs/agent-access-delivery-plan.md`](docs/agent-access-delivery-plan.md)
 - **Purpose:** Approved scope/security/API/compatibility contracts, complete
   backlog-first ordering, dependency-aware parallel waves and release gates for
-  [#246](https://github.com/lhsalas/pto-calendar/issues/246). Both CLI and local
-  stdio MCP are planned; neither is shipped by this documentation. All 11
-  pre-existing issues must be delivered before new feature implementation.
+  [#246](https://github.com/lhsalas/pto-calendar/issues/246). The CLI and local
+  stdio MCP server share the [private installation guide](docs/agent-artifacts.md).
 
 ## Functional Summary
 
@@ -90,8 +142,8 @@ The app is intended to support:
 
 - Authenticated access only
 - Session-only personal-token management: all three roles manage their own credentials through `GET/POST /auth/tokens`, `DELETE /auth/tokens/:id` and `POST /auth/tokens/revoke-all`. Issuance verifies the current password every time, shares the failed-auth limiter, defaults to read-only/90 days and enforces the 365-day/ten-active-token limits. Responses are `no-store`; the raw token appears only in the 201 issuance response. Bearer/mixed credentials cannot manage tokens.
-- Scoped bearer REST (#251): only explicit PTO methods and safe `GET /auth/me` accept cookie-free PATs when `PAT_AUTH_ENABLED=true`. `PAT_WRITES_ENABLED=true` is a separate write gate; **both flags default false in every environment and remain off for production**. Scopes, live role and record ownership must all pass, including legacy PUT; self-only lead tokens cannot edit colleagues. Notes need explicit note-read permission plus record authority on detail/create/PUT; list notes remain null. Invalid, duplicate or mixed credentials never fall back to cookies. The all-role own-token settings UI (#254) is implemented on the current branch; CLI/MCP clients, the remaining client stories and the separate pilot gates remain outstanding—not production readiness or rollout authorization.
-- Own personal access tokens (#254, implemented on the current branch): `/settings/tokens` is an ordinary account page — an **API access** entry in the shared signed-in header on every signed-in route, the normal signed-in-user protection and no admin or team-lead gate — where every member, team lead and administrator manages **only their own** tokens. Issuance asks for the current password (verified on the server; never stored, logged or echoed), defaults to read-only scopes and a 90-day lifetime with 30/90/180/365 offered, and shows the raw secret exactly once in a copy-once dialog with explicit loss-and-replacement guidance. The secret stays in component memory, is cleared on close/navigation/unmount, and is never written to `localStorage` or configured through a `VITE_*` variable. The list shows owned metadata only — name, prefix, scopes, created/expiry/last-used, the server-computed absolute expiry with the reader's time zone, and the Active/Expired/Revoked/Invalidated status — plus a near-expiry warning; an existing secret is never revealed. Revoke-one and revoke-all use confirmation dialogs that need a valid session but no password, and signing out stays a separate action that does not revoke tokens. The CLI/local MCP section is placeholder-only: nothing is distributed yet, so there is nothing to install and nothing to paste, and it explains that an assistant can see whatever the tool sends it — including note text — and that this reaches the configured AI provider, so a token is never pasted into a chat.
+- Scoped bearer REST (#251): only explicit PTO methods and safe `GET /auth/me` accept cookie-free PATs when `PAT_AUTH_ENABLED=true`. `PAT_WRITES_ENABLED=true` is a separate write gate; **both flags default false in every environment and remain off for production**. Scopes, live role and record ownership must all pass, including legacy PUT; self-only lead tokens cannot edit colleagues. Notes need explicit note-read permission plus record authority on detail/create/PUT; list notes remain null. Invalid, duplicate or mixed credentials never fall back to cookies. The CLI and local MCP server are available for private installation. The rollout still requires separate pilot approval.
+- Own personal access tokens (#254, implemented on the current branch): `/settings/tokens` is an ordinary account page — an **API access** entry in the shared signed-in header on every signed-in route, the normal signed-in-user protection and no admin or team-lead gate — where every member, team lead and administrator manages **only their own** tokens. Issuance asks for the current password (verified on the server; never stored, logged or echoed), defaults to read-only scopes and a 90-day lifetime with 30/90/180/365 offered, and shows the raw secret exactly once in a copy-once dialog with explicit loss-and-replacement guidance. The secret stays in component memory, is cleared on close/navigation/unmount, and is never written to `localStorage` or configured through a `VITE_*` variable. The list shows owned metadata only — name, prefix, scopes, created/expiry/last-used, the server-computed absolute expiry with the reader's time zone, and the Active/Expired/Revoked/Invalidated status — plus a near-expiry warning; an existing secret is never revealed. Revoke-one and revoke-all use confirmation dialogs that need a valid session but no password, and signing out stays a separate action that does not revoke tokens. The settings page warns that tool results, including notes, can reach the configured AI provider. Keep tokens out of chat and use the [installation prompt](#install-the-cli-and-mcp-with-an-agent) for setup.
 - Credential-attributed audit trail (#252): PTO create/update/delete and the personal-token lifecycle write their audit row in the **same transaction** as the mutation, so a denied, invalid or rolled-back change leaves no committed success record. Each row carries the actor, the credential type (`session`, `personal_access_token`, `setup_token`, `operator`), the source public token ID where one applies, the target owner, the timestamp and the safe correlation ID. Attribution comes only from verified server state; client labels and user-agent strings are not identity. Audit rows never contain note text, raw tokens, digests or passwords, and they survive token revocation and credential deletion. The trail stays internal: no audit browsing endpoint or UI is added.
 - Team member and team lead roles
 - PTO CRUD operations
@@ -242,9 +294,7 @@ For a disposable local Playwright run see [`docs/testing-strategy.md` §8.3](doc
 
 `packages/api-client` holds the shared, runtime-neutral typed HTTP client for
 the REST API (issue [#259](https://github.com/lhsalas/pto-calendar/issues/259)).
-It is the single place where the API contract is encoded, so the planned CLI
-and local MCP adapters can share one tested implementation instead of shelling
-out to each other.
+The CLI and local MCP server share this implementation of the API contract.
 
 - Explicit base URL and credential injection; the credential is bound to one
   normalized trusted origin. HTTPS is required, with an explicit loopback-only
@@ -282,7 +332,9 @@ approved operation for explicit reconciliation rather than silently retrying.
 This is workspace source, not a distributed artifact or production activation.
 
 The [private MCP workspace](mcp/README.md) builds `pto-mcp`, a local stdio
-server with the read-only `pto_list` and `pto_get` tools. It uses the same
+server. It advertises `pto_list` and `pto_get` by default. The local write
+switch adds `pto_create`, `pto_update` and `pto_delete`, each requiring a
+preview and separate approval to apply. It uses the same
 origin-bound credentials without copying cookies or asking for a token in a
 tool call. A detail note is withheld unless the call explicitly requests
 it and the API authorizes access. No hosted server or client setup is shipped.

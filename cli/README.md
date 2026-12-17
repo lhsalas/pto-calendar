@@ -1,17 +1,97 @@
 # `@pto-calendar/cli`
 
-Terminal client for the PTO Calendar API. This is a private workspace for the
-CLI stages of the personal-token work. Read commands are available; `create`,
-`update` and `delete` are implemented behind the explicit local and service
-write gates described in [Writable commands](#writable-commands). No part of
-this workspace publishes an npm artifact, provides a global install, ships a
-container image or starts a hosted service. Build and run it from this
-checkout, and use only disposable test data and reserved placeholder origins.
+Terminal client for the PTO Calendar API. Use the private bundle for a
+per-user installation or build this workspace for development. Reads are
+available by default. See [Writable commands](#writable-commands) for the
+separate local and service controls on `create`, `update` and `delete`.
 
 The CLI exposes help, version, credential setup/status/removal, `list`, `get`,
 `create`, `update` and `delete`. A missing scope, a disabled service gate or a
 missing local write switch is refused with a fixed safe failure; the CLI never
 mints, broadens or substitutes a token.
+
+## Install the CLI with an agent
+
+Copy this prompt into a local agent with shell access on Linux. A fresh
+install needs Node.js 26.15.0 or newer, npm 10 or newer, a warmed npm cache,
+the private bundle and a separately trusted `SHA256SUMS`. The bundle includes
+both executables. This prompt sets up the CLI and its optional global skill
+without signing in.
+
+```text
+Install the PTO Calendar 0.1.0 CLI for my user. Never ask for, look up,
+store or print an access token or password. Leave credential stores and
+.env files alone. Do not run auth commands, enable writes or query PTO.
+
+Use only $HOME/.local/share/pto-calendar/agent-slots/0.1.0/node_modules/.bin
+for PTO commands. Reuse that slot only if I identified it as verified.
+Otherwise install into a fresh slot. Never overwrite an install.
+
+Follow "Install in a fresh private slot" in a trusted local copy of
+docs/agent-artifacts.md or read it anonymously at
+https://github.com/lhsalas/pto-calendar/blob/b181b806cbc69dcbdfb0f9ae6424a909fc284b50/docs/agent-artifacts.md#install-in-a-fresh-private-slot-consumer
+Check Linux, Node >=26.15.0, npm >=10, Bash, GNU tar and GNU mv as documented.
+Ask only for missing non-secret paths (guide, private bundle, separately
+trusted SHA256SUMS outside it, warmed npm cache, optional local SKILL.md).
+Verify and install offline. Stop on missing prerequisites or failed checks.
+Never sign in to fetch files or install PTO from a registry.
+
+Check pto --version and pto --help by absolute path. If supported, copy
+cli/skills/pto-calendar-cli/SKILL.md from a trusted local source into
+pto-calendar-cli/ in your user-level skills directory for all projects.
+If unavailable or already present, report it. Do not clone or overwrite.
+Report paths, checks and how to reload. Leave authentication to me.
+```
+
+## Global CLI skill
+
+The `pto-calendar-cli` skill teaches the agent to use the installed CLI
+across projects. It lives in the [source repository](https://github.com/lhsalas/pto-calendar)
+at `cli/skills/pto-calendar-cli/SKILL.md`. The private bundle omits this
+file. MCP clients can discover tools directly from the server.
+
+To copy it yourself, choose the personal skills directory for your agent.
+
+| Agent                                                                                                   | Personal directory          |
+| ------------------------------------------------------------------------------------------------------- | --------------------------- |
+| [Codex](https://developers.openai.com/codex/skills/)                                                    | `~/.agents/skills`          |
+| [Claude Code](https://code.claude.com/docs/en/skills)                                                   | `~/.claude/skills`          |
+| [OpenCode](https://opencode.ai/docs/skills/)                                                            | `~/.config/opencode/skills` |
+| [GitHub Copilot in VS Code](https://code.visualstudio.com/docs/agents/reference/agent-skills-reference) | `~/.copilot/skills`         |
+
+Run from the repository root. Change the first line for your agent. The
+second `mkdir` stops the copy if the skill directory already exists.
+
+```sh
+skills="$HOME/.agents/skills"
+mkdir -p "$skills" &&
+  mkdir "$skills/pto-calendar-cli" &&
+  cp cli/skills/pto-calendar-cli/SKILL.md "$skills/pto-calendar-cli/"
+```
+
+Reload the agent if needed. From another project, try “Use pto-calendar-cli
+to show the command for listing my PTO next month. Use profile work and
+https://pto.example.com as placeholders. Don't run it.”
+
+## Connect your account privately
+
+Skip this step if the `work` profile is already configured. Once access is
+approved, create a read-only token under **API access** (`/settings/tokens`)
+in your browser. Replace `https://pto.example.com` with your approved HTTPS
+origin and run these commands **yourself in a separate private terminal**
+with `PTO_API_ORIGIN` and `PTO_API_TOKEN` unset.
+Enter the token only at the hidden prompt. Never send it to the agent.
+
+```sh
+pto_bin="$HOME/.local/share/pto-calendar/agent-slots/0.1.0/node_modules/.bin/pto"
+origin='https://pto.example.com'
+"$pto_bin" auth set --profile work --origin "$origin" --storage keyring &&
+  "$pto_bin" auth status --profile work --origin "$origin"
+```
+
+`auth status` contacts the service. Keep the keyring unlocked and use the
+same `work` profile for MCP. If the keyring is unavailable, fix it before
+continuing. See [Auth setup](#auth-setup) for options.
 
 ## Requirements and build
 
