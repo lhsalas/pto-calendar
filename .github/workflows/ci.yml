@@ -248,7 +248,6 @@ jobs:
               'OCI_SSH_PRIVATE_KEY',
               'Verify CI succeeded for this commit',
               'StrictHostKeyChecking=yes',
-              'environment: production',
               'production-deploy-oci',
               'id-token: none',
               '/opt/pto-calendar/infra/deploy/deploy.sh',

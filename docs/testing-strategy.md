@@ -922,15 +922,16 @@ are retired. `Security scan` runs on every CI event.
 The [OCI deployment workflow](deploy.md#3-deploying-releases) verifies the
 latest matching tag run, its current attempt, the exact SHA and ref, all
 required jobs and a successful npm audit step. Image reports and the state of
-#247 are outside that decision. The production switch and approval remain
-separate controls.
+#247 are outside that decision. With the repository switch enabled, verification
+leads directly to deployment. Regression tests check that only the deploy job
+uses SSH secrets and that a missing or stale verification result blocks it.
 
 ### 10.5 Secrets
 - `DATABASE_URL` for the Postgres service container (set per job, never from repo secrets).
 - OCI deployment uses `OCI_HOST`,
   `OCI_DEPLOY_USER`, `OCI_PRODUCTION_DEPLOY_ENABLED`, `OCI_KNOWN_HOSTS`,
-  `OCI_SSH_HOST`, and `OCI_SSH_PRIVATE_KEY` from repository configuration. The
-  job uses the `production` environment and has no OIDC permission.
+  `OCI_SSH_HOST`, and `OCI_SSH_PRIVATE_KEY` from repository configuration.
+  The deploy job has no OIDC permission.
 - `OCI_DB_PASSWORD`, `OCI_SESSION_SECRET`, `OCI_RATE_LIMIT_REDIS_URL`, and
   `OCI_BACKUP_ENCRYPTION_KEY` remain recovery copies in GitHub, not workflow
   inputs. The application and daily backup timer read the VM's protected `.env`.
