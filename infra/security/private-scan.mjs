@@ -234,6 +234,20 @@ export function verifyScan(directory, images, policy) {
     const checked = evaluateImage(result.image, raw, legacy, policy, '.trivyignore.yaml');
     assert.equal(checked.rawBlocking, 0, 'blocking raw findings');
     assert.deepEqual(checked.rejected, []);
+    // Every deployed ARM64 image, including the retained Nginx base, must
+    // contain the reviewed package set even when Trivy reports no findings.
+    // evaluateImage already requires identical raw and converted inventories.
+    const os = raw.Results.filter((r) => r.Class === 'os-pkgs' && r.Type === 'alpine');
+    assert.equal(os.length, 1, 'expected one Alpine package inventory');
+    for (const name of ['busybox', 'busybox-binsh', 'ssl_client']) {
+      const matches = os[0].Packages.filter((pkg) => pkg.Name === name);
+      assert.equal(matches.length, 1, 'incomplete or duplicate ARM64 BusyBox inventory');
+      const pkg = matches[0];
+      assert.ok(
+        pkg.Version === '1.37.0-r32' && pkg.SrcName === 'busybox' && pkg.SrcVersion === pkg.Version,
+        'unexpected ARM64 BusyBox revision or source',
+      );
+    }
     for (const target of raw.Results) {
       assert.equal(target.Secrets?.length ?? 0, 0, 'private scan found secrets');
       findings += target.Vulnerabilities?.length ?? 0;

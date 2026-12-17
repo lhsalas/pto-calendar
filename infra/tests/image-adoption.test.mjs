@@ -96,6 +96,10 @@ test('review files use exactly four pins, preserve Nginx and isolate npm from th
     tracked('docker-compose.prod.yml')
       .replace(caddy, pins.caddy)
       .replace(postgres, pins.postgres)
+      .replace(
+        '- CMD-SHELL\n        - pg_isready -U ${DB_USER:-pto} -d ${DB_NAME:-pto}',
+        '- CMD\n        - pg_isready\n        - -U\n        - "${DB_USER:-pto}"\n        - -d\n        - "${DB_NAME:-pto}"',
+      )
       .replace('- npx\n      - prisma', '- node\n      - node_modules/prisma/build/index.js')
       .replace('- npx\n      - tsx', '- npx\n      - --offline\n      - tsx'),
   );
@@ -148,7 +152,15 @@ test('controller checks both Trivy reports against the rendered ARM64 inventory'
           Class: 'os-pkgs',
           Type: 'alpine',
           Target: image + ' (alpine 3.24.4)',
-          Packages: [{ Name: 'musl', Version: '1.2.6-r3' }],
+          Packages: [
+            { Name: 'musl', Version: '1.2.6-r3' },
+            ...['busybox', 'busybox-binsh', 'ssl_client'].map((Name) => ({
+              Name,
+              Version: '1.37.0-r32',
+              SrcName: 'busybox',
+              SrcVersion: '1.37.0-r32',
+            })),
+          ],
         },
       ],
     };
@@ -165,12 +177,50 @@ test('controller checks both Trivy reports against the rendered ARM64 inventory'
   const verify = () => verifyScan(dir, images, policy);
   assert.equal(verify(), 0);
   for (const [index, report] of reports.entries()) {
+    const updateBoth = (value) => {
+      for (const stage of ['raw', 'legacy']) write('0' + index + '-' + stage + '.json', value);
+    };
+    // A matching raw/converted pair and a passing summary are insufficient.
+    for (const mutate of [
+      (packages) => packages.splice(1, 1),
+      (packages) => packages.push(packages[2]),
+      (packages) => (packages[3].SrcName = 'other'),
+      (packages) => (packages[1].SrcVersion = '1.37.0-r31'),
+      (packages) => (packages[2].Version = packages[2].SrcVersion = '1.37.0-r34'),
+    ]) {
+      const changed = structuredClone(report);
+      mutate(changed.Results[0].Packages);
+      updateBoth(changed);
+      assert.throws(verify, /ARM64 BusyBox/);
+    }
+    for (const [id, fix] of [
+      ['CVE-2026-38754', '1.37.0-r33'],
+      ['CVE-2026-38753', '1.37.0-r34'],
+    ]) {
+      const changed = structuredClone(report);
+      changed.Results[0].Vulnerabilities = [
+        {
+          VulnerabilityID: id,
+          PkgName: 'busybox',
+          InstalledVersion: '1.37.0-r32',
+          Severity: 'HIGH',
+          FixedVersion: fix,
+        },
+      ];
+      updateBoth(changed);
+      assert.throws(verify, /blocking raw findings/);
+    }
+    updateBoth(report);
     for (const stage of ['raw', 'legacy']) {
       const file = '0' + index + '-' + stage + '.json';
       const incomplete = structuredClone(report);
       incomplete.Results.at(-1).Packages = [];
       write(file, incomplete);
       assert.throws(verify, /missing package coverage/);
+      const missing = structuredClone(report);
+      missing.Results[0].Packages.pop();
+      write(file, missing);
+      assert.throws(verify, /legacy filtering must not change coverage/);
       write(file, report);
     }
   }
@@ -284,6 +334,14 @@ test('native adoption is confined to the read-only dry run with the pinned datab
   assert.ok(db.includes('test "$(readlink /bin/sh)" = /bin/busybox'));
   assert.ok(db.includes('cmp expected-busybox.sha256 "$kind-busybox.sha256"'));
   assert.match(smoke, /exercise adopted-backend/);
+  assert.ok(
+    smoke.includes(
+      '.services.db.healthcheck.test == ["CMD","pg_isready","-U","pto","-d","pto_test"]',
+    ),
+  );
+  assert.ok(smoke.includes('.services.db.healthcheck.test[1:][]'));
+  assert.ok(smoke.includes('"$engine" exec "$db" "${probe[@]}"'));
+  assert.match(smoke, /\[\[ \$ready == true \]\] \|\| .*exit 1/);
   assert.match(smoke, /cmp - expected\.sha256/);
   assert.doesNotMatch(db + smoke, /\b(login|push|publish)\b|deploy\.sh|--privileged|docker\.sock/);
 });

@@ -167,8 +167,13 @@ export function prepare(mode, input, output, base = root) {
     postgres,
     pins.postgres,
   );
-  const migration = replaceOnce(
+  const readiness = replaceOnce(
     compose,
+    '        - CMD-SHELL\n        - pg_isready -U ${DB_USER:-pto} -d ${DB_NAME:-pto}\n',
+    '        - CMD\n        - pg_isready\n        - -U\n        - "${DB_USER:-pto}"\n        - -d\n        - "${DB_NAME:-pto}"\n',
+  );
+  const migration = replaceOnce(
+    readiness,
     '      - npx\n      - prisma\n',
     '      - node\n      - node_modules/prisma/build/index.js\n',
   );

@@ -376,7 +376,8 @@ function scan(f) {
     const raw=image ? {
       SchemaVersion:2,Trivy:{Version:'0.76.2'},ArtifactName:input,ArtifactType:'container_image',
       Metadata:{ImageID:'sha256:'+'b'.repeat(64),RepoDigests:[digest],Reference:digest,ImageConfig:{os:'linux',architecture:'arm64'}},
-      Results:[{Class:'os-pkgs',Type:'alpine',Target:'Alpine',Packages:[{Name:'private-pkg',Version:'1'}],
+      Results:[{Class:'os-pkgs',Type:'alpine',Target:'Alpine',Packages:[{Name:'private-pkg',Version:'1'},
+        ...['busybox','busybox-binsh','ssl_client'].map(Name=>({Name,Version:'1.37.0-r32',SrcName:'busybox',SrcVersion:'1.37.0-r32'}))],
         Vulnerabilities:[{VulnerabilityID:'CVE-2026-1111',PkgName:'private-pkg',InstalledVersion:'1',Severity:'HIGH'}]}]
     }: JSON.parse(fs.readFileSync(input));
     fs.writeFileSync(args[args.indexOf('--output')+1],JSON.stringify(raw));

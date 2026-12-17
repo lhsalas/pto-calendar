@@ -56,10 +56,20 @@ exercise() (
   }
   start --network-alias db -e POSTGRES_USER=pto -e POSTGRES_PASSWORD=pto -e POSTGRES_DB=pto_test "$postgres"
   db=${containers[0]}
+  # Wait for the final server, since initdb also starts a temporary socket.
+  local ready=false
   for _ in {1..45}; do
-    if "$engine" exec "$db" pg_isready -h 127.0.0.1 -U pto -d pto_test >/dev/null; then break; fi
+    if "$engine" exec "$db" pg_isready -h 127.0.0.1 -U pto -d pto_test >/dev/null; then
+      ready=true
+      break
+    fi
     sleep 1
   done
+  [[ $ready == true ]] || { echo 'PostgreSQL readiness timed out' >&2; exit 1; }
+  if [[ $backend == adopted-backend ]]; then
+    "$engine" exec "$db" "${probe[@]}" >/dev/null
+    echo 'Verified direct PostgreSQL health check from Compose'
+  fi
   envs=(-e NODE_ENV=test -e PORT=3000 -e "SESSION_SECRET=$(openssl rand -hex 32)"
         -e 'DATABASE_URL=postgresql://pto:pto@db:5432/pto_test?schema=public')
   "$engine" run --rm --network "$net" "${envs[@]}" "$prefix:$backend" "$@" migrate deploy --config=backend/prisma.config.ts
@@ -115,14 +125,16 @@ if [[ -n ${ADOPTION_DATABASE_SOURCE:-} ]]; then
   frontend=adopted-frontend
   # Resolve configuration only. Use the isolated network above, no host ports.
   : > empty.env
-  DB_PASSWORD=fixture SESSION_SECRET=fixture CORS_ORIGIN=https://localhost HOST=localhost \
+  DB_USER=pto DB_NAME=pto_test DB_PASSWORD=fixture SESSION_SECRET=fixture CORS_ORIGIN=https://localhost HOST=localhost \
     ACME_EMAIL=ops@example.com RATE_LIMIT_REDIS_URL=rediss://example.invalid \
     docker compose --env-file "$work/empty.env" --profile bootstrap -f adoption/docker-compose.prod.yml config --format json > stack.json
   jq -e --arg pg "$postgres" --arg edge "$prefix:caddy" '
     .services.db.image == $pg and .services.caddy.image == $edge and
+    .services.db.healthcheck.test == ["CMD","pg_isready","-U","pto","-d","pto_test"] and
     .services.bootstrap.build.target == "build" and
     .services.bootstrap.command == ["npx","--offline","tsx","backend/prisma/bootstrap.ts"] and
     .services.migrate.command == ["node","node_modules/prisma/build/index.js","migrate","deploy","--config=backend/prisma.config.ts"]' stack.json >/dev/null
+  mapfile -t probe < <(jq -r '.services.db.healthcheck.test[1:][]' stack.json)
   mapfile -t bootstrap < <(jq -r '.services.bootstrap.command[]' stack.json)
   mapfile -t migrate < <(jq -r '.services.migrate.command[0:2][]' stack.json)
   docker build --pull=false -t "$prefix:$builder" -f adoption/backend/Dockerfile --target build adoption

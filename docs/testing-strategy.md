@@ -1136,8 +1136,13 @@ receipt hash. A shared source recipe requires a reviewed change to the pins.
 Run `node --test infra/tests/image-adoption.test.mjs` for offline checks of
 first-attempt tags, index digests, platform types and isolation from production.
 Reject marker digests and reuse of any active production digest.
-The controller verifier checks synthetic raw and converted reports for all
-four rendered images. A live authenticated scan remains a separate gate.
+The native proof runs the rendered Compose health check directly with
+`pg_isready` before migration. The controller verifier checks synthetic raw
+and converted reports for all four ARM64 images, including retained Nginx.
+Tests reject missing, duplicate or unexpected BusyBox packages and sources.
+They also simulate each of the two Alpine r32 advisories at fixable HIGH
+severity and require rejection even with a passing summary. A live
+authenticated scan and reconciliation with Alpine remain separate gates.
 
 [Candidate verification](../infra/runtime-base-images/candidates/README.md)
 runs on native Linux AMD64 and ARM64 for affected pull requests. It tests
