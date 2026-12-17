@@ -122,20 +122,36 @@ copies in a separate password vault: GitHub does not reveal stored secret
 values through its UI or API. Do not rotate or delete these values as part of
 the deployment sunset.
 
-### Personal-token rollout remains disabled
+### Personal access tokens for CLI and MCP
 
-`PAT_AUTH_ENABLED=false` and `PAT_WRITES_ENABLED=false` are the application
-defaults in every environment; `backend/.env.example` makes both explicit.
-#251's scoped REST foundation is **not** production enablement. Do not enable
-either flag on the VM as part of this delivery. The ADR's separate
-audit/quota/query/client/read-only/write pilot gates must pass first.
+Use **Settings → Secrets and variables → Actions → Variables** in the repository.
+The maintainer selected both flags for the next production release (#403).
+These are nonsecret switches. Never put a user's access token in either value.
 
-When a later authorized rollout explicitly enables authentication, the write
-flag remains a separate gate: issued write scopes alone cannot mutate. Turning
-auth off denies PAT requests without changing browser cookies; turning writes
-off leaves eligible read/status requests available. Configuration changes take
-effect at application startup; no route or client flag can override them.
-Keep CORS exact-origin and retain HTTPS/normal browser CSRF protections.
+| Desired access | `PAT_AUTH_ENABLED` | `PAT_WRITES_ENABLED` |
+|---|---|---|
+| Scoped reads and writes | `true` | `true` |
+| Read-only access | `true` | `false` |
+| Disable all token access | `false` | `false` |
+
+Only the OCI deployment step reads these variables. Unset or empty values
+default independently to `false`. Any other value besides lowercase `true` or
+`false` stops the job before SSH setup. Disabling authentication blocks all
+token requests regardless of the write setting. Browser sessions still work.
+Writes also require the matching token scope, current role and record permissions.
+Keep the local CLI and MCP write switches and per-operation approvals in place.
+
+**To change access or roll back**, set the desired pair, then start a fresh
+verified deployment of a compatible tag containing this change. Editing a
+variable alone leaves the running backend unchanged. The deployment command
+passes both settings to Compose for that invocation. Only the backend container
+receives them. The VM's `.env` stays unchanged. A manual container recreation
+without the settings uses the disabled defaults. Keep existing data and tokens
+intact. Never drop tables to disable access.
+
+Verify the two flags without printing the full container configuration.
+Check browser login and an authorized read using the CLI or MCP. Keep production
+checks read-only unless the maintainer approves a disposable account for writes.
 
 For a replacement VM that will restore an existing OCI backup, skip bootstrap
 so no temporary user is created:
@@ -234,6 +250,8 @@ Configure these production repository values:
 | Variable or secret | Type | Purpose |
 |---|---|---|
 | `OCI_PRODUCTION_DEPLOY_ENABLED` | variable | Explicit OCI deployment switch |
+| `PAT_AUTH_ENABLED` | variable | Allow scoped personal-token authentication |
+| `PAT_WRITES_ENABLED` | variable | Allow scoped writes when token authentication is enabled |
 | `OCI_HOST` | variable | OCI public hostname (used by HTTP smoke tests and Caddy/CORS) |
 | `OCI_DEPLOY_USER` | variable | Usually `deploy`; set to `ubuntu` for the first-time setup.sh run |
 | `OCI_KNOWN_HOSTS` | secret | Pinned SSH host key entry |
@@ -542,9 +560,9 @@ Remove only these obsolete **repository variables**:
 - `GCP_RATE_LIMIT_REDIS_URL_SECRET`, `GCP_REGION`
 - `GCP_RUNTIME_SERVICE_ACCOUNT`, `GCP_SESSION_SECRET_SECRET`
 
-Retain all six OCI workflow inputs from section 3 and all four recovery secrets
+Retain all eight OCI workflow inputs from section 3 and all four recovery secrets
 from section 2. Re-inventory names only: expect seven repository secrets and
-three variables unless unrelated entries were added. Preserve environment
+five variables unless unrelated entries were added. Preserve environment
 settings and unrelated configuration. Deleting GitHub entries does not revoke
 Google IAM, delete cloud secrets/archives, or alter the Firebase redirect;
 cloud teardown requires a separate approved task.

@@ -61,6 +61,14 @@ check('backend uses exact HTTPS CORS origin', /CORS_ORIGIN: \$\{CORS_ORIGIN:\?/.
 check('backend uses secure lax host cookies', /COOKIE_SECURE: 'true'[\s\S]*?COOKIE_SAME_SITE: lax[\s\S]*?COOKIE_DOMAIN: ''/.test(compose));
 check('backend uses the Upstash URL', /RATE_LIMIT_REDIS_URL: \$\{RATE_LIMIT_REDIS_URL:\?/.test(compose));
 check('backend trusts Caddy and nginx', /TRUST_PROXY_HOPS: '2'/.test(compose));
+const backendEnv = compose.match(/^  backend:\n(?: {4}.*\n)*?    environment:\n((?: {6}.*\n)+)/m)?.[1] ?? '';
+const configLines = compose.split('\n').filter((line) => !line.trimStart().startsWith('#'));
+for (const key of ['PAT_AUTH_ENABLED', 'PAT_WRITES_ENABLED']) {
+  const mapping = `      ${key}: '\${${key}:-false}'`;
+  check(`only the backend receives ${key} with a false default`,
+    backendEnv.split('\n').includes(mapping) &&
+    configLines.filter((line) => line.includes(key)).length === 1);
+}
 check('production image bases are digest-pinned',
   /^\s+image: postgres:16-alpine3\.24@sha256:[0-9a-f]{64}$/m.test(compose) &&
   /^FROM nginx:1\.30-alpine-slim@sha256:[0-9a-f]{64} AS runtime$/m.test(frontend) &&

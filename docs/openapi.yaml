@@ -47,8 +47,8 @@ info:
     disabled-write denials return 403 FORBIDDEN.
     Verification checks live expiry, revocation, password eligibility, credential
     version and role on every request: reset/revoke/demotion apply immediately.
-    Promotion cannot revive an invalidated token. These flags remain disabled
-    in production until the separate audit/quota/query/client/pilot gates pass.
+    Promotion cannot revive an invalidated token. The OCI deployment supplies
+    both flags from repository variables. Writes require both flags to be true.
     Authorization-bearing responses are no-store with safe X-Request-Id.
 
     ## Operational notes

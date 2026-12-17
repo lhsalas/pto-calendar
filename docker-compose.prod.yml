@@ -125,6 +125,9 @@ services:
       RATE_LIMIT_TOKEN_PASSWORD_MAX: '${RATE_LIMIT_TOKEN_PASSWORD_MAX:-20}'
       RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:?RATE_LIMIT_REDIS_URL is required}
       INSECURE_COOKIES_ALLOWED: 'false'
+      # Only the API needs the personal-token settings.
+      PAT_AUTH_ENABLED: '${PAT_AUTH_ENABLED:-false}'
+      PAT_WRITES_ENABLED: '${PAT_WRITES_ENABLED:-false}'
     expose:
       - '3000'
     networks:

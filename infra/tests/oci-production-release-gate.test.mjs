@@ -7,6 +7,7 @@
 // .github/workflows/ci.yml, not from duplicated constants.
 
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -423,6 +424,72 @@ test('the gate job receives no production secret or candidate code', () => {
   assert.match(deployBlock, /OCI_SSH_HOST: \$\{\{ secrets\.OCI_SSH_HOST \}\}/);
   assert.match(deployBlock, /OCI_SSH_PRIVATE_KEY: \$\{\{ secrets\.OCI_SSH_PRIVATE_KEY \}\}/);
   assert.match(deployBlock, /OCI_KNOWN_HOSTS: \$\{\{ secrets\.OCI_KNOWN_HOSTS \}\}/);
+});
+
+const deployStep = deployBlock.split('\n      - name: Deploy exact ref on OCI\n')[1].split('\n      - ')[0];
+const [deployEnv, deployScript] = deployStep.split('\n        run: |\n');
+const sshSetup = deployScript.indexOf('          install -d ');
+
+// Run the actual Bash preflight with synthetic inputs, stopping before SSH setup.
+function prepareDeployCommand(flags) {
+  assert.ok(sshSetup > 0, 'expected the SSH setup boundary');
+  const preflight = deployScript.slice(0, sshSetup);
+  return spawnSync('bash', ['-c', preflight + 'printf "%s" "$REMOTE_COMMAND"'], {
+    encoding: 'utf8',
+    env: {
+      TARGET_REF: TAG_REF,
+      TARGET_SHA: COMMIT,
+      OCI_HOST: 'pto.example.org',
+      OCI_SSH_HOST: '192.0.2.1',
+      OCI_DEPLOY_USER: 'deploy',
+      OCI_KNOWN_HOSTS: 'fixture',
+      OCI_SSH_PRIVATE_KEY: 'fixture',
+      ...flags,
+    },
+  });
+}
+
+test('only the OCI deployment step reads the PAT repository variables', () => {
+  assert.doesNotMatch(workflow.replace(deployStep, ''), /PAT_(AUTH|WRITES)_ENABLED/);
+  assert.match(deployEnv, /^ {10}PAT_AUTH_ENABLED: \$\{\{ vars\.PAT_AUTH_ENABLED \}\}$/m);
+  assert.match(deployEnv, /^ {10}PAT_WRITES_ENABLED: \$\{\{ vars\.PAT_WRITES_ENABLED \}\}$/m);
+  assert.doesNotMatch(deployScript, /\$\{\{/);
+  // After validation the SSH command must use the prepared value unchanged.
+  const sshLines = deployScript.slice(sshSetup).split('\n');
+  assert.deepEqual(sshLines.filter((line) => line.includes('REMOTE_COMMAND')), [
+    '            "${REMOTE_COMMAND}"',
+  ]);
+});
+
+test('the remote release command preserves independent PAT settings and the verified ref and SHA', () => {
+  for (const [flags, auth, writes] of [
+    [{}, 'false', 'false'],
+    [{ PAT_AUTH_ENABLED: '', PAT_WRITES_ENABLED: '' }, 'false', 'false'],
+    [{ PAT_AUTH_ENABLED: 'true' }, 'true', 'false'],
+    [{ PAT_WRITES_ENABLED: 'true' }, 'false', 'true'],
+    [{ PAT_AUTH_ENABLED: 'false', PAT_WRITES_ENABLED: 'false' }, 'false', 'false'],
+    [{ PAT_AUTH_ENABLED: 'true', PAT_WRITES_ENABLED: 'false' }, 'true', 'false'],
+    [{ PAT_AUTH_ENABLED: 'false', PAT_WRITES_ENABLED: 'true' }, 'false', 'true'],
+    [{ PAT_AUTH_ENABLED: 'true', PAT_WRITES_ENABLED: 'true' }, 'true', 'true'],
+  ]) {
+    const result = prepareDeployCommand(flags);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      `env PAT_AUTH_ENABLED=${auth} PAT_WRITES_ENABLED=${writes} /opt/pto-calendar/infra/deploy/deploy.sh ${TAG_REF} ${COMMIT}`,
+    );
+  }
+});
+
+test('invalid PAT settings fail before SSH without printing their contents', () => {
+  for (const key of ['PAT_AUTH_ENABLED', 'PAT_WRITES_ENABLED']) {
+    for (const value of ['TRUE', '1', ' ', ' true', 'true ', 'false\ntrue', 'true; echo unsafe']) {
+      const result = prepareDeployCommand({ [key]: value });
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, `::error::${key} must be exactly lowercase true or false.\n`);
+      assert.equal(result.stderr, '');
+    }
+  }
 });
 
 test('the gate declares the deploy attempt and the trusted workflow snapshot', () => {

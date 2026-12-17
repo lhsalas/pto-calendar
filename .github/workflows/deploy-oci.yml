@@ -732,6 +732,8 @@ jobs:
         env:
           TARGET_REF: ${{ needs.verify.outputs.tag_ref }}
           TARGET_SHA: ${{ needs.verify.outputs.target_sha }}
+          PAT_AUTH_ENABLED: ${{ vars.PAT_AUTH_ENABLED }}
+          PAT_WRITES_ENABLED: ${{ vars.PAT_WRITES_ENABLED }}
           OCI_SSH_HOST: ${{ secrets.OCI_SSH_HOST }}
           OCI_KNOWN_HOSTS: ${{ secrets.OCI_KNOWN_HOSTS }}
           OCI_SSH_PRIVATE_KEY: ${{ secrets.OCI_SSH_PRIVATE_KEY }}
@@ -756,13 +758,25 @@ jobs:
           fi
           [[ -n "${OCI_KNOWN_HOSTS}" ]] || { echo "::error::OCI_KNOWN_HOSTS is required."; exit 1; }
           [[ -n "${OCI_SSH_PRIVATE_KEY}" ]] || { echo "::error::OCI_SSH_PRIVATE_KEY is required."; exit 1; }
+          # Validate the repository settings before preparing the SSH command.
+          PAT_AUTH_ENABLED="${PAT_AUTH_ENABLED:-false}"
+          PAT_WRITES_ENABLED="${PAT_WRITES_ENABLED:-false}"
+          if [[ "${PAT_AUTH_ENABLED}" != "true" && "${PAT_AUTH_ENABLED}" != "false" ]]; then
+            echo "::error::PAT_AUTH_ENABLED must be exactly lowercase true or false."
+            exit 1
+          fi
+          if [[ "${PAT_WRITES_ENABLED}" != "true" && "${PAT_WRITES_ENABLED}" != "false" ]]; then
+            echo "::error::PAT_WRITES_ENABLED must be exactly lowercase true or false."
+            exit 1
+          fi
+          printf -v REMOTE_COMMAND 'env PAT_AUTH_ENABLED=%q PAT_WRITES_ENABLED=%q /opt/pto-calendar/infra/deploy/deploy.sh %q %q' \
+            "${PAT_AUTH_ENABLED}" "${PAT_WRITES_ENABLED}" "${TARGET_REF}" "${TARGET_SHA}"
           install -d -m 700 "${HOME}/.ssh"
           printf '%s\n' "${OCI_KNOWN_HOSTS}" > "${HOME}/.ssh/known_hosts"
           chmod 600 "${HOME}/.ssh/known_hosts"
           eval "$(ssh-agent -s)"
           trap 'ssh-agent -k >/dev/null' EXIT
           printf '%s\n' "${OCI_SSH_PRIVATE_KEY}" | tr -d '\r' | ssh-add -
-          printf -v REMOTE_COMMAND '/opt/pto-calendar/infra/deploy/deploy.sh %q %q' "${TARGET_REF}" "${TARGET_SHA}"
           ssh \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
