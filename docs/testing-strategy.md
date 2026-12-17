@@ -1128,7 +1128,8 @@ commands and run migrations without npm against the independently verified
 PostgreSQL rebuild with krb5-libs 1.22.4-r0. The signed BusyBox rehearsal pins
 are r34 on AMD64 and r32 on ARM64. Staging requires r34 for both platforms.
 Run `node --test infra/tests/image-adoption.test.mjs` for offline checks of
-index digests, platforms, marker rejection and isolation from production.
+first-attempt tags, index digests, platform types and isolation from production.
+Reject marker digests and reuse of any active production digest.
 The controller verifier checks synthetic raw and converted reports for all
 four rendered images. A live authenticated scan remains a separate gate.
 

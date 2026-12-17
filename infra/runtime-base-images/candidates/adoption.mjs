@@ -27,16 +27,16 @@ const versions = {
   postgres: 'postgres:16.16-alpine3.24-openssl-3.5.10-r0',
 };
 
-function reviewedIndexes(directory, oldPostgres) {
+function reviewedIndexes(directory, previous) {
   const pins = JSON.parse(readFileSync(join(directory, 'pins.json'), 'utf8'));
   assert.deepEqual(Object.keys(pins).sort(), Object.keys(versions));
-  const seen = new Set([oldPostgres.split('@')[1]]);
+  const seen = new Set(previous.images.map(({ image }) => image.split('@')[1]));
   let pair;
   for (const [kind, version] of Object.entries(versions)) {
     const ref = pins[kind];
     const prefix = 'ghcr.io/lhsalas/pto-calendar-' + version + '-';
     assert.ok(typeof ref === 'string' && ref.startsWith(prefix), 'unexpected package or version');
-    const match = /^([a-f0-9]{12}-[1-9]\d{0,15}-[1-9]\d{0,15})@(sha256:[a-f0-9]{64})$/.exec(
+    const match = /^([a-f0-9]{12}-[1-9]\d{0,15}-1)@(sha256:[a-f0-9]{64})$/.exec(
       ref.slice(prefix.length),
     );
     assert.ok(match && match[0] === ref.slice(prefix.length), 'invalid run tag or digest');
@@ -58,10 +58,12 @@ function reviewedIndexes(directory, oldPostgres) {
     );
     assert.ok(Array.isArray(index.manifests));
     assert.deepEqual(
-      index.manifests.map((m) => m.platform.os + '/' + m.platform.architecture).sort(),
-      ['linux/amd64', 'linux/arm64'],
+      index.manifests.map((m) => m?.platform?.architecture).sort(),
+      ['amd64', 'arm64'],
+      'expected one manifest per architecture',
     );
     for (const child of index.manifests) {
+      assert.equal(child.platform.os, 'linux', 'expected a Linux manifest');
       assert.ok(
         [
           'application/vnd.oci.image.manifest.v1+json',
@@ -138,6 +140,11 @@ export function prepare(mode, input, output, base = root) {
   assert.equal(previous.mode, 'strict');
   const images = productionImages(base);
   assert.equal(images.length, 4, 'expected exactly four production image families');
+  assert.deepEqual(
+    previous.images.map(({ image }) => image).sort(),
+    images,
+    'review the active image inventory',
+  );
   function current(prefix) {
     const matches = images.filter((image) => image.startsWith(prefix + ':'));
     assert.equal(matches.length, 1, 'expected exactly one ' + prefix);
@@ -153,7 +160,7 @@ export function prepare(mode, input, output, base = root) {
     assert.match(input, /^localhost\/pto-proof-tmp\.[a-z0-9]+$/);
     pins = { caddy: input + ':caddy', node: input + ':runtime', postgres: input + ':postgres' };
   } else {
-    pins = reviewedIndexes(input, postgres);
+    pins = reviewedIndexes(input, previous);
   }
   const compose = replaceOnce(
     replaceOnce(files['docker-compose.prod.yml'], caddy, pins.caddy),

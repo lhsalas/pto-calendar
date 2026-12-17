@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 source_dir=$1 arch=$2 prefix=$3 work=$4
 [[ $arch == amd64 || $arch == arm64 ]]
-[[ $(git -C "$source_dir" rev-parse HEAD) == 81a8c19944b52a5e9dc545fcab43864321458b99 ]]
+[[ $(git -C "$source_dir" rev-parse HEAD) == f69361d81b857915f5b43f4c308d70787ff46526 ]]
 [[ -z $(git -C "$source_dir" status --porcelain --untracked-files=all) ]]
 export TRIVY_BIN="$work/trivy" UMOCI_BIN="$work/umoci" PTO_BUSYBOX_EXPORT_DIR="$work/verified-postgres"
 CONTAINER_ENGINE=docker bash "$source_dir/infra/runtime-base-images/verify-busybox.sh" postgres "$arch"

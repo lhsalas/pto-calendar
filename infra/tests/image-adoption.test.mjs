@@ -186,6 +186,26 @@ test('runner-local output cannot enter production inventory or overwrite a check
   assert.throws(() => prepare('--local', 'localhost/pto-proof-tmp.abc123', output), /EEXIST/);
 });
 
+test('reject every active digest and repeated publication attempts', (t) => {
+  for (const ref of productionImages()) {
+    const { pins, run, output } = fixture(t);
+    pins.caddy = pins.caddy.split('@')[0] + '@' + ref.split('@')[1];
+    assert.throws(run, /stale or duplicate index/);
+    assert.ok(!existsSync(output));
+    const child = fixture(t, ({ manifests }) => {
+      manifests[0].digest = ref.split('@')[1];
+    });
+    assert.throws(child.run, /duplicate child/);
+    assert.ok(!existsSync(child.output));
+  }
+  for (const kind of ['node', 'caddy', 'postgres']) {
+    const { pins, run, output } = fixture(t);
+    pins[kind] = pins[kind].replace('-1@', '-2@');
+    assert.throws(run, /invalid run tag/);
+    assert.ok(!existsSync(output));
+  }
+});
+
 test('reject stale, mixed and unverified references before writing review files', (t) => {
   for (const [mutate, reason] of [
     [(p) => (p.node = p.node.replace('private-node', 'node')), /unexpected package/],
@@ -194,7 +214,6 @@ test('reject stale, mixed and unverified references before writing review files'
     [(p) => (p.caddy = p.caddy.split('@')[0]), /invalid run tag/],
     [(p) => (p.caddy = p.caddy.split('@')[0] + '@' + marker), /marker index/],
     [(p) => (p.node = p.node.split('@')[0] + '@' + sum('wrong')), /index digest mismatch/],
-    [(p) => (p.postgres = productionImages()[2]), /stale or duplicate/],
     [
       (p) => (p.postgres = p.postgres.split('@')[0] + '@' + p.node.split('@')[1]),
       /stale or duplicate/,
@@ -207,9 +226,24 @@ test('reject stale, mixed and unverified references before writing review files'
   }
 });
 
+test('platform fields must be strings even when their array values stringify identically', (t) => {
+  for (const [field, reason] of [
+    ['os', /expected a Linux manifest/],
+    ['architecture', /expected one manifest per architecture/],
+  ]) {
+    const { run, output } = fixture(t, ({ manifests }) => {
+      const platform = manifests[1].platform;
+      platform[field] = [platform[field]];
+    });
+    assert.throws(run, reason);
+    assert.ok(!existsSync(output));
+  }
+});
+
 test('reject rewrapped markers, non-image manifests, missing platforms and duplicate children', (t) => {
   for (const mutate of [
     (index) => index.manifests.pop(),
+    (index) => delete index.manifests[0].platform,
     (index) => (index.manifests[0].platform.os = 'windows'),
     (index) => (index.manifests[0].platform.architecture = 'arm64'),
     (index) => (index.manifests[1].digest = index.manifests[0].digest),
@@ -231,7 +265,7 @@ test('native adoption is confined to the read-only dry run with the pinned datab
   const db = tracked(dir + 'adoption-db.sh');
   const workflow = tracked('.github/workflows/candidate-images.yml');
   const smoke = tracked(dir + 'smoke.sh');
-  const ref = '81a8c19944b52a5e9dc545fcab43864321458b99';
+  const ref = 'f69361d81b857915f5b43f4c308d70787ff46526';
   assert.ok(workflow.includes('ref: ' + ref) && db.includes(ref));
   assert.match(workflow, /ADOPTION_DATABASE_SOURCE: .*database-proof/);
   assert.match(
