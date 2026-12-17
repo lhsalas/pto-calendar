@@ -372,6 +372,9 @@ The `.github/workflows/deploy-oci.yml` workflow deploys after successful CI for
 a release-tag push, or after a manual dispatch verifies CI for the exact target
 commit. It then SSHes to the VM and runs the ref-aware deployment script. It
 does not deploy ordinary master/PR CI runs or listen directly for tag pushes.
+For a [manual rollback](docs/deploy.md#application-rollback), select `master`
+and supply the exact tag and its earlier successful OCI deployment run ID.
+Leave `rollback_run_id` empty for a normal release.
 
 The OCI runtime uses `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=lax`, an empty
 `COOKIE_DOMAIN`, exact `CORS_ORIGIN=https://<oci-host>`, and

@@ -202,7 +202,9 @@ also accepts prereleases such as `v3.0.0-rc.1`. Set the repository switch to
 `false` to pause new deployments.
 
 The OCI deployment workflow in `.github/workflows/deploy-oci.yml` supports
-automatic and manual releases.
+automatic and manual releases. Leave `rollback_run_id` empty for either.
+Only an explicit [manual rollback](#application-rollback) can use a previous
+deployment as evidence when the trusted CI files have changed.
 
 - `workflow_run: workflows: [CI], types: [completed]` — observes completed
   CI. Only CI triggered by an eligible release-tag push can qualify.
@@ -210,13 +212,13 @@ automatic and manual releases.
   or a bare commit SHA. The release tag's CI must have completed before
   dispatch.
 
-Both routes require all eleven CI jobs to pass in one current attempt for the
+New releases require all eleven CI jobs to pass in one current attempt for the
 exact release tag and commit. The `Security scan` job must run and pass
 `Audit the locked npm dependency graphs` exactly once. A successful workflow
 summary alone is insufficient. Missing, skipped, failed or unverifiable evidence
 blocks deployment. Results cannot be combined across runs or attempts.
 
-Both routes use the same selector: the **latest** eligible release-tag push run
+Every route selects the **latest** eligible release-tag push run
 of the exact verified commit, ordered by the canonical `run_number` (which
 increases for each distinct run of the workflow and stays the same for a rerun
 attempt; `run_id` is identity only, never an ordering key), validated from the
@@ -231,11 +233,12 @@ malformed entry can never be replaced by an older successful run. The
 automatic route additionally requires the triggering run id and attempt to be
 that latest candidate.
 
-The workflow compares Git object identities for `.github/workflows/ci.yml`,
-`infra/security/audit.mjs`, `.nvmrc` and, when present, `.npmrc` against
+For ordinary releases, the workflow compares Git object identities for
+`.github/workflows/ci.yml`, `infra/security/audit.mjs`, `.nvmrc` and,
+when present, `.npmrc` against
 the trusted default-branch revision. Required files must be regular blobs.
-A missing file, changed mode or content, incomplete tree or branch sharing
-the tag name fails verification. Verification never executes the tag's code.
+Missing files, changes to mode or content, and incomplete trees fail verification.
+The verifier reads Git metadata and never executes the tag's code.
 
 The accepted verification outputs are bound to the current deploy workflow
 attempt (`github.run_attempt`), so a deploy-only rerun cannot inherit the
@@ -270,7 +273,8 @@ The verifier requires the workflow to run from the default branch (`master`).
 It reads no SSH secrets. Only the deploy job uses the three repository secrets
 listed above, after the verifier accepts the tag and commit for that attempt.
 For a manual deployment, select `master` as the workflow branch and enter the
-exact release tag. Confirm the tagged commit was merged into `master`.
+exact release tag. Confirm the tagged commit was merged into `master`. Keep
+the successful **Deploy OCI production** run URL with the release record.
 
 Do not fall back to direct-host recovery on the VM if verification fails.
 For an authorized recovery, supply the verified release ref and expected commit
@@ -444,10 +448,63 @@ Record the previous release and its image digests for rollback.
 
 ### Application rollback
 
-For a code-only problem, deploy a known-good OCI release tag if its Prisma
-schema is compatible with the current database. Migrations are forward-only;
-do not deploy `v1.0.0` against the current schema because it predates
-`session_version`.
+For a CLI or MCP incident, first consider [disabling writes or token access](#personal-access-tokens-for-cli-and-mcp)
+on a compatible release. To roll back the application, use a previously
+healthy tag that can read and write the **current** schema. Migrations are
+forward-only. This operation does not restore data or undo migrations.
+
+1. Confirm approval, a maintenance window, a fresh recoverable backup, image
+   availability, schema compatibility and the return path to the current
+   release. Check the [database preflight](#52-applying-the-exclusion-constraint-migration-safely).
+   **Before returning to v2 after the overlap migration**, ensure the backup
+   timer runs the reviewed extension-aware `backup.sh` from outside the
+   checkout. The default service follows the checkout, and the v2 script
+   omits the `btree_gist` declaration. Keep the database and TLS volumes.
+2. Open **Actions → Deploy OCI production → Run workflow**. Select
+   `master` and enter the exact release tag in `ref`. In `rollback_run_id`,
+   enter the numeric ID from the earlier successful **Deploy OCI production**
+   URL. The CI run ID and individual job ID will fail verification.
+3. Check the tag and run ID together before dispatch. A successful verification
+   starts deployment immediately when `OCI_PRODUCTION_DEPLOY_ENABLED=true`.
+   Never move a tag, rerun the old CI or deployment workflow, or bypass a
+   failed check over SSH.
+4. Confirm the expected commit, `/health`, `/ready`, browser login and
+   authorized reads. Check the backup timer and verify a new archive on a
+   disposable restore target. Record the outcome. The v2 application lacks
+   CLI and MCP access even if the repository switches remain enabled.
+
+#### Verified historical deployments
+
+These earlier runs predate automatic recording of the release identity.
+The verifier pins their full tag object, commit, CI run and deployment
+identities. The short commits here are for recognition only.
+
+| Tag | Commit | OCI deployment run ID |
+|---|---|---|
+| `v2.0.7` | `f7b02d56` | [39882273449](https://github.com/lhsalas/pto-calendar/actions/runs/39882273449) |
+| `v2.0.6` | `414054d6` | [39879014512](https://github.com/lhsalas/pto-calendar/actions/runs/39879014512) |
+| `v2.0.5` | `d76016c9` | [39875765354](https://github.com/lhsalas/pto-calendar/actions/runs/39875765354) |
+| `v2.0.4` | `9368b815` | [39872637956](https://github.com/lhsalas/pto-calendar/actions/runs/39872637956) |
+| `v2.0.3` | `b362caf5` | [39867776916](https://github.com/lhsalas/pto-calendar/actions/runs/39867776916) |
+| `v2.0.2` | `f7eaa51b` | [39855597216](https://github.com/lhsalas/pto-calendar/actions/runs/39855597216) |
+| `v2.0.1` | `fb025bc7` | [39840405966](https://github.com/lhsalas/pto-calendar/actions/runs/39840405966) |
+| `v2.0.0` | `9169b9d4` | [32653509445](https://github.com/lhsalas/pto-calendar/actions/runs/32653509445) |
+
+The verifier requires the original successful CI and deployment attempts for
+these records. Only `v2.0.0` and `v2.0.1` used the ten-job pipeline before
+the npm audit job existed. All newer releases require all eleven jobs and
+the audit step. No v1 deployment is listed.
+
+For later releases, the last successful deployment step records a SHA-256
+digest of the tag ref, tag object, commit and CI run ID and attempt in its
+name. The verifier checks that record against GitHub's job history and the
+deployment workflow's history on `master`. Both the actual deployment and
+the smoke test must have succeeded in the same attempt. Rerunning tag CI
+changes the attempt number and invalidates the earlier deployment record.
+A skipped deployment, an unavailable run, a same-name branch or a replaced
+tag also stops rollback.
+Keep the original evidence available. If it is missing, prepare a reviewed
+fix on `master` and use the normal release process.
 
 ### VM recovery
 
