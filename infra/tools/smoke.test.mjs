@@ -167,6 +167,24 @@ test(
     const origin = 'http://127.0.0.1:' + server.address().port;
     const managed = { PTO_API_ORIGIN: origin, PTO_API_TOKEN: token };
 
+    // The macOS User Keychain selection belongs to the runner's login home.
+    // Keep the installer and agent config in the synthetic home. Only a fresh
+    // hosted Mac can use its disposable login home for CLI/MCP processes.
+    const clientEnv = {};
+    if (process.platform === 'darwin' && process.env.RUNNER_ENVIRONMENT === 'github-hosted') {
+      const login = process.env.HOME;
+      const keychain = execFileSync('/usr/bin/security', ['default-keychain', '-d', 'user'], {
+        encoding: 'utf8',
+      });
+      assert.ok(
+        keychain.includes(join(process.env.RUNNER_TEMP, 'pto-test.keychain-db')),
+        'Missing isolated default Keychain',
+      );
+      assert.ok(!existsSync(join(login, '.config', 'pto-calendar', 'agent-auth')));
+      assert.ok(!existsSync(join(login, '.local', 'state', 'pto-calendar', 'create-intents')));
+      clientEnv.HOME = login;
+    }
+
     function start(command, args, extra = {}) {
       const child = spawn(command, args, { cwd: home, env: { ...env, ...extra }, timeout: 45000 });
       let stderr = '';
@@ -197,7 +215,7 @@ test(
       // No shell interpolation of external data. These are fixture arguments.
       return win
         ? run('cmd.exe', ['/d', '/c', 'pto.cmd', ...args], options)
-        : run('pto', args, options);
+        : run('pto', args, { ...options, extra: { ...clientEnv, ...options?.extra } });
     }
     async function mcp(extra = {}, profile = [], discovery = false) {
       const settings = parse(read(config));
@@ -205,7 +223,10 @@ test(
       assert.ok(settings.custom && read(config).includes('// unrelated'));
       assert.ok(!read(config).includes(token));
       const { command, args } = settings.servers['pto-calendar'];
-      const { child, exit } = start(command, [...args, '--allow-loopback-http', ...profile], extra);
+      const { child, exit } = start(command, [...args, '--allow-loopback-http', ...profile], {
+        ...clientEnv,
+        ...extra,
+      });
       const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
       async function rpc(id, method, params) {
         child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
@@ -244,14 +265,27 @@ test(
     execFileSync(process.execPath, ['infra/tools/render.mjs', '--local']);
     const name = win ? 'install.ps1' : 'install.sh';
     const script = join(home, name);
-    // Only the disposable copy uses loopback HTTP or a process-scoped test PATH.
+    // Only the disposable copy uses loopback HTTP. On Windows use a fresh
+    // test registry subkey so the user's real PATH is never changed.
+    const registry = 'Software\\PtoCalendarTest-' + randomUUID();
+    if (win) {
+      const registryCommand = (script) =>
+        execFileSync('pwsh', ['-NoProfile', '-Command', script], { encoding: 'utf8' });
+      const key = '[Microsoft.Win32.Registry]::CurrentUser';
+      registryCommand(
+        `$k=${key}.CreateSubKey('${registry}'); $k.SetValue('Path','%USERPROFILE%\\Keep',[Microsoft.Win32.RegistryValueKind]::ExpandString); $k.Dispose()`,
+      );
+      t.after(() => registryCommand(`${key}.DeleteSubKey('${registry}', $false)`));
+    }
     const rendered = read(join(dist, name))
       .replace(
         'https://github.com/lhsalas/pto-calendar/releases/download/tools-v' + version,
         origin,
       )
       .replace("--proto '=https'", "--proto '=http'")
-      .replace("$Scope = 'User'", "$Scope = 'Process'");
+      .replace("CreateSubKey('Environment')", "CreateSubKey('" + registry + "')");
+    if (win)
+      assert.ok(rendered.includes(registry) && !rendered.includes("CreateSubKey('Environment')"));
     writeFileSync(script, rendered);
     const setup = (flags, fail = false) =>
       win
@@ -278,6 +312,15 @@ test(
     env.PATH = bin + (win ? ';' : ':') + process.env.PATH;
     if (win)
       for (const key in env) if (key !== 'PATH' && key.toUpperCase() === 'PATH') delete env[key];
+    if (process.platform !== 'linux') {
+      // Distinguish a missing/incompatible binding from a credential-store failure.
+      const binding = join(root, 'libexec', 'keyring.node');
+      await run(
+        join(root, win ? 'node.exe' : 'node'),
+        ['-e', 'require(process.argv[1])', binding],
+        { extra: clientEnv },
+      );
+    }
     assert.equal((await cli(['--version'])).trim(), version);
     assert.match(await cli(['--help']), /auth login/);
     assert.ok(read(skill).includes('pto-calendar-cli'));
@@ -344,6 +387,14 @@ test(
       await cli(['auth', 'remove']);
     }
     await setup(['--uninstall']);
+    if (win) {
+      const result = await run('pwsh', [
+        '-NoProfile',
+        '-Command',
+        `$k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('${registry}'); $k.GetValueKind('Path').ToString(); $k.GetValue('Path',$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $k.Dispose()`,
+      ]);
+      assert.deepEqual(result.trim().split(/\r?\n/), ['ExpandString', '%USERPROFILE%\\Keep']);
+    }
     assert.equal(existsSync(root), false);
     assert.equal(existsSync(skill), false);
     assert.deepEqual(parse(read(config)).servers, { other: { command: 'keep' } });

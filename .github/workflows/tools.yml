@@ -79,7 +79,9 @@ jobs:
       - run: npm run tools:check
       - name: Delete disposable Keychain
         if: always() && runner.os == 'macOS'
-        run: security delete-keychain "$RUNNER_TEMP/pto-test.keychain-db"
+        run: |
+          keychain="$RUNNER_TEMP/pto-test.keychain-db"
+          if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'push'
         with:
