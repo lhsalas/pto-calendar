@@ -276,20 +276,33 @@ For a manual deployment, select `master` as the workflow branch and enter the
 exact release tag. Confirm the tagged commit was merged into `master`. Keep
 the successful **Deploy OCI production** run URL with the release record.
 
-Do not fall back to direct-host recovery on the VM if verification fails.
-For an authorized recovery, supply the verified release ref and expected commit
-SHA to the recovery command.
+### Mandatory backup before checkout
 
-```bash
-ssh deploy@<reserved-public-ip>
-cd /opt/pto-calendar
-./infra/deploy/deploy.sh '<verified-release-ref>' '<exact-verified-commit-sha>'
-```
+Every automatic release, manual release and verified rollback runs the same
+backup check. The VM extracts `deploy.sh` and `backup.sh` from the exact
+commit of the verified workflow on `master` into a private temporary directory.
+This protects the first upgrade from v2.0.7 and later rollbacks even when the
+installed release predates the check.
 
-`deploy.sh` fetches tags, validates the ref and supplied expected commit,
-checks for a clean tree, builds the current ARM64 images, runs migrations,
-restarts the application, and verifies health/readiness. Prefer an immutable
-release tag or commit for repeatable recovery.
+1. The VM takes a deployment lock before fetching from `master`. Under that
+   lock, `deploy.sh` checks the current tree and verifies the requested ref
+   and commit.
+2. `backup.sh --verify-upload` uses the running stack's Compose file and
+   database. It takes a fresh encrypted backup and reads back both objects
+   from OCI. Record the **verified recovery point** object name in the release
+   record. A daily backup cannot satisfy this check.
+3. Only after verification does the script recheck the ref, check out the
+   verified commit, build images and run migrations. It checks health and
+   readiness before reporting success.
+
+If the backup or readback fails, the job stops with the original checkout and
+services in place. Investigate the backup configuration, disk space, migration
+history and instance principal access. Treat partial uploads as unverified.
+Correct the cause and start a fresh verified deployment from `master`. Never
+retry through an older workflow or a v2 host script that bypasses the check.
+For an unfinished migration, follow [the migration recovery procedure](#52-applying-the-exclusion-constraint-migration-safely)
+before retrying. Keep the quiet window in place because later writes fall
+outside the snapshot.
 
 ## 4. Production acceptance
 
@@ -315,6 +328,8 @@ The OCI backup flow is encrypted and off-VM:
   permissions.
 - It uploads both objects to private OCI Object Storage using an instance
   principal.
+- Deployments also [verify the uploaded pair](database-backups.md#pre-deployment-verification)
+  before switching releases. Keep the scheduled backup timer enabled.
 - `pto-calendar-backup.timer` runs daily at 03:00 UTC and catches up after
   downtime.
 - Temporary plaintext files and passphrase files are removed on success and

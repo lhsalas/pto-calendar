@@ -384,7 +384,9 @@ The same shared store carries the personal-token quotas, so the limits stay
 consistent across every instance; the tuning variables and their alert
 thresholds are documented in [`docs/deploy.md`](docs/deploy.md).
 
-Backups run daily on the VM via systemd, not GitHub Actions. Keep the four OCI
+The VM runs daily backups via systemd. Every OCI deployment and rollback also
+[verifies a fresh encrypted backup](docs/deploy.md#mandatory-backup-before-checkout)
+in Object Storage before switching releases or running migrations. Keep the four OCI
 runtime/backup recovery secrets in GitHub and an external password vault; the
 deployment workflow uses only the SSH secrets. See `docs/deploy.md` section 9
 for the allowlisted legacy GitHub configuration cleanup tracked in #222.

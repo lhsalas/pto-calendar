@@ -472,6 +472,7 @@ function prepareDeployCommand(flags) {
     env: {
       TARGET_REF: TAG_REF,
       TARGET_SHA: COMMIT,
+      DEPLOY_WORKFLOW_SHA: TRUSTED_SHA,
       RECEIPT: VALID_RECEIPT,
       OCI_HOST: 'pto.example.org',
       OCI_SSH_HOST: '192.0.2.1',
@@ -491,7 +492,7 @@ test('only the OCI deployment step reads the PAT repository variables', () => {
   // After validation the SSH command must use the prepared value unchanged.
   const sshLines = deployScript.slice(sshSetup).split('\n');
   assert.deepEqual(sshLines.filter((line) => line.includes('REMOTE_COMMAND')), [
-    '            "${REMOTE_COMMAND}"',
+    '            "${REMOTE_COMMAND}" <<\'REMOTE\'',
   ]);
 });
 
@@ -510,7 +511,7 @@ test('the remote release command preserves independent PAT settings and the veri
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       result.stdout,
-      `env PAT_AUTH_ENABLED=${auth} PAT_WRITES_ENABLED=${writes} /opt/pto-calendar/infra/deploy/deploy.sh ${TAG_REF} ${COMMIT}`,
+      `env PAT_AUTH_ENABLED=${auth} PAT_WRITES_ENABLED=${writes} bash -s -- ${TRUSTED_SHA} ${TAG_REF} ${COMMIT}`,
     );
   }
 });
@@ -525,7 +526,7 @@ test('the deploy step rejects an absent or malformed receipt before SSH setup', 
   assert.equal(valid.status, 0, valid.stderr);
   assert.equal(
     valid.stdout,
-    `env PAT_AUTH_ENABLED=false PAT_WRITES_ENABLED=false /opt/pto-calendar/infra/deploy/deploy.sh ${TAG_REF} ${COMMIT}`,
+    `env PAT_AUTH_ENABLED=false PAT_WRITES_ENABLED=false bash -s -- ${TRUSTED_SHA} ${TAG_REF} ${COMMIT}`,
   );
   const upper = VALID_RECEIPT.toUpperCase();
   for (const receipt of [
@@ -539,6 +540,16 @@ test('the deploy step rejects an absent or malformed receipt before SSH setup', 
       '::error::The verified release receipt is not a 64-character lowercase SHA-256 digest.\n',
     );
     assert.equal(result.stderr, '');
+  }
+});
+
+test('the deploy job pins the tools to the workflow SHA and rejects invalid pins before SSH', () => {
+  assert.match(deployEnv, /^ {10}DEPLOY_WORKFLOW_SHA: \$\{\{ github\.workflow_sha \}\}$/m);
+  assert.doesNotMatch(deployScript, /\/opt\/pto-calendar\/infra\/deploy\/deploy\.sh/);
+  for (const value of [undefined, '', 'master', TRUSTED_SHA.slice(1), TRUSTED_SHA + '; exit 0']) {
+    const result = prepareDeployCommand({ DEPLOY_WORKFLOW_SHA: value });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '::error::Missing or invalid trusted deployment workflow commit.\n');
   }
 });
 
@@ -652,7 +663,7 @@ test('the deploy workflow keeps its existing production guards', () => {
     'StrictHostKeyChecking=yes',
     'production-deploy-oci',
     'id-token: none',
-    '/opt/pto-calendar/infra/deploy/deploy.sh',
+    'bash "$tools/deploy.sh" "$2" "$3"',
     '@${OCI_SSH_HOST}',
   ]) {
     assert.ok(workflow.includes(required), `missing guard: ${required}`);

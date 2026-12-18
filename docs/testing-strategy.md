@@ -860,7 +860,11 @@ pointed at a saved coverage snapshot.
   without filing an issue. The status job preserves a failing audit result
   even when reporting succeeds.
 - Production database backups run daily at 03:00 UTC on the OCI VM via
-  `pto-calendar-backup.timer`, not GitHub Actions.
+  `pto-calendar-backup.timer`. The release workflow also requires a fresh
+  verified backup before checkout. `npm run deploy:scripts:check` exercises
+  the SSH step against local Git history with simulated services. It covers
+  the first v2 upgrade, rollback, failed dumps and uploads, missing objects,
+  corrupt data and a stale archive with a matching checksum.
 
 The disposable restore helper is tested with real encrypted local archives and
 a recording `psql` executable: checksum tampering, missing/symlink inputs,

@@ -978,7 +978,8 @@ jobs:
       needs.verify.outputs.gate_attempt == format('{0}', github.run_attempt) &&
       vars.OCI_PRODUCTION_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Allow time for the encrypted backup and Object Storage readback before the build.
+    timeout-minutes: 45
     permissions: {}
     steps:
       - name: Deploy exact ref on OCI
@@ -986,6 +987,7 @@ jobs:
           TARGET_REF: ${{ needs.verify.outputs.tag_ref }}
           TARGET_SHA: ${{ needs.verify.outputs.target_sha }}
           RECEIPT: ${{ needs.verify.outputs.receipt }}
+          DEPLOY_WORKFLOW_SHA: ${{ github.workflow_sha }}
           PAT_AUTH_ENABLED: ${{ vars.PAT_AUTH_ENABLED }}
           PAT_WRITES_ENABLED: ${{ vars.PAT_WRITES_ENABLED }}
           OCI_SSH_HOST: ${{ secrets.OCI_SSH_HOST }}
@@ -999,6 +1001,10 @@ jobs:
           fi
           if [[ ! "${TARGET_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
             echo "::error::The verified target SHA is not a 40-character lowercase commit."
+            exit 1
+          fi
+          if [[ ! "${DEPLOY_WORKFLOW_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Missing or invalid trusted deployment workflow commit."
             exit 1
           fi
           if [[ ! "${RECEIPT:-}" =~ ^[0-9a-f]{64}$ ]]; then
@@ -1027,8 +1033,8 @@ jobs:
             echo "::error::PAT_WRITES_ENABLED must be exactly lowercase true or false."
             exit 1
           fi
-          printf -v REMOTE_COMMAND 'env PAT_AUTH_ENABLED=%q PAT_WRITES_ENABLED=%q /opt/pto-calendar/infra/deploy/deploy.sh %q %q' \
-            "${PAT_AUTH_ENABLED}" "${PAT_WRITES_ENABLED}" "${TARGET_REF}" "${TARGET_SHA}"
+          printf -v REMOTE_COMMAND 'env PAT_AUTH_ENABLED=%q PAT_WRITES_ENABLED=%q bash -s -- %q %q %q' \
+            "${PAT_AUTH_ENABLED}" "${PAT_WRITES_ENABLED}" "${DEPLOY_WORKFLOW_SHA}" "${TARGET_REF}" "${TARGET_SHA}"
           install -d -m 700 "${HOME}/.ssh"
           printf '%s\n' "${OCI_KNOWN_HOSTS}" > "${HOME}/.ssh/known_hosts"
           chmod 600 "${HOME}/.ssh/known_hosts"
@@ -1037,10 +1043,28 @@ jobs:
           printf '%s\n' "${OCI_SSH_PRIVATE_KEY}" | tr -d '\r' | ssh-add -
           ssh \
             -o BatchMode=yes \
+            -o ServerAliveInterval=30 \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="${HOME}/.ssh/known_hosts" \
             "${OCI_DEPLOY_USER}@${OCI_SSH_HOST}" \
-            "${REMOTE_COMMAND}"
+            "${REMOTE_COMMAND}" <<'REMOTE'
+          set -Eeuo pipefail
+          # Even the first upgrade from v2 and a rollback must use the reviewed
+          # scripts from this workflow, with the *running* stack's Compose file.
+          cd /opt/pto-calendar
+          exec 9<.git
+          flock -n 9 || { echo "Could not acquire the deployment lock." >&2; exit 2; }
+          git fetch --no-tags origin refs/heads/master 9<&-
+          git merge-base --is-ancestor "$1" FETCH_HEAD
+          tools=$(mktemp -d)
+          trap 'rm -rf -- "$tools"' EXIT
+          trap 'exit 1' INT TERM HUP
+          for script in deploy.sh backup.sh; do
+            git show "$1:infra/deploy/$script" > "$tools/$script"
+            test -s "$tools/$script"
+          done
+          bash "$tools/deploy.sh" "$2" "$3"
+          REMOTE
 
       - name: Smoke-test OCI deployment
         run: |
