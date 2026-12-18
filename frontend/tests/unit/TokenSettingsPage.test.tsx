@@ -273,7 +273,8 @@ describe('TokenSettingsPage', () => {
       '#cli-setup',
     );
     expect(screen.getByText(/separate credential/i)).toBeInTheDocument();
-    expect(screen.getByText(/rolled out/i)).toBeInTheDocument();
+    expect(screen.queryByText(/rolled out|not available yet/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/tokens work only if your site allows token access/i)).toBeVisible();
   });
 
   it('marks the API access destination as current and offers no admin destination', async () => {
@@ -1404,15 +1405,60 @@ describe('TokenSettingsPage', () => {
     ).toBeGreaterThanOrEqual(1);
   });
 
-  it('explains that a token can be issued while bearer access is off', async () => {
+  it('separates token-free installation from private login and write approval', async () => {
     server.use(authFor('member'), tokensListEmpty);
+    const user = userEvent.setup();
     renderPage();
-    await screen.findByTestId('tokens-empty');
-    expect(screen.getByText(/while bearer access is switched off/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/unusable for api calls until bearer access is enabled/i),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/creates nothing/i)).not.toBeInTheDocument();
+    const setup = within(await screen.findByRole('region', { name: 'CLI and local MCP setup' }));
+    expect(setup.getByRole('radio', { name: 'Both' })).toBeChecked();
+    expect(setup.getByText(/installation and tool discovery need no token/i)).toBeVisible();
+    expect(setup.getByText(/your AI provider can see/i)).toHaveTextContent(/private notes/);
+    expect(setup.getByText(/opt in and approve each change/i)).toBeVisible();
+    expect(setup.getByText('pto auth login')).toBeVisible();
+    expect(setup.getByRole('link', { name: 'GitHub Releases' })).toHaveAttribute(
+      'href',
+      'https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0',
+    );
+    expect(setup.getByRole('link', { name: 'Native setup guide' })).toHaveAttribute(
+      'href',
+      'https://github.com/lhsalas/pto-calendar/blob/tools-v0.1.0/docs/tools.md',
+    );
+    await user.click(setup.getByText(/use environment variables instead/i));
+    expect(setup.getByText('PTO_API_ORIGIN')).toBeVisible();
+    expect(setup.getByText('PTO_API_TOKEN')).toBeVisible();
+    expect(setup.getByText('--profile')).toBeVisible();
+    await user.click(setup.getByRole('radio', { name: 'Docker MCP' }));
+    expect(setup.queryByText('pto auth login')).not.toBeInTheDocument();
+    expect(setup.getByRole('link', { name: 'Docker MCP guide' })).toHaveAttribute(
+      'href',
+      'https://github.com/lhsalas/pto-calendar/blob/tools-v0.1.0/docs/mcp-docker.md',
+    );
+    expect(setup.getByText(/Docker inspection can reveal/i)).toBeVisible();
+    expect(setup.getByText('PTO_API_TOKEN_FILE=/etc/pto/api-token')).toBeVisible();
+    expect(setup.getByText(/masked input, enter the token/i)).toBeVisible();
+  });
+
+  it('keeps the prompt selectable and warns against pasting stale clipboard contents on failure', async () => {
+    server.use(authFor('member'), tokensListEmpty);
+    const user = userEvent.setup();
+    const copy = stubClipboard(async () => {
+      throw new Error('blocked');
+    });
+    renderPage();
+    const setup = within(await screen.findByRole('region', { name: 'CLI and local MCP setup' }));
+    await user.click(setup.getByRole('button', { name: 'Copy prompt' }));
+    expect(await setup.findByRole('alert')).toHaveTextContent(/clipboard may still hold a token/i);
+    const preview = setup.getByRole('textbox', { name: 'Installation prompt' });
+    expect(preview).toHaveAttribute('readonly');
+    expect(preview).toHaveValue(copy.mock.calls[0]?.[0]);
+    await user.click(setup.getByRole('radio', { name: 'CLI' }));
+    expect(setup.queryByRole('alert')).not.toBeInTheDocument();
+    const status = setup.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
+    copy.mockResolvedValueOnce(undefined);
+    await user.click(setup.getByRole('button', { name: 'Copy prompt' }));
+    await waitFor(() => expect(status).toHaveTextContent('Prompt copied.'));
+    expect(copy).toHaveBeenLastCalledWith(expect.stringContaining('Leave MCP registration alone.'));
   });
 
   it('keeps a cancelled issuance blocked after the same account leaves and comes back', async () => {

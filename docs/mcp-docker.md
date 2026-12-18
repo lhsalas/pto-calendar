@@ -5,10 +5,10 @@ be running Linux containers on AMD64 or ARM64. The server uses stdio, opens
 no listener and needs no published ports. Use [native setup](tools.md) for
 the shared desktop login or CLI skill.
 
-Use these commands once the [tools-v0.1.0 release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0)
-is public. Stop if the release is missing or the digest differs. The release
-notes give the full image reference with its SHA-256 digest. Prefer that
-reference in your client. The examples show the shorter version tag.
+Use the image reference and SHA-256 digest from the
+[tools-v0.1.0 release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0).
+Stop if the release is missing or the digest differs. The examples show the
+shorter version tag.
 
 ## Agent setup prompt
 
