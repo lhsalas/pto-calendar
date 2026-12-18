@@ -18,6 +18,9 @@ pto-calendar/
 
 ## Install the CLI and MCP with an agent
 
+For MCP with Docker, use the [container setup and agent prompt](docs/mcp-docker.md).
+It runs locally over stdio and needs no native CLI installation.
+
 The [native setup guide](docs/tools.md) covers Windows, macOS and Linux.
 One verified download includes both tools. Use the prompt once the
 [`tools-v0.1.0` release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0) is available.

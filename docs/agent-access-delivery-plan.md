@@ -313,6 +313,8 @@ and failed `If-Match` remains 412 regardless of the chosen version encoding.
   approval evidence belongs to [#266]–[#268].
 - #414 adds [public native releases](tools.md) alongside the internal #265
   packaging checks. Tool tags are independent of application deployment.
+- #415 adds an optional [local Docker MCP server](mcp-docker.md) on the same
+  tag. Verify both anonymous image pulls before publishing the release.
 - [#265]: use pinned, versioned repository-release artifacts/npm-pack tarballs
   with checksums, content review and clean-install/bin/runtime smoke outside the
   monorepo. Discover every new workspace in lint/typecheck/test/build/coverage

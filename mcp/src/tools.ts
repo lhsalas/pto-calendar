@@ -56,6 +56,7 @@ import {
   type ToolRecord,
   type ToolResult,
 } from './contract.js';
+import { mountedEnvironment } from './mounted-token.js';
 import {
   GET_INPUT_SCHEMA,
   GET_OUTPUT_SCHEMA,
@@ -238,7 +239,9 @@ export function resolveInputFor(
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
 ): ResolveInput {
-  const managed = managedEnvironment(env);
+  const managed = Object.hasOwn(env, 'PTO_API_TOKEN_FILE')
+    ? mountedEnvironment(env, launch.profile, signal)
+    : managedEnvironment(env);
   return {
     ...(launch.profile === undefined ? {} : { profile: launch.profile }),
     allowLoopbackHttp: launch.allowLoopbackHttp === true,

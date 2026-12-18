@@ -29,6 +29,7 @@ export const SOURCE_MEMBERS = Object.freeze({
     'contract.ts',
     'framing.ts',
     'main.ts',
+    'mounted-token.ts',
     'schema.ts',
     'server.ts',
     'tools.ts',

@@ -11,7 +11,10 @@ This document defines the technical specification for an internal PTO/vacation c
 > **412 STALE_WRITE**, a missing precondition is **428 PRECONDITION_REQUIRED**,
 > and business/idempotency conflicts stay **409**. Owning implementation PRs
 > update this specification, OpenAPI and browser callers together. [Native client releases](tools.md)
-> use separate `tools-v*` tags and leave server permissions unchanged.
+> and the [local MCP image](mcp-docker.md) use separate `tools-v*` tags and
+> leave server permissions unchanged. The container resolves a managed token
+> or a read-only file at `/etc/pto/api-token` per call with the same origin,
+> approval and scope checks. Tool discovery does not access credentials.
 
 ## 2. Scope
 The application will support:

@@ -30,6 +30,7 @@ This document defines the testing and automation strategy for the PTO calendar M
 | Backend integration | Vitest + Supertest | Boots Express app in-process |
 | Frontend unit/component | Vitest + React Testing Library | `@testing-library/user-event` for interactions |
 | Shared API client unit | Vitest | Runtime-neutral Node suite; service-free loopback fixtures only |
+| Docker MCP (#415) | Node test runner, Docker | [Image checks](mcp-docker.md) on native Linux AMD64 and ARM64 cover discovery, both auth modes, write refusal, the combined image and anonymous release pulls. |
 | Native client installation (#414) | Node test runner | [Release checks](tools.md) on x64 and ARM64 Windows, macOS and Linux. Disposable homes, synthetic PATs, loopback API, real platform credential stores and token-free MCP discovery |
 | Local agent credential unit | Vitest | Fake store/terminal ports, private Linux temporary directories; never a real user keychain |
 | CLI unit and command process | Vitest | Compiled entry point, isolated loopback service and temporary home, synthetic tokens and private terminal |
@@ -713,7 +714,7 @@ is also the all-in-one migration/production bootstrap target; backend runtime
 is the production migration/API target. Each Node stage installs the signed
 Alpine OpenSSL and BusyBox fixes before it builds the app. The job also checks
 the all-in-one backend and migration services. The Node build uses BusyBox
-1.37.0-r32 on ARM64 and 1.37.0-r34 on AMD64.
+1.37.0-r32 on ARM64 and 1.37.0-r35 on AMD64.
 
 Bump `.nvmrc`, the `MINIMUM_SUPPORTED_VERSION` constant in
 `infra/tests/node-version.mjs`, root engine/lock metadata and the container

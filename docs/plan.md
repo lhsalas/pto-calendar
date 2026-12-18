@@ -5,7 +5,8 @@ Build a small internal app where team members can record planned PTO/vacation da
 
 **18 December 2026 · #414** — [Native CLI and MCP setup](tools.md)
 uses an independent `tools-v*` GitHub Release with a shared private login.
-#415 follows for the optional container and #413 follows verified publication.
+[#415](mcp-docker.md) adds an optional multi-platform MCP image to the same
+release. #413 follows verified publication of both downloads.
 
 **17 December 2026 · #403** — The maintainer selected both personal-token
 authentication and scoped writes for the next OCI release. [Repository
