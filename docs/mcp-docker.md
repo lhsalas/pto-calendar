@@ -13,17 +13,33 @@ shorter version tag.
 ## Agent setup prompt
 
 ```text
-Set up the PTO Calendar Docker MCP server for my user. Follow
-https://github.com/lhsalas/pto-calendar/blob/tools-v0.1.0/docs/mcp-docker.md
+Set up the PTO Calendar Docker MCP server for my user.
+First ask me "Do you want read-only access (recommended) or read/write
+access to create, edit or delete PTO?" Wait for my answer.
+Keep writes off unless I explicitly choose read/write. My choice here
+takes precedence over the release guide's read-only examples.
+Use the Docker installation steps at
+https://github.com/lhsalas/pto-calendar/blob/tools-v0.1.0/docs/mcp-docker.md#start-and-connect
 Use only the exact public ghcr.io/lhsalas/pto-calendar-mcp image pinned in
 the tools-v0.1.0 GitHub Release. Stop if the release or image is missing or
-verification fails. Never ask for, read, print or store my token. Leave
-credentials, environment values, secret files and .env files alone.
-Preserve other servers and settings. Register a local stdio server with
-docker run --rm -i --read-only and the pinned image. Do not forward
-credentials during setup, publish ports, enable writes or call PTO tools.
-Verify initialize and tools/list expose only pto_list and pto_get.
-Report the settings path and reload steps. Leave authentication to me.
+verification fails.
+Never ask for, read, print or store my token. Leave credentials, secret
+files and .env files alone. Do not inspect my environment, sign in, run
+auth commands or access PTO data. Preserve other settings and custom files.
+Register a local stdio server with docker run --rm -i --read-only.
+Keep --read-only in both modes and publish no ports. Before the image
+name, pass -e PTO_MCP_WRITES=0 for read-only or -e PTO_MCP_WRITES=1 for
+read/write. Include the switch only once.
+For later use, show how to pass -e PTO_API_ORIGIN -e PTO_API_TOKEN by
+name only. Do not forward credentials during setup.
+Verify with initialize and tools/list without credentials or tool calls.
+Expect only pto_list and pto_get for read-only. For read/write, also
+expect pto_create, pto_update and pto_delete.
+For later MCP changes, use preview first and apply only after approval.
+Report the selected mode, paths and reload steps. Leave authentication to me.
+Explain which scopes to select in API access. Start with pto:read and
+add only the write scopes I need for read/write. Show me the exact
+change and get my approval before each write.
 ```
 
 ## Start and connect
@@ -37,8 +53,10 @@ Compare the pull digest with the release notes. The second command waits
 for MCP messages. Normally your client starts it for you. Leave off `-t`
 so the client can exchange JSON messages on stdin and stdout.
 
-For authenticated reads, create a personal access token with `pto:read`
-under **API access**. Keep the token out of chat, arguments, logs, images
+For read-only access, create a personal access token with `pto:read`
+under **API access**. For read/write, also select only the
+[write scopes you need](../cli/README.md#enabling-writes).
+Keep the token out of chat, arguments, logs, images
 and configuration files. Omit `--profile`. Choose one method below.
 
 ### Environment variables
@@ -117,8 +135,12 @@ on your PTO site. Restrict access to the host and Docker daemon.
 ## Use and upgrade
 
 Discovery works without a token. Calendar reads can send returned data to
-your AI provider. Writes stay off by default. Only enable `PTO_MCP_WRITES=1`
-intentionally. Require a separate human approval for every operation and
+your AI provider. The examples above default to read-only access. If you
+choose read/write, replace `-e PTO_MCP_WRITES=0` with `-e PTO_MCP_WRITES=1`.
+If the flag is missing, add it once before the image name. Keep
+`--read-only` to protect the container filesystem. Reconnect MCP and
+check that `tools/list` also shows `pto_create`, `pto_update` and
+`pto_delete`. Require a separate human approval for every write and
 follow the [preview and retry rules](../mcp/README.md#writable-tools-off-by-default).
 
 For upgrades, finish or reconcile pending writes, stop the server, pull the

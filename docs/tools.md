@@ -25,9 +25,16 @@ curl -q -fsSL --proto '=https' https://github.com/lhsalas/pto-calendar/releases/
 - Omit `--skill` or `-Skill` to skip the global CLI skill at `~/.agents/skills/pto-calendar-cli/SKILL.md`. For a different agent, copy the included `~/.pto-calendar/tools/SKILL.md` to its [personal skills directory](../cli/README.md#global-cli-skill). MCP provides its own tool descriptions.
 - Open a new terminal and restart your agent. Verify `pto --version` and `pto --help`. The installer adds `~/.pto-calendar/tools/bin` to your user PATH through the shell startup file or Windows user settings. If your shell uses another startup file, add this directory there. An existing executable with the same name may take precedence.
 
+## Choose access
+
+The setup agent asks whether you want read-only or read/write access. Read-only is the default. The installer does not set write permissions.
+
+- **CLI** — Leave `PTO_CLI_WRITES` unset or set it to `0` for read-only access. For read/write, pass `PTO_CLI_WRITES=1` to each approved CLI command. Keep the switch out of shell profiles, installed files and global settings.
+- **MCP** — Set `PTO_MCP_WRITES` in the registered server's environment to `0` for read-only or `1` for read/write. Reconnect the server after a change. Preview each write and approve it separately before applying it.
+
 ## Connect privately
 
-1. Create a read-only personal access token under **API access** on your PTO site. Keep the token out of chat, screenshots, command lines, logs and configuration files.
+1. Create a personal access token under **API access** on your PTO site. Select `pto:read`. For read/write, add only the [scopes for the actions you need](../cli/README.md#enabling-writes), such as `pto:update:self` to edit your own bookings. Keep the token out of chat, screenshots, command lines, logs and configuration files.
 2. Run **`pto auth login` yourself** in a private terminal. Enter the HTTPS site, check the normalized site, type `yes`, then enter the token once at the hidden prompt. Never ask an agent to do this.
 3. Run `pto auth status` to check access online. Both clients reuse the same origin-bound default profile after restart. Use `pto auth login` again to replace the token for that site. Use `pto auth remove` before changing sites. Revoke old tokens in the browser separately.
 

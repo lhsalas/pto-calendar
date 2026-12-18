@@ -18,14 +18,26 @@ includes both tools in one download.
 
 ```text
 Install the PTO Calendar CLI for my user.
-Use the official tools-v0.1.0 release and its instructions at
+First ask me "Do you want read-only access (recommended) or read/write
+access to create, edit or delete PTO?" Wait for my answer.
+Keep writes off unless I explicitly choose read/write. My choice here
+takes precedence over the release guide's read-only examples.
+Use the official tools-v0.1.0 release and its installation instructions at
 https://github.com/lhsalas/pto-calendar/blob/tools-v0.1.0/docs/tools.md
-Stop if unavailable or verification fails. Never request, look up, store
-or display a token. Leave .env files, environment values and credentials
-alone. Do not sign in, enable writes, run auth commands or access PTO data.
+Stop if unavailable or verification fails.
+Never ask for, read, print or store my token. Leave credentials, secret
+files and .env files alone. Do not inspect my environment, sign in, run
+auth commands or access PTO data. Preserve other settings and custom files.
 Offer the global CLI skill. Leave MCP registration alone.
-Preserve other settings and custom files. Check pto --version and --help.
-Report the installed paths and reload steps. Leave private login to me.
+For read-only, leave PTO_CLI_WRITES unset or use 0 per command.
+For read/write, show me how to set PTO_CLI_WRITES=1 for a single approved
+CLI command on my OS. Never put it in installed files, shell profiles
+or global settings.
+Check pto --version and pto --help.
+Report the selected mode, paths and reload steps. Leave authentication to me.
+Explain which scopes to select in API access. Start with pto:read and
+add only the write scopes I need for read/write. Show me the exact
+change and get my approval before each write.
 ```
 
 Run `pto auth login` yourself in a private terminal after installation.
