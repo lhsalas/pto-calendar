@@ -83,8 +83,8 @@ export function ClientSetup(): JSX.Element {
         CLI and local MCP setup
       </h2>
       <p className="mt-1 text-ink-muted dark:text-ink-muted-dark">
-        Installation and tool discovery need no token. Never paste a token into chat or an agent
-        prompt.
+        Your agent will ask whether you want read-only or read/write access. Installation and tool
+        discovery need no token. Never paste a token into chat or an agent prompt.
       </p>
       <fieldset className="mt-4">
         <legend className="sr-only">What do you want to install?</legend>
@@ -172,7 +172,7 @@ export function ClientSetup(): JSX.Element {
       <p className="mt-5 max-w-3xl text-ink-muted dark:text-ink-muted-dark">
         <span className="font-medium text-ink dark:text-ink-dark">About AI providers.</span> Your AI
         provider can see calendar data sent to your assistant, including private notes if you grant
-        access. Start read-only. Writes require you to opt in and approve each change.
+        access. Writes require you to opt in and approve each change.
       </p>
     </section>
   );

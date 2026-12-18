@@ -8,8 +8,9 @@ serial order, prerequisites and approved parallel waves.
 **#419** — The [local Compose stack](../README.md#running-with-docker-all-in-one)
 supports opt-in token authentication and writes for CLI and MCP testing.
 
-**#413, #414 and #415** — **API access** offers separate agent prompts for
+**#413, #414, #415 and #420** — **API access** offers separate agent prompts for
 the [native CLI and MCP](tools.md) and [Docker MCP](mcp-docker.md).
+The agent asks users to choose read-only or read/write access before setup.
 Check anonymous downloads and image pulls before changing the release in the prompts.
 
 **17 December 2026 · #409** — [Manual OCI rollback](deploy.md#application-rollback)

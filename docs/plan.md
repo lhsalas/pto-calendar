@@ -211,7 +211,7 @@ Each displayed PTO item should show:
 - The raw secret is shown exactly once in a copy-once dialog with explicit loss/replacement guidance ("if you lose it, revoke it and create another — it cannot be recovered"), accessible copy success/failure feedback, and no storage in `localStorage` or any `VITE_*` variable.
 - The token list shows owned metadata only — name, prefix, scopes, created/expiry/last-used and the Active/Expired/Revoked/Invalidated status — plus a near-expiry warning. An existing secret is never revealed.
 - Revoke one token or every token from a confirmation dialog. A valid session is enough, no password is asked for, and signing out stays a separate action that does not revoke tokens.
-- **CLI and local MCP setup** (#413) lets users copy an installation prompt for the CLI, MCP, both or Docker MCP. Installation and discovery require no token. Users connect privately, choose the minimum permissions and approve each write.
+- **CLI and local MCP setup** (#413, #420) lets users copy an installation prompt for the CLI, MCP, both or Docker MCP. The agent asks whether to configure read-only or read/write access before setup. Installation and discovery require no token. Users connect privately, choose the minimum permissions and approve each write.
 
 ## 8. Recommended Technical Design
 
