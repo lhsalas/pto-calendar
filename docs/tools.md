@@ -1,6 +1,6 @@
 # Install PTO Calendar CLI and local MCP
 
-Use the official [tools-v0.1.0 release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0) once published. If the tag or your platform download is missing, stop. One archive includes both clients, Node, the optional skill and third-party notices. You can use either client independently. Installation, help and tool discovery need no account or token.
+Use the official [tools-v0.1.0 release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0). If the tag or your platform download is missing, stop. One archive includes both clients, Node, the optional skill and third-party notices. You can use either client independently. Installation, help and tool discovery need no account or token.
 
 For a local MCP server with Docker, see the [Docker MCP guide](mcp-docker.md).
 It needs no host installation of Node or the CLI.

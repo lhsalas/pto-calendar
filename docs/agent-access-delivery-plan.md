@@ -517,10 +517,9 @@ against anything but the designated local database and loopback API named in
 the environment, and it never follows a redirect for a synthetic credential
 probe. The secret stays in component memory and is cleared on close, navigation
 and unmount; no token is written to `localStorage` and no `VITE_*` token
-configuration exists. The CLI/local MCP section is placeholder-only — nothing
-is distributed, so there is no package to install and no configuration to
-paste — and it explains that an assistant can see whatever the tool sends it,
-including note text, and that this reaches the configured AI provider.
+configuration exists. The setup section (#413) provides token-free agent prompts and
+separates installation from private login. It warns that calendar data,
+including notes when permitted, can reach the configured AI provider.
 `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED` stay off by default in every
 environment; this page issues credentials but does not enable bearer traffic.
 Managing teammates' tokens, role administration, hosted MCP/OAuth and secret

@@ -8,6 +8,7 @@ import { useTokens } from '../../hooks/useTokens';
 import { issueToken } from '../../api/tokens';
 import { SignedInHeader } from '../../components/layout/SignedInHeader';
 import { SignedInPage } from '../../components/layout/SignedInPage';
+import { ClientSetup } from '../../components/tokens/ClientSetup';
 import { TokenCard } from '../../components/tokens/TokenCard';
 import { TokenConfirmDialog } from '../../components/tokens/TokenConfirmDialog';
 import { TokenCreateDialog } from '../../components/tokens/TokenCreateDialog';
@@ -248,9 +249,8 @@ function TokenSettingsPane({ user, guard }: TokenSettingsPaneProps): JSX.Element
       header={<SignedInHeader title="Personal access tokens" showBackToCalendar className="mb-4" />}
     >
       <p className="mb-6 max-w-2xl text-sm text-ink-muted dark:text-ink-muted-dark">
-        A personal access token is a separate credential, not your session: this page is reached
-        with your signed-in session, and a tool uses the token instead. You manage only your own
-        tokens here, and every secret is shown once.{' '}
+        A personal access token is a separate credential for tools that connect to your calendar.
+        Each token is shown only once. You can install your tools before creating one.{' '}
         <a
           href="#cli-setup"
           className="underline decoration-dotted underline-offset-4 transition-colors duration-150 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-surface dark:hover:text-ink-dark dark:focus-visible:ring-offset-surface-dark"
@@ -264,17 +264,9 @@ function TokenSettingsPane({ user, guard }: TokenSettingsPaneProps): JSX.Element
           Issue a token
         </h2>
         <p className="mt-1 max-w-2xl text-sm text-ink-muted dark:text-ink-muted-dark">
-          Start read-only, or use the “Manage my PTO” preset to let a client work with your own
-          calendar. The preset grants the personal writes only, but it still reads the shared
-          calendar, because that is what the read scope covers; it never grants note text or writes
-          on somebody else’s bookings. Issuing one checks your current password, and the token
-          expires on its own.
-        </p>
-        <p className="mt-2 max-w-2xl text-sm text-ink-muted dark:text-ink-muted-dark">
-          Personal access tokens are still being rolled out. A deployment can already issue one with
-          your session while bearer access is switched off; the credential stays unusable for API
-          calls until bearer access is enabled. It must also still be active and have the required
-          scopes.
+          Start with read-only access to the shared calendar. “Manage my PTO” also lets a tool
+          change your own bookings. Neither preset includes private notes. Confirm your password and
+          choose how long the token will last. Tokens work only if your site allows token access.
         </p>
         <button
           type="button"
@@ -391,28 +383,7 @@ function TokenSettingsPane({ user, guard }: TokenSettingsPaneProps): JSX.Element
         </button>
       </section>
 
-      <section
-        id="cli-setup"
-        aria-labelledby="cli-setup-heading"
-        className="mb-10 border-t border-border pt-6 dark:border-border-dark"
-      >
-        <h2 id="cli-setup-heading" className="font-display text-lg font-semibold tracking-tight">
-          CLI and local MCP setup
-        </h2>
-        <p className="mt-1 max-w-2xl text-sm text-ink-muted dark:text-ink-muted-dark">
-          <span className="font-medium text-ink dark:text-ink-dark">Not available yet.</span> The
-          command-line client and the local MCP server are not distributed yet. When they ship, this
-          section is replaced by the exact commands, the place to put the token, and how to rotate
-          it — until then, there is nothing to install and nothing to paste.
-        </p>
-        <p className="mt-3 max-w-2xl text-sm text-ink-muted dark:text-ink-muted-dark">
-          <span className="font-medium text-ink dark:text-ink-dark">About AI providers.</span> An
-          assistant that reads your calendar can see whatever the tool sends it, including note
-          text, and that text reaches whichever provider you configured. Never paste a token into a
-          chat, a prompt or a shared document, and prefer a token with the narrowest scope that
-          still works.
-        </p>
-      </section>
+      <ClientSetup />
 
       {createOpen ? (
         <TokenCreateDialog

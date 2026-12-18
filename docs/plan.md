@@ -6,7 +6,7 @@ Build a small internal app where team members can record planned PTO/vacation da
 **18 December 2026 · #414** — [Native CLI and MCP setup](tools.md)
 uses an independent `tools-v*` GitHub Release with a shared private login.
 [#415](mcp-docker.md) adds an optional multi-platform MCP image to the same
-release. #413 follows verified publication of both downloads.
+release. #413 adds setup prompts to **API access** after release verification.
 
 **17 December 2026 · #403** — The maintainer selected both personal-token
 authentication and scoped writes for the next OCI release. [Repository
@@ -211,7 +211,7 @@ Each displayed PTO item should show:
 - The raw secret is shown exactly once in a copy-once dialog with explicit loss/replacement guidance ("if you lose it, revoke it and create another — it cannot be recovered"), accessible copy success/failure feedback, and no storage in `localStorage` or any `VITE_*` variable.
 - The token list shows owned metadata only — name, prefix, scopes, created/expiry/last-used and the Active/Expired/Revoked/Invalidated status — plus a near-expiry warning. An existing secret is never revealed.
 - Revoke one token or every token from a confirmation dialog. A valid session is enough, no password is asked for, and signing out stays a separate action that does not revoke tokens.
-- The CLI/local MCP section is placeholder-only: no client is distributed yet, so there is nothing to install and nothing to paste. It also explains that an assistant can see whatever the tool sends it, including note text, and that this reaches the configured AI provider — never paste a token into a chat or a shared document.
+- **CLI and local MCP setup** (#413) lets users copy an installation prompt for the CLI, MCP, both or Docker MCP. Installation and discovery require no token. Users connect privately, choose the minimum permissions and approve each write.
 
 ## 8. Recommended Technical Design
 

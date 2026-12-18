@@ -14,6 +14,7 @@
  * setup-link writes from synthetic strings, so the spec never reaches a
  * database. Any other request is refused, recorded, and fails the test.
  */
+import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
 import type { Locator, Page, Request, Route } from '@playwright/test';
 import type { TokenMetadata, User } from '../src/types/api';
@@ -416,4 +417,47 @@ test('the CLI setup jump link still lands on its section', async ({ page }) => {
   await expect(page).toHaveURL(/#cli-setup$/);
   await expect(page.locator('#cli-setup')).toBeInViewport();
   expect(refused, 'the jump check reached a request that writes').toEqual([]);
+});
+
+test('the CLI setup copies the documented prompt for each client without account data', async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const refused = await stubApi(page, POPULATED);
+  await openRoute(page, TOKENS);
+  const setup = page.getByRole('region', { name: 'CLI and local MCP setup' });
+  const both = setup.getByRole('radio', { name: 'Both' });
+  await expect(both).toBeChecked();
+  await both.press('ArrowRight');
+  const guides = {
+    'Docker MCP': 'docs/mcp-docker.md',
+    CLI: 'cli/README.md',
+    MCP: 'mcp/README.md',
+    Both: 'README.md',
+  };
+  for (const [client, guide] of Object.entries(guides)) {
+    const choice = setup.getByRole('radio', { name: client, exact: true });
+    await expect(choice).toBeChecked();
+    const doc = readFileSync(new URL(`../../${guide}`, import.meta.url), 'utf8').replaceAll(
+      '\r\n',
+      '\n',
+    );
+    const prompt = doc.split('```text\n')[1]?.split('\n```')[0];
+    if (!prompt) throw new Error(`No installation prompt found in ${guide}`);
+    await expect(setup.getByRole('textbox')).toHaveValue(prompt);
+    await expectGutters(page, TOKENS.section, 16);
+    await setup.getByRole('button', { name: 'Copy prompt' }).click();
+    await expect(setup.getByRole('status')).toHaveText('Prompt copied.');
+    // Return only the comparison result so even a failed copy never logs the clipboard.
+    expect(
+      await page.evaluate(
+        async (expected) => (await navigator.clipboard.readText()) === expected,
+        prompt,
+      ),
+    ).toBe(true);
+    await choice.press('ArrowRight');
+  }
+  expect(refused).toEqual([]);
 });

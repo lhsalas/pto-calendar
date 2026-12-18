@@ -14,8 +14,8 @@ managed credential pair or a read-only token mount. The private CLI login
 below applies to native installations.
 
 The [native setup guide](../docs/tools.md) covers Windows, macOS and Linux.
-One verified download includes both tools. Use the prompt once the
-[`tools-v0.1.0` release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0) is available.
+The [`tools-v0.1.0` release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0)
+includes both tools in one download.
 
 ```text
 Install the PTO Calendar local stdio MCP server for my user.
