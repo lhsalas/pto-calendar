@@ -20,6 +20,7 @@ const files = {
   productionImagesScript: resolve(root, 'infra/security/production-images.mjs'),
   dependencyTests: resolve(root, 'infra/tests/weekly-security-report.test.mjs'),
   ociReleaseGateTests: resolve(root, 'infra/tests/oci-production-release-gate.test.mjs'),
+  predeployBackupTests: resolve(root, 'infra/tests/predeploy-backup.test.mjs'),
   ciWorkflow: resolve(root, '.github/workflows/ci.yml'),
   deployWorkflow: resolve(root, '.github/workflows/deploy-oci.yml'),
   dependabotConfig: resolve(root, '.github/dependabot.yml'),
@@ -150,7 +151,7 @@ check('dependency audit and weekly report regressions pass', (() => {
 })());
 check('daemon-free OCI production release gate regressions pass', (() => {
   try {
-    execFileSync(process.execPath, ['--test', '--test-reporter=spec', files.ociReleaseGateTests], { stdio: 'inherit' });
+    execFileSync(process.execPath, ['--test', '--test-reporter=spec', files.ociReleaseGateTests, files.predeployBackupTests], { stdio: 'inherit' });
     return true;
   } catch {
     return false;

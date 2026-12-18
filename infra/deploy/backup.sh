@@ -22,6 +22,12 @@ BACKUP_DIR="${BACKUP_DIR:-${DEFAULT_BACKUP_DIR}}"
 log() { printf '[backup] %s\n' "$*" >&2; }
 fail() { printf '[backup] ERROR: %s\n' "$*" >&2; exit "${2:-1}"; }
 
+VERIFY_UPLOAD=false
+if (( $# )); then
+  [[ $# == 1 && $1 == --verify-upload ]] || fail "usage: $0 [--verify-upload]"
+  VERIFY_UPLOAD=true
+fi
+
 [[ -f "${INSTALL_DIR}/.env" ]] || fail "${INSTALL_DIR}/.env is missing; run setup.sh" 1
 read_env() {
   local key="$1"
@@ -49,6 +55,7 @@ done
 
 umask 077
 install -d -m 0700 "${BACKUP_DIR}"
+BACKUP_DIR="$(cd -- "${BACKUP_DIR}" && pwd -P)"
 WORKDIR="$(mktemp -d "${BACKUP_DIR}/.pto-backup.XXXXXX")"
 
 # The snapshot exporter is a session of our own: it is closed and rolled back
@@ -81,10 +88,15 @@ cleanup() {
   if [[ "${BACKUP_COMPLETE}" == "false" && "${status}" == "0" ]]; then status=1; fi
   exit "${status}"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT INT TERM HUP
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 BASE="pto-${STAMP}"
+# The daily timer can fire in the same second as a deployment. Give the
+# deployment its own pair, using the unique suffix of this private workdir.
+if [[ "${VERIFY_UPLOAD}" == true ]]; then
+  BASE+="-deploy-${WORKDIR##*.}"
+fi
 SCHEMA="${WORKDIR}/schema.sql"
 DATA="${WORKDIR}/data.sql"
 ARCHIVE="${WORKDIR}/${BASE}.tar.gz"
@@ -94,6 +106,7 @@ PASSPHRASE="${WORKDIR}/passphrase"
 
 log "dumping public schema and data from the db container"
 cd "${INSTALL_DIR}"
+INSTALL_DIR="$PWD"
 
 # Both dumps must come from the same point in time. A schema dump taken before
 # the #257 migration and a data dump taken after it leave the data with a
@@ -241,16 +254,28 @@ chmod 600 "${PASSPHRASE}"
 gpg --batch --yes --no-tty --symmetric --cipher-algo AES256 --compress-algo none \
   --passphrase-file "${PASSPHRASE}" --output "${ENCRYPTED}" "${ARCHIVE}"
 rm -f "${PASSPHRASE}" "${ARCHIVE}"
+[[ -s "${ENCRYPTED}" ]] || fail "encryption produced an empty archive" 2
 (cd "${WORKDIR}" && sha256sum "$(basename "${ENCRYPTED}")" > "$(basename "${CHECKSUM}")")
 chmod 600 "${ENCRYPTED}" "${CHECKSUM}"
 
 OBJECT="pto/$(basename "${ENCRYPTED}")"
+STORAGE=(--auth instance_principal --region "${REGION}" --namespace-name "${NAMESPACE}" --bucket-name "${BUCKET}")
 log "uploading encrypted backup to OCI Object Storage"
-oci os object put --auth instance_principal --region "${REGION}" \
-  --namespace-name "${NAMESPACE}" --bucket-name "${BUCKET}" \
-  --name "${OBJECT}" --file "${ENCRYPTED}" --force >/dev/null
-oci os object put --auth instance_principal --region "${REGION}" \
-  --namespace-name "${NAMESPACE}" --bucket-name "${BUCKET}" \
-  --name "${OBJECT}.sha256" --file "${CHECKSUM}" --force >/dev/null
-log "backup uploaded: oci://${NAMESPACE}/${BUCKET}/${OBJECT}"
+oci os object put "${STORAGE[@]}" --name "${OBJECT}" --file "${ENCRYPTED}" --force >/dev/null
+oci os object put "${STORAGE[@]}" --name "${OBJECT}.sha256" --file "${CHECKSUM}" --force >/dev/null
+if [[ "${VERIFY_UPLOAD}" == true ]]; then
+  # Never let a downloaded checksum choose the filename to read. Compare the
+  # entire sidecar and verify the downloaded archive using our local digest.
+  log "verifying both uploaded objects"
+  oci os object get "${STORAGE[@]}" --name "${OBJECT}.sha256" --file - | cmp -s "${CHECKSUM}" - ||
+    fail "uploaded checksum could not be verified" 3
+  mkdir "${WORKDIR}/verify"
+  oci os object get "${STORAGE[@]}" --name "${OBJECT}" --file - > "${WORKDIR}/verify/${ENCRYPTED##*/}"
+  (cd "${WORKDIR}/verify" && sha256sum --check --strict --status "${CHECKSUM}") ||
+    fail "uploaded archive could not be verified" 3
+  # Only verification mode emits a success receipt on stdout for deploy.sh.
+  printf '%s\n' "${OBJECT}"
+else
+  log "backup uploaded: oci://${NAMESPACE}/${BUCKET}/${OBJECT}"
+fi
 BACKUP_COMPLETE=true

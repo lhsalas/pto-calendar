@@ -250,7 +250,10 @@ jobs:
               'StrictHostKeyChecking=yes',
               'production-deploy-oci',
               'id-token: none',
-              '/opt/pto-calendar/infra/deploy/deploy.sh',
+              'git merge-base --is-ancestor "$1" FETCH_HEAD',
+              'for script in deploy.sh backup.sh',
+              'git show "$1:infra/deploy/$script"',
+              'bash "$tools/deploy.sh" "$2" "$3"',
               '@${OCI_SSH_HOST}',
           ]
           missing = [item for item in required if item not in workflow]
@@ -259,11 +262,12 @@ jobs:
           forbidden = [
               "tags: ['v*.*.*']",
               '@${OCI_HOST}"',
+              '/opt/pto-calendar/infra/deploy/deploy.sh',
           ]
           unexpected = [item for item in forbidden if item in workflow]
           if unexpected:
               raise SystemExit(
-                  f'deploy-oci.yml must not reference OCI_HOST or push:tags: {unexpected}',
+                  f'Unsafe OCI deployment reference: {unexpected}',
               )
           PY
       - name: Validate privileged OpenCode workflow

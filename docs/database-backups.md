@@ -64,6 +64,23 @@ sudo systemctl list-timers pto-calendar-backup.timer
 sudo journalctl -u pto-calendar-backup.service --since today
 ```
 
+## Pre-deployment verification
+
+The OCI release workflow runs `backup.sh --verify-upload` on the VM before
+checkout. This includes manual rollbacks. The instance principal needs read
+and write access to the backup objects. Allow space for a second encrypted
+copy during verification. No bucket credentials or archive contents go to
+the GitHub runner.
+
+The deployment archive uses `pto/pto-<timestamp>-deploy-<suffix>.tar.gz.gpg`
+and a matching `.sha256` object. The suffix keeps it separate from a scheduled
+backup in the same second. The script checks the downloaded checksum file
+byte for byte against its local copy and verifies the downloaded archive
+against the locally generated SHA-256. A missing object, mismatched pair or
+failed command stops deployment. Use the exact verified name in the release
+record for recovery. Continue to run disposable restore drills to verify
+decryption and database recovery.
+
 ## Manual Backup
 
 Run the supported backup script on the OCI VM:
