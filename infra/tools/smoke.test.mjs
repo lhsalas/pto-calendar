@@ -5,6 +5,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
+  chmodSync,
   createReadStream,
   existsSync,
   mkdirSync,
@@ -16,18 +17,59 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, matchesGlob } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { parse } from 'jsonc-parser';
+import { parse as yaml } from 'yaml';
 import { REVIEWED_ARTIFACT_VERSION as version } from '../agent-artifacts/inventory.mjs';
 
 const win = process.platform === 'win32';
 const asset = `pto-${version}-${process.platform}-${process.arch}.tar.gz`;
 const dist = resolve('dist/tools');
-const token = 'pto_pat_' + randomUUID() + '.' + randomBytes(32).toString('hex');
+const tokenId = randomUUID();
+const token = 'pto_pat_' + tokenId + '.' + randomBytes(32).toString('hex');
 const read = (path) => readFileSync(path, 'utf8');
 const date = '2026-12-07';
+
+test('a client tag cannot trigger app CI or production deployment', () => {
+  const workflow = (name) => yaml(read('.github/workflows/' + name + '.yml'));
+  const tools = workflow('tools');
+  const ci = workflow('ci');
+  const deploy = workflow('deploy-oci');
+  const tag = 'tools-v' + version;
+  assert.ok(tools.on.push.tags.some((pattern) => matchesGlob(tag, pattern)));
+  assert.ok(!tools.on.push.tags.some((pattern) => matchesGlob('v' + version, pattern)));
+  assert.ok(!ci.on.push.tags.some((pattern) => matchesGlob(tag, pattern)));
+  assert.equal(deploy.on.push, undefined);
+  assert.deepEqual(deploy.on.workflow_run.workflows, [ci.name]);
+  assert.notEqual(tools.name, ci.name);
+});
+
+test('release assembly requires all six target archives and embeds their checksums', (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), 'assembly-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const out = join(cwd, 'dist', 'tools');
+  mkdirSync(out, { recursive: true });
+  const render = () =>
+    execFileSync(process.execPath, [resolve('infra/tools/render.mjs')], { cwd, stdio: 'pipe' });
+  for (const os of ['linux', 'darwin', 'win32']) {
+    for (const arch of ['x64', 'arm64']) {
+      const platform = os + '-' + arch;
+      if (platform === 'win32-arm64') assert.throws(render);
+      writeFileSync(join(out, 'pto-' + version + '-' + platform + '.tar.gz'), platform);
+    }
+  }
+  render();
+  const manifest = read(join(out, 'SHA256SUMS')).trim().split('\n');
+  assert.equal(manifest.length, 6);
+  for (const entry of manifest) {
+    const [hash, archive] = entry.split('  ');
+    const script = read(join(out, archive.includes('win32') ? 'install.ps1' : 'install.sh'));
+    assert.ok(script.includes(hash));
+    assert.match(hash, /^[a-f0-9]{64}$/);
+  }
+});
 
 test(
   'verified install, discovery, shared keyring, managed credentials, upgrade and uninstall',
@@ -63,21 +105,60 @@ test(
 
     let corrupt = true;
     let calls = 0;
+    const actor = randomUUID();
+    const keys = [];
     const server = createServer((req, res) => {
       if (req.url === '/' + asset) {
         if (corrupt) return res.end('corrupt');
         return createReadStream(join(dist, asset)).pipe(res);
       }
       calls++;
-      if (
-        req.method !== 'GET' ||
-        !req.url.startsWith('/pto?') ||
-        req.headers.authorization !== 'Bearer ' + token
-      ) {
+      if (req.headers.authorization !== 'Bearer ' + token) {
         res.writeHead(401);
         return res.end();
       }
       res.setHeader('content-type', 'application/json');
+      if (req.method === 'GET' && req.url === '/auth/me') {
+        return res.end(
+          JSON.stringify({
+            id: actor,
+            role: 'member',
+            auth: {
+              method: 'pat',
+              tokenId,
+              scopes: ['pto:read', 'pto:create'],
+              expiresAt: '2099-01-01T00:00:00.000Z',
+            },
+          }),
+        );
+      }
+      if (req.method === 'POST' && req.url === '/pto') {
+        const key = req.headers['idempotency-key'];
+        keys.push(key);
+        // Lose the first response after receiving the create. Only the same key may replay.
+        if (keys.length === 1 || !key || keys[0] !== key) return res.destroy();
+        const issued = Number(key.split('.')[1]);
+        const now = new Date(issued).toISOString();
+        res.writeHead(201, {
+          'idempotency-replayed': 'true',
+          'idempotency-key-expires-at': new Date(issued + 86400000).toISOString(),
+        });
+        return res.end(
+          JSON.stringify({
+            id: randomUUID(),
+            userId: actor,
+            startDate: date,
+            endDate: date,
+            dayPart: 'all_day',
+            note: null,
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        );
+      }
+      assert.equal(req.method, 'GET');
+      assert.ok(req.url.startsWith('/pto?'));
       res.end(JSON.stringify({ items: [], nextCursor: null, hasMore: false }));
     });
     server.listen(0, '127.0.0.1');
@@ -179,6 +260,20 @@ test(
     await setup([], true);
     assert.equal(existsSync(root), false);
     corrupt = false;
+    if (!win && process.getuid() !== 0) {
+      // Fail the second planned integration after the VS Code edit. Roll back
+      // both the first edit and the published runtime.
+      const before = read(config);
+      mkdirSync(dirname(skill), { recursive: true, mode: 0o700 });
+      chmodSync(dirname(skill), 0o500);
+      try {
+        await setup(['--skill', '--mcp'], true);
+        assert.equal(read(config), before);
+        assert.equal(existsSync(root), false);
+      } finally {
+        chmodSync(dirname(skill), 0o700);
+      }
+    }
     await setup(['--skill', '--mcp']);
     env.PATH = bin + (win ? ';' : ':') + process.env.PATH;
     if (win)
@@ -210,8 +305,35 @@ test(
       }
       await cli([...list, '--origin', 'https://other.example.com'], { fail: true });
       assert.equal(calls, before);
-      // Switch an occupied installation to a fresh verified archive.
+      const create = [
+        'create',
+        '--from',
+        date,
+        '--to',
+        date,
+        '--day-part',
+        'all_day',
+        '--allow-loopback-http',
+        '--json',
+      ];
+      const write = { PTO_CLI_WRITES: '1' };
+      await cli([...create, '--yes'], { fail: true });
+      await cli(create, { extra: write, fail: true });
+      assert.equal(keys.length, 0);
+      const approved = [...create, '--yes'];
+      const pending = JSON.parse(await cli(approved, { extra: write, fail: true }));
+      assert.ok(pending.recovery?.operationId, 'Missing interrupted-create recovery');
+      assert.equal(keys.length, 1);
+      // Upgrade between an interrupted create and its explicitly approved retry.
       await setup([]);
+      await cli(approved, { extra: write, fail: true });
+      assert.equal(keys.length, 1);
+      const resumed = JSON.parse(
+        await cli([...approved, '--operation', pending.recovery.operationId], { extra: write }),
+      );
+      assert.equal(resumed.data.replayed, true);
+      assert.equal(keys.length, 2);
+      assert.ok(keys[0] && keys[0] === keys[1]);
       assert.equal(await mcp(), true);
       assert.ok(JSON.parse(await cli(list)).ok);
       writeFileSync(join(root, 'foreign'), 'keep');

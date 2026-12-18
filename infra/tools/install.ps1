@@ -31,9 +31,28 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'PTO setup failed.' }
     $Bin = Join-Path $env:USERPROFILE '.pto-calendar\tools\bin'
     $Scope = 'User'
-    $Paths = @([Environment]::GetEnvironmentVariable('Path', $Scope) -split ';' | Where-Object { $_ -and $_ -ne $Bin })
-    if (!$Uninstall) { $Paths += $Bin }
-    [Environment]::SetEnvironmentVariable('Path', ($Paths -join ';'), $Scope)
+    function Update-PtoPath([string]$Value) {
+        $Paths = @($Value -split ';' | Where-Object { $_ -ne $Bin })
+        if (!$Uninstall) { $Paths += $Bin }
+        return ($Paths -join ';').Trim(';')
+    }
+    if ($Scope -eq 'User') {
+        # Keep unexpanded %VARIABLE% entries and the existing registry type.
+        $Key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+        try {
+            $Value = $Key.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $Kind = if ($null -eq $Value) { [Microsoft.Win32.RegistryValueKind]::ExpandString } else { $Key.GetValueKind('Path') }
+            $Key.SetValue('Path', (Update-PtoPath $Value), $Kind)
+        } finally {
+            $Key.Dispose()
+        }
+        if (!('PTO.PtoPathNotification' -as [type])) {
+            Add-Type -Name PtoPathNotification -Namespace PTO -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr window, uint msg, UIntPtr param, string name, uint flags, uint timeout, out UIntPtr result);'
+        }
+        $Result = [UIntPtr]::Zero
+        [void][PTO.PtoPathNotification]::SendMessageTimeout([IntPtr]65535, 26, [UIntPtr]::Zero, 'Environment', 2, 1000, [ref]$Result)
+    }
+    $env:Path = Update-PtoPath $env:Path
 } finally {
     $env:NODE_OPTIONS = $OldOptions
     $env:NODE_PATH = $OldPath

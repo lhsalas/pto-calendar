@@ -1,16 +1,9 @@
 /** Windows and macOS. The only disk record is the non-secret origin binding. */
 import { createHash } from 'node:crypto';
-import {
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmdirSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import type { AsyncEntry } from '@napi-rs/keyring';
 
@@ -46,8 +39,14 @@ export function desktopKeyring(open = nativeEntry): KeyringPort {
       .digest('hex');
     try {
       return await action(open(account));
-    } catch {
-      throw new AgentAuthError(signal?.aborted ? 'INPUT_CANCELLED' : 'KEYRING_FAILED');
+    } catch (error) {
+      if (signal?.aborted) throw new AgentAuthError('INPUT_CANCELLED');
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'NoStorageAccess') throw new AgentAuthError('KEYRING_LOCKED');
+      if (code === 'Ambiguous') throw new AgentAuthError('KEYRING_AMBIGUOUS');
+      if (code === 'ERR_DLOPEN_FAILED' || code === 'MODULE_NOT_FOUND' || code === 'PlatformFailure')
+        throw new AgentAuthError('KEYRING_UNAVAILABLE');
+      throw new AgentAuthError('KEYRING_FAILED');
     }
   }
   return {
@@ -63,9 +62,8 @@ function local<T>(work: () => T): T {
     return work();
   } catch (error) {
     if (error instanceof AgentAuthError) throw error;
-    throw new AgentAuthError(
-      (error as NodeJS.ErrnoException).code === 'EEXIST' ? 'FILE_BUSY' : 'FILE_UNAVAILABLE',
-    );
+    const { code, errcode } = error as NodeJS.ErrnoException & { errcode?: number };
+    throw new AgentAuthError(code === 'EEXIST' || errcode === 5 ? 'FILE_BUSY' : 'FILE_UNAVAILABLE');
   }
 }
 
@@ -74,21 +72,31 @@ export function desktopFiles(directory: string): ProfileFilesPort {
     async withProfile(profile, create, action) {
       const name = 'profile-' + requireProfileName(profile); // Avoid Windows device names.
       const path = join(directory, name + '.json');
-      const lock = join(directory, name + '.lock');
+      const lock = join(directory, name + '.lock.sqlite');
       const locked = local(() => {
+        // Windows can spell the same directory with a short 8.3 alias. Check
+        // each component for symlinks and junctions instead of comparing strings.
+        for (let part = dirname(directory); part !== dirname(part); part = dirname(part)) {
+          if (lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) {
+            throw new AgentAuthError('FILE_UNSAFE');
+          }
+        }
         if (create) mkdirSync(directory, { recursive: true, mode: 0o700 });
         const dir = lstatSync(directory, { throwIfNoEntry: false });
         if (!dir) return false;
         if (
           !dir.isDirectory() ||
-          relative(directory, realpathSync.native(directory)) !== '' ||
           (process.platform !== 'win32' &&
             (dir.uid !== process.getuid!() || (dir.mode & 0o077) !== 0))
         ) {
           throw new AgentAuthError('FILE_UNSAFE');
         }
-        mkdirSync(lock, { mode: 0o700 });
-        return true;
+        const existing = lstatSync(lock, { throwIfNoEntry: false });
+        if (existing && (!existing.isFile() || existing.nlink !== 1))
+          throw new AgentAuthError('FILE_UNSAFE');
+        // Only the transaction lock is used. The OS releases it even on abrupt
+        // termination, and other processes can wait for a short keychain lookup.
+        return new DatabaseSync(lock, { timeout: 1000 });
       });
 
       // Hold the profile lock across the asynchronous OS operation. Bindings are
@@ -109,6 +117,7 @@ export function desktopFiles(directory: string): ProfileFilesPort {
           throw new AgentAuthError('PROFILE_CORRUPT');
         });
       try {
+        if (locked) local(() => locked.exec('BEGIN IMMEDIATE'));
         return await action({
           read: async () => read(),
           async write(record) {
@@ -129,7 +138,13 @@ export function desktopFiles(directory: string): ProfileFilesPort {
           },
         });
       } finally {
-        if (locked) local(() => rmdirSync(lock));
+        if (locked) {
+          try {
+            locked.close();
+          } catch {
+            /* Keep the primary result or failure. */
+          }
+        }
       }
     },
   };

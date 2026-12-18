@@ -92,6 +92,28 @@ it('refuses concurrent access, forged metadata and plaintext', async () => {
   await expect(start().resolve()).rejects.toMatchObject({ code: 'FILE_UNSAFE' });
 });
 
+it.each([
+  ['NoStorageAccess', 'KEYRING_LOCKED'],
+  ['Ambiguous', 'KEYRING_AMBIGUOUS'],
+  ['PlatformFailure', 'KEYRING_UNAVAILABLE'],
+  ['ERR_DLOPEN_FAILED', 'KEYRING_UNAVAILABLE'],
+  ['MODULE_NOT_FOUND', 'KEYRING_UNAVAILABLE'],
+])('maps native error %s to safe guidance', async (code, expected) => {
+  const keyring = desktopKeyring(() => {
+    throw Object.assign(new Error(token), { code });
+  });
+  await expect(keyring.get(profile, origin)).rejects.toMatchObject({ code: expected });
+});
+
+it('rejects a redirected parent before creating a profile', async () => {
+  const { directory } = fixture();
+  symlinkSync(tmpdir(), directory);
+  const files = desktopFiles(join(directory, 'nested'));
+  await expect(files.withProfile('work', true, async () => {})).rejects.toMatchObject({
+    code: 'FILE_UNSAFE',
+  });
+});
+
 it('contains keyring failures and cancellations', async () => {
   const unavailable = desktopKeyring(() => {
     throw new Error(token);

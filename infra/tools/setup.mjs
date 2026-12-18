@@ -8,12 +8,12 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  rmdirSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { applyEdits, modify, parse } from 'jsonc-parser/lib/esm/main.js';
 
@@ -48,6 +48,27 @@ function inventory(root, directory = '', files = {}) {
     }
   }
   return files;
+}
+
+// Plan changes before publishing. Replace files atomically and undo only our
+// own writes if a later integration fails (never overwrite concurrent edits).
+const changes = [];
+function plan(path, before, after) {
+  if (before !== after) changes.push({ path, before, after });
+}
+
+function replace(path, before, after) {
+  const current = stat(path);
+  check(current ? current.isFile() && read(path) === before : before === null, 'Settings changed');
+  if (after === null) return unlinkSync(path);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temp = path + '.' + randomUUID();
+  writeFileSync(temp, after, { flag: 'wx', mode: current ? current.mode & 0o777 : 0o600 });
+  try {
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
 
 // Keep existing JSONC comments, unrelated servers and host preferences intact.
@@ -90,20 +111,7 @@ function registration(previous) {
       formattingOptions: { insertSpaces: true, tabSize: 2 },
     }),
   );
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const temp = path + '.' + randomUUID();
-  writeFileSync(temp, next, { flag: 'wx', mode: 0o600 });
-  try {
-    check(before ? read(path) === text : !stat(path), 'MCP configuration changed during setup');
-    renameSync(temp, path);
-  } finally {
-    rmSync(temp, { force: true });
-  }
-  console.log(
-    remove
-      ? 'Removed VS Code registration.'
-      : 'Registered stdio MCP for VS Code. Reload the editor.',
-  );
+  plan(path, before ? text : null, next);
   return !remove;
 }
 
@@ -115,25 +123,26 @@ function installSkill(previous) {
     return null;
   }
   if (remove) {
-    if (existing) unlinkSync(skill);
+    if (existing) plan(skill, read(skill), null);
     return null;
   }
   if (!existing && !flags.has('--skill')) return null;
-  mkdirSync(dirname(skill), { recursive: true, mode: 0o700 });
-  const temp = skill + '.' + randomUUID();
-  writeFileSync(temp, read(join(source, 'SKILL.md')), { flag: 'wx', mode: 0o600 });
-  renameSync(temp, skill);
-  console.log('Global CLI skill installed in ' + dirname(skill));
-  return hash(skill);
+  const next = join(source, 'SKILL.md');
+  plan(skill, existing ? read(skill) : null, read(next));
+  return hash(next);
 }
 
-function shellPath() {
+function shellPath(previous) {
   if (win) return; // PowerShell owns the user PATH.
   const shell = process.env.SHELL ?? '';
-  const file = join(
-    home,
-    shell.endsWith('/zsh') ? '.zshrc' : shell.endsWith('/bash') ? '.bashrc' : '.profile',
-  );
+  const name = ['.zshrc', '.bashrc', '.profile'].includes(previous)
+    ? previous
+    : shell.endsWith('/zsh')
+      ? '.zshrc'
+      : shell.endsWith('/bash')
+        ? '.bashrc'
+        : '.profile';
+  const file = join(home, name);
   const line = '\n# PTO Calendar tools\nexport PATH="$HOME/.pto-calendar/tools/bin:$PATH"\n';
   const info = stat(file);
   if (info && !info.isFile()) {
@@ -141,8 +150,12 @@ function shellPath() {
     return;
   }
   const text = info ? read(file) : '';
-  if (remove && text.includes(line)) writeFileSync(file, text.replace(line, ''));
-  if (!remove && !text.includes(line)) writeFileSync(file, line, { flag: 'a', mode: 0o600 });
+  if (remove && previous && text.includes(line)) plan(file, text, text.replace(line, ''));
+  if (!remove && !text.includes(line)) {
+    plan(file, info ? text : null, text + line);
+    return name;
+  }
+  return previous;
 }
 
 function install() {
@@ -152,11 +165,14 @@ function install() {
   );
   check(!stat(parent) || stat(parent).isDirectory(), 'Unsafe install directory');
   mkdirSync(parent, { recursive: true, mode: 0o700 });
-  const lock = join(parent, '.install-lock');
-  mkdirSync(lock);
+  const path = join(parent, '.install-lock.sqlite');
+  const existing = stat(path);
+  check(!existing || (existing.isFile() && existing.nlink === 1), 'Unsafe installer lock');
+  const lock = new DatabaseSync(path, { timeout: 1000 });
   const stage = join(parent, randomUUID());
   const old = join(parent, randomUUID());
   try {
+    lock.exec('BEGIN IMMEDIATE');
     const exists = stat(tools);
     let previous = {};
     if (exists) {
@@ -175,21 +191,40 @@ function install() {
     if (!remove) cpSync(source, stage, { recursive: true });
     const mcp = registration(previous.mcp);
     const skillHash = installSkill(previous.skillHash);
-    shellPath();
+    const shell = shellPath(previous.shell);
     if (!remove)
       writeFileSync(
         join(stage, manifest),
-        JSON.stringify({ files: inventory(stage), mcp, skillHash }),
+        JSON.stringify({ files: inventory(stage), mcp, skillHash, shell }),
         { flag: 'wx' },
       );
     if (exists) renameSync(tools, old);
+    const applied = [];
+    let installed = false;
     try {
-      if (!remove) renameSync(stage, tools);
+      if (!remove) {
+        renameSync(stage, tools);
+        installed = true;
+      }
+      for (const change of changes) {
+        replace(change.path, change.before, change.after);
+        applied.push(change);
+      }
     } catch (error) {
+      for (const change of applied.reverse()) {
+        try {
+          replace(change.path, change.after, change.before);
+        } catch {
+          console.warn('Check your settings. A change could not be rolled back.');
+        }
+      }
+      if (installed) renameSync(tools, stage);
       if (exists) renameSync(old, tools);
       throw error;
     }
     if (exists) rmSync(old, { recursive: true });
+    if (mcp) console.log('Registered stdio MCP for VS Code. Reload the editor.');
+    if (skillHash) console.log('Global CLI skill installed in ' + dirname(skill));
     console.log(
       remove
         ? 'Removed tools. Profiles and pending operations were preserved.'
@@ -200,8 +235,16 @@ function install() {
             '. Open a new terminal to use pto. Run pto auth login privately.',
     );
   } finally {
-    rmSync(stage, { force: true, recursive: true });
-    rmdirSync(lock);
+    try {
+      lock.close();
+    } catch {
+      /* The process also releases the lock at exit. */
+    }
+    try {
+      rmSync(stage, { force: true, recursive: true });
+    } catch {
+      console.warn('Could not clean up the temporary tools directory.');
+    }
   }
 }
 
