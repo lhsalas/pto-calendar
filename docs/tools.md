@@ -2,6 +2,9 @@
 
 Use the official [tools-v0.1.0 release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0) once published. If the tag or your platform download is missing, stop. One archive includes both clients, Node, the optional skill and third-party notices. You can use either client independently. Installation, help and tool discovery need no account or token.
 
+For a local MCP server with Docker, see the [Docker MCP guide](mcp-docker.md).
+It needs no host installation of Node or the CLI.
+
 ## Install for your user
 
 Use a normal user terminal. The commands below trust the installer served over HTTPS by the named GitHub Release. It selects the native archive and verifies its SHA-256 against the digest embedded at release time before extraction. The release also provides `SHA256SUMS` for inspection. Anyone can download the release without logging in to GitHub or npm.
@@ -69,4 +72,4 @@ To uninstall, rerun the command above with `--uninstall` or `-Uninstall` in plac
 
 The [Client tools workflow](../.github/workflows/tools.yml) checks the four client workspaces and the [internal pack contract](agent-artifacts.md). Native runners build and test both architectures per OS against a loopback API with synthetic credentials. Use `npm ci`, `npm run tools:build` and `npm run tools:check` on a disposable host. Linux checks start an isolated GNOME Keyring with `dbus-run-session`. Windows checks use a temporary PATH registry subkey. Hosted Macs use a disposable default Keychain and the fresh runner login home for client processes. Setup files stay in a temporary home. Tests reject corrupt downloads, check token-free discovery, both auth modes across new processes, mismatches, upgrades, settings preservation and uninstall. A dropped create response followed by an upgrade must still require explicit approval and reuse the original key.
 
-Only a reviewed `tools-vMAJOR.MINOR.PATCH` tag on master matching the four package versions and reviewed artifact inventory can publish. The workflow assembles checksums and installers after all six native archives pass. It leaves the application's latest release and OCI deployment workflow alone. Coordinate the first tag with [#415](https://github.com/lhsalas/pto-calendar/issues/415). After publication, check both commands anonymously on fresh machines before [#413](https://github.com/lhsalas/pto-calendar/issues/413) advertises them.
+Only a reviewed `tools-vMAJOR.MINOR.PATCH` tag on master matching the four package versions and reviewed artifact inventory can publish. The workflow assembles checksums and installers after all six native archives pass. It leaves the application's latest release and OCI deployment workflow alone. The same tag publishes the [MCP image](mcp-docker.md#release-checks) and verifies anonymous pulls before the native release goes live. After publication, check both installer commands anonymously on fresh machines before [#413](https://github.com/lhsalas/pto-calendar/issues/413) advertises them.

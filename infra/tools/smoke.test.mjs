@@ -46,6 +46,24 @@ test('a client tag cannot trigger app CI or production deployment', () => {
   assert.notEqual(tools.name, ci.name);
 });
 
+test('only a verified tools tag can publish MCP, and release notes wait for both public pulls', () => {
+  const { jobs, permissions } = yaml(read('.github/workflows/tools.yml'));
+  assert.deepEqual(permissions, { contents: 'read' });
+  assert.deepEqual(
+    Object.keys(jobs).filter((name) => jobs[name].permissions?.packages === 'write'),
+    ['publish-image'],
+  );
+  assert.equal(jobs.native.needs, 'verify');
+  assert.equal(jobs['image-index'].needs, 'native');
+  const push = jobs['publish-image'];
+  assert.deepEqual(push.needs, ['verify', 'native', 'image-index']);
+  assert.ok(push.if.includes("github.event_name == 'push'"));
+  assert.ok(push.if.includes("startsWith(github.ref, 'refs/tags/tools-v')"));
+  assert.deepEqual(jobs.anonymous.needs, ['image-index', 'publish-image']);
+  assert.deepEqual(jobs.anonymous.strategy.matrix.runner, ['ubuntu-24.04', 'ubuntu-24.04-arm']);
+  assert.ok(jobs.publish.needs.includes('anonymous'));
+});
+
 test('release assembly requires all six target archives and embeds their checksums', (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'assembly-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));

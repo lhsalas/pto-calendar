@@ -8,6 +8,11 @@ or writes.
 
 ## Install MCP with an agent
 
+Choose the [Docker setup and agent prompt](../docs/mcp-docker.md) to run
+the local server over stdio without the native install. Docker uses a
+managed credential pair or a read-only token mount. The private CLI login
+below applies to native installations.
+
 The [native setup guide](../docs/tools.md) covers Windows, macOS and Linux.
 One verified download includes both tools. Use the prompt once the
 [`tools-v0.1.0` release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0) is available.

@@ -6,12 +6,12 @@ openssl_version=3.5.10-r0
 # These are the signed Alpine v3.24 main packages for each native image.
 case "$(apk --print-arch)" in
   x86_64)
-    busybox_version=1.37.0-r34
+    busybox_version=1.37.0-r35
     libcrypto_sha=4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817
     libssl_sha=f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4
-    busybox_sha=2e1cdc1b658f482e97ce8d58edea938e3673f6a2bea9055d12db7166948181ef
-    busybox_binsh_sha=75f91880569d1342c8a88fb053892e9b549eca0343dd87b9f121a40e7d8c0a88
-    ssl_client_sha=c597b511431c129f2e3b942560e345da52a7bfcb800dd89082b6a9b75224e66e
+    busybox_sha=a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2
+    busybox_binsh_sha=be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e
+    ssl_client_sha=80d68aab6e9dbab419e3c0b1db4ad09ba3bd383fcb70661508fc2f1a2625bbcf
     ;;
   aarch64)
     busybox_version=1.37.0-r32
