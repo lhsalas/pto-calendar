@@ -10,6 +10,7 @@
  * belongs to, and it sends nothing.
  */
 
+import { desktopFiles, desktopKeyring } from './desktop.js';
 import { createLinuxKeyring } from './keyring.js';
 import { createProfileFiles } from './profile-files.js';
 import { createProfileFacade, type AgentAuth, type AgentAuthOptions } from './profiles.js';
@@ -27,7 +28,9 @@ import { createProfileFacade, type AgentAuth, type AgentAuthOptions } from './pr
  */
 export function createAgentAuth(options: AgentAuthOptions = {}): AgentAuth {
   return createProfileFacade(
-    { createFiles: createProfileFiles, createKeyring: createLinuxKeyring },
+    process.platform === 'darwin' || process.platform === 'win32'
+      ? { createFiles: desktopFiles, createKeyring: desktopKeyring }
+      : { createFiles: createProfileFiles, createKeyring: createLinuxKeyring },
     options,
   );
 }

@@ -45,6 +45,7 @@ export type CliCommand =
       readonly allowLoopbackHttp: boolean;
       readonly tokenStdin: boolean;
     }
+  | { readonly kind: 'auth-login' }
   | { readonly kind: 'auth-status'; readonly auth: ReadAuthOptions }
   | { readonly kind: 'auth-remove'; readonly profile: string }
   | {
@@ -83,6 +84,7 @@ interface LocalProfileView {
 interface DataByCommand {
   readonly help: { readonly text: string };
   readonly version: { readonly version: string };
+  readonly 'auth-login': LocalProfileView;
   readonly 'auth-set': LocalProfileView;
   readonly 'auth-status': LocalProfileView & {
     readonly ownerId: string;

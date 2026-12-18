@@ -18,58 +18,27 @@ pto-calendar/
 
 ## Install the CLI and MCP with an agent
 
-Copy the prompt below into a local agent that can run commands on your Linux
-machine. One private bundle installs both tools. For a fresh install, get
-the bundle and a separately trusted `SHA256SUMS` from the maintainer.
-Check the [runtime requirements](docs/agent-artifacts.md#runtime-floor)
-and [offline npm cache](docs/agent-artifacts.md#install-in-a-fresh-private-slot-consumer).
-For the optional global CLI skill, also make the reviewed
-[`SKILL.md`](cli/skills/pto-calendar-cli/SKILL.md) available locally.
-**Installation needs no access token.** Keep passwords and tokens out of chat.
+The [native setup guide](docs/tools.md) covers Windows, macOS and Linux.
+One verified download includes both tools. Use the prompt once the
+[`tools-v0.1.0` release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0) is available.
 
 ```text
-Install PTO Calendar 0.1.0 for my user. Never ask for, look up, save or
-display an access token or password. Do not run auth commands, read secret
-stores or .env files, enable writes, or access calendar data.
-
-Use only $HOME/.local/share/pto-calendar/agent-slots/0.1.0/node_modules/.bin
-for PTO commands. Reuse that slot only if I identified it as verified.
-Otherwise install into a fresh slot. Never overwrite an install.
-
-Follow "Install in a fresh private slot" in a trusted local copy of
-docs/agent-artifacts.md or read it anonymously at
-https://github.com/lhsalas/pto-calendar/blob/b181b806cbc69dcbdfb0f9ae6424a909fc284b50/docs/agent-artifacts.md#install-in-a-fresh-private-slot-consumer
-Check Linux, Node >=26.15.0, npm >=10, Bash, GNU tar and GNU mv as documented.
-Ask only for missing non-secret paths (guide, private bundle, separately
-trusted SHA256SUMS outside it, warmed npm cache, optional local SKILL.md).
-Verify and install offline. Stop on missing prerequisites or failed checks.
-Never sign in to fetch files or install PTO from a registry.
-
-Check pto --version and pto --help by absolute path. If supported, copy
-cli/skills/pto-calendar-cli/SKILL.md from a trusted local source into
-pto-calendar-cli/ in your user-level skills directory for all projects.
-If unavailable or already present, report it. Do not clone or overwrite.
-
-Register pto in this client's user-level MCP settings only. Use the
-absolute installed pto-mcp path, local stdio, arguments --profile work
-and PTO_MCP_WRITES=0. Leave PTO_API_ORIGIN and PTO_API_TOKEN unset.
-Keep credentials out of config. Preserve unrelated settings and require
-per-call approval. If unsupported, report that and skip registration.
-
-If registered, initialize, send notifications/initialized and request
-tools/list. Expect only pto_list and pto_get with descriptions and schemas.
-Do not call the tools.
-Report paths, checks and pending steps. Leave authentication to me.
+Install the PTO Calendar CLI and local MCP server for my user.
+Use the official tools-v0.1.0 release and its instructions at
+https://github.com/lhsalas/pto-calendar/blob/tools-v0.1.0/docs/tools.md
+Stop if unavailable or verification fails. Never request, look up, store
+or display a token. Leave .env files, environment values and credentials
+alone. Do not sign in, enable writes, run auth commands or access PTO data.
+Offer the global CLI skill and user-level MCP registration.
+Preserve other settings and custom files. Check pto --version and --help,
+and verify token-free MCP discovery of pto_list and pto_get.
+Report the installed paths and reload steps. Leave private login to me.
 ```
 
-Use the [CLI prompt](cli/README.md#install-the-cli-with-an-agent)
-or the [MCP prompt](mcp/README.md#install-mcp-with-an-agent) for just one
-integration. MCP supplies its own tool descriptions and schemas.
-When access is approved, [set up the shared profile privately](cli/README.md#connect-your-account-privately).
-Both API switches default off. The maintainer enabled them in
-[repository settings](https://github.com/lhsalas/pto-calendar/issues/403) for
-the [next production release](https://github.com/lhsalas/pto-calendar/issues/269).
-CLI and MCP writes still require local opt-in and approval for each change.
+Run `pto auth login` yourself in a private terminal after installation.
+Confirm your PTO site and enter the PAT only at the hidden prompt. Both
+tools share the default profile. A trusted host can instead supply
+`PTO_API_ORIGIN` and `PTO_API_TOKEN` together without `--profile`.
 
 ## Documents
 
@@ -137,7 +106,7 @@ secret.
 - **Purpose:** Approved scope/security/API/compatibility contracts, complete
   backlog-first ordering, dependency-aware parallel waves and release gates for
   [#246](https://github.com/lhsalas/pto-calendar/issues/246). The CLI and local
-  stdio MCP server share the [private installation guide](docs/agent-artifacts.md).
+  stdio MCP server share the [native installation guide](docs/tools.md).
 
 ## Functional Summary
 

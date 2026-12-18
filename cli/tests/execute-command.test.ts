@@ -359,6 +359,62 @@ describe('the public entry point', () => {
   });
 });
 
+describe('auth login', () => {
+  it('confirms the normalized origin before hiding the default keyring token', async () => {
+    const input = new FakeTerminal();
+    const answers = ['https://PTO.example.com:443/', 'yes', TOKEN];
+    const c = ctx({
+      input,
+      interactive: true,
+      prompt: () => {
+        const line = answers.shift()!;
+        expect(input.isRaw).toBe(line === TOKEN);
+        setImmediate(() => input.write(line + '\r\n'));
+      },
+    });
+    const h = harness();
+    const result = await run({ kind: 'auth-login' }, h, c);
+    expect(result).toMatchObject({
+      ok: true,
+      command: 'auth-login',
+      data: { profile: 'default', origin: ORIGIN, source: 'keyring' },
+    });
+    expect(c.prompt.mock.calls[1]![0]).toContain(ORIGIN);
+    expect(input.rawHistory).toEqual([true, false]);
+    expectNoSecrets([result, c.prompt.mock.calls]);
+  });
+
+  it('rejects managed credentials and non-terminal input before asking anything', async () => {
+    for (const c of [
+      ctx(),
+      ctx({ interactive: true }),
+      ...[{ PTO_API_ORIGIN: ORIGIN }, { PTO_API_TOKEN: TOKEN }].map((env) =>
+        ctx({ input: new FakeTerminal(), interactive: true, env }),
+      ),
+    ]) {
+      expect(asFailure(await run({ kind: 'auth-login' }, harness(), c)).error.code).toBe('USAGE');
+      expect(c.prompt).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    [LOOPBACK, 'USAGE'],
+    [ORIGIN, 'CANCELLED'],
+  ])('requires HTTPS and consent for %s', async (site, code) => {
+    const input = new FakeTerminal();
+    const answers = [site, 'no'];
+    const c = ctx({
+      input,
+      interactive: true,
+      prompt: () => {
+        setImmediate(() => input.write(answers.shift() + '\n'));
+      },
+    });
+    expect(asFailure(await run({ kind: 'auth-login' }, harness(), c)).error.code).toBe(code);
+    expect(input.rawHistory).toEqual([]);
+  });
+});
+
 describe('auth set', () => {
   it('stores a token read from explicit stdin and reports only the safe fields', async () => {
     const setProfile = vi.fn((input: SetProfileInput) =>

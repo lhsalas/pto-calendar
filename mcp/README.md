@@ -1,6 +1,6 @@
 # PTO Calendar local MCP workspace
 
-`@pto-calendar/mcp` builds `pto-mcp`, a private, local stdio server. It has no
+`@pto-calendar/mcp` builds `pto-mcp`, a local stdio server. It has no
 network listener, direct database access, browser-session login, or dependency
 on the CLI executable for requests. It uses the shared origin-bound credential
 resolver and REST client. Nothing in this workspace enables production PATs
@@ -8,40 +8,27 @@ or writes.
 
 ## Install MCP with an agent
 
-Copy this prompt into a local agent with shell access and stdio MCP support
-on Linux. A fresh install needs Node.js 26.15.0 or newer, npm 10 or newer, a
-warmed npm cache, the private bundle and a separately trusted `SHA256SUMS`.
-The bundle includes the CLI for separate profile setup.
+The [native setup guide](../docs/tools.md) covers Windows, macOS and Linux.
+One verified download includes both tools. Use the prompt once the
+[`tools-v0.1.0` release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0) is available.
 
 ```text
-Set up the PTO Calendar 0.1.0 MCP server for my user. Never ask for, look
-up, store or print an access token or password. Do not read .env files or
-credential stores, run auth commands, enable writes or fetch calendar data.
-
-Use only $HOME/.local/share/pto-calendar/agent-slots/0.1.0/node_modules/.bin
-for PTO commands. Reuse that slot only if I identified it as verified.
-Otherwise install into a fresh slot. Never overwrite an install.
-
-Follow "Install in a fresh private slot" in a trusted local copy of
-docs/agent-artifacts.md or read it anonymously at
-https://github.com/lhsalas/pto-calendar/blob/b181b806cbc69dcbdfb0f9ae6424a909fc284b50/docs/agent-artifacts.md#install-in-a-fresh-private-slot-consumer
-Check Linux, Node >=26.15.0, npm >=10, Bash, GNU tar and GNU mv as documented.
-Ask only for missing non-secret paths (guide, private bundle, separately
-trusted SHA256SUMS outside it, warmed npm cache).
-Verify and install offline. Stop on missing prerequisites or failed checks.
-Never sign in to fetch files or install PTO from a registry.
-
-Register pto in this client's user-level MCP settings only. Use the
-absolute installed pto-mcp path, local stdio, arguments --profile work
-and PTO_MCP_WRITES=0. Leave PTO_API_ORIGIN and PTO_API_TOKEN unset.
-Keep credentials out of config. Preserve unrelated settings and require
-per-call approval. If unsupported, report that and skip registration.
-
-If registered, initialize, send notifications/initialized and request
-tools/list. Expect only pto_list and pto_get with descriptions and schemas.
-Do not call the tools.
-Report paths, checks and any reload needed. Leave authentication to me.
+Install the PTO Calendar local stdio MCP server for my user.
+Use the official tools-v0.1.0 release and its instructions at
+https://github.com/lhsalas/pto-calendar/blob/tools-v0.1.0/docs/tools.md
+Stop if unavailable or verification fails. Never request, look up, store
+or display a token. Leave .env files, environment values and credentials
+alone. Do not sign in, enable writes, run auth commands or access PTO data.
+Offer user-level MCP registration. Use tools/list for tool context.
+Preserve other settings and custom files. Check pto --version and --help,
+and verify token-free MCP discovery of pto_list and pto_get.
+Report the installed paths and reload steps. Leave private login to me.
 ```
+
+Run `pto auth login` yourself in a private terminal after installation.
+Confirm your PTO site and enter the PAT only at the hidden prompt. Both
+tools share the default profile. A trusted host can instead supply
+`PTO_API_ORIGIN` and `PTO_API_TOKEN` together without `--profile`.
 
 ### How the agent discovers tools
 
@@ -52,37 +39,21 @@ Use the returned schemas to construct calls. With writes off, the server
 advertises only [the two read tools](#tools).
 
 Discovery checks the connection. Before reading records, use the same
-Linux account and unlocked keyring as the CLI. Leave `PTO_API_ORIGIN` and
-`PTO_API_TOKEN` unset when using `--profile work`. The user completes
+OS account and unlocked credential store as the CLI. Leave `PTO_API_ORIGIN` and
+`PTO_API_TOKEN` unset when using the shared profile. The user completes
 [private profile setup](../cli/README.md#connect-your-account-privately)
 in a separate terminal. If a profile is missing or expired, stop
 and direct the user there. Never request the token in chat or a tool call.
 
 ## Launch recipe
 
-Once a verified private artifact exists, use the local `pto-mcp` executable
-as the client-managed stdio command. This is a placeholder, not an install
-command or an example using a live origin:
-
-```text
-Command: <absolute-path-to-verified-pto-mcp>
-Arguments: --profile <preconfigured-profile-name>
-Transport: stdio
-```
-
-Set up the profile separately using the approved local credential tooling.
-Alternatively, a trusted host can inject the pair `PTO_API_ORIGIN` and
-`PTO_API_TOKEN` for that process **without** `--profile`. Do not put PATs in
-client JSON, command-line options, model prompts or tool calls. A partial
-or invalid pair does not fall back to a profile. The server does not load
-dotenv or prompt for secrets. `--allow-loopback-http` is only for explicit
-loopback testing; HTTPS is required for remote origins.
-
-Use only a verified private bundle for the executable — checksum, fresh
-per-version slot, explicit full paths — as described in the install guide at
-<https://github.com/lhsalas/pto-calendar/blob/master/docs/agent-artifacts.md>.
-The guide lives in the source repository and is not bundled in the install
-artifacts.
+Use the absolute `node` (Windows `node.exe`) under `~/.pto-calendar/tools`
+as the stdio command, with the absolute path to `app/pto-mcp.mjs` inside
+that directory as its only argument. Both are part of the verified release.
+Leave the default profile implicit. See [native setup](../docs/tools.md)
+for VS Code registration, masked input and process environment examples.
+The server never reads dotenv or asks for credentials. Plain HTTP is
+restricted to explicitly approved loopback tests.
 
 ## Tools
 

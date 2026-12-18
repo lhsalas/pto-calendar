@@ -7,6 +7,7 @@ Usage:
   pto -h [--json]
   pto version [--json]
   pto --version [--json]
+  pto auth login [--json]
   pto auth set --origin <https-origin> [--profile <name>]
       [--storage keyring|file] [--allow-loopback-http] [--token-stdin]
   pto auth status [--profile <name>] [--origin <expected-origin>]
@@ -39,6 +40,11 @@ Global option:
       stderr.
 
 Commands:
+  auth login
+      Confirm your HTTPS site in a private terminal, then enter the token
+      at the hidden prompt. The CLI and local MCP share the default profile
+      in your OS credential store. Run pto auth status to verify access.
+
   auth set
       Store one credential for one trusted origin in a local profile.
       All non-secret arguments are validated before the token is read. The
@@ -46,7 +52,7 @@ Commands:
       when --token-stdin is given; stdin input ends at a newline followed by
       EOF. A token is never accepted in argv or an option value. The profile
       defaults to default and storage defaults to keyring. --storage file is
-      an explicit plaintext, owner-only opt-in and is never selected
+      an explicit Linux-only plaintext, owner-only opt-in and is never selected
       automatically.
 
   auth status

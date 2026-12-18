@@ -3,6 +3,10 @@
 ## 1. Goal
 Build a small internal app where team members can record planned PTO/vacation dates, view everyone’s time off in a shared calendar, and manage entries with role-based permissions.
 
+**18 December 2026 · #414** — [Native CLI and MCP setup](tools.md)
+uses an independent `tools-v*` GitHub Release with a shared private login.
+#415 follows for the optional container and #413 follows verified publication.
+
 **17 December 2026 · #403** — The maintainer selected both personal-token
 authentication and scoped writes for the next OCI release. [Repository
 variables](deploy.md#personal-access-tokens-for-cli-and-mcp) control the two
@@ -27,8 +31,7 @@ previously deployed versions when the release checks on `master` have changed.
 > queries (#255) are delivered. The self-service token settings page (#254)
 > lets members, team leads and administrators manage only their own tokens
 > from `/settings/tokens`. The raw secret is shown once and then discarded.
-> The CLI and MCP clients are not yet distributed; hosted MCP/OAuth remains
-> out of scope.
+> See [native distribution](tools.md). Hosted MCP/OAuth remains out of scope.
 >
 > **Dated status — 2026-11-18:** #253 was delivered by PR #296 (merge
 > `06a6d32086387b81e899ea44048d1b52e6815105`, master CI run `44358985447`)

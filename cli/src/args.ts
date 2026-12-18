@@ -916,6 +916,11 @@ function buildCommand(scan: Scan): CommandResult {
       if (positionals.length !== 2 || subcommand === undefined) {
         return { ok: false, message: MESSAGES.unknownSubcommand };
       }
+      if (subcommand === 'login') {
+        const unknown = unknownOption(names, ['json']);
+        if (unknown !== undefined) return { ok: false, message: unknown };
+        return { ok: true, command: { kind: 'auth-login' } };
+      }
       if (subcommand === 'set') return authSetCommand(options, names);
       if (subcommand === 'status') return authStatusCommand(options, names);
       if (subcommand === 'remove') return authRemoveCommand(options, names);

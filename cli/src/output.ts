@@ -238,6 +238,7 @@ function renderData(result: CliSuccess): Record<string, unknown> {
       return { text: document(result.data.text) };
     case 'version':
       return { version: plain(result.data.version) };
+    case 'auth-login':
     case 'auth-set':
       return {
         profile: optionalPlain(result.data.profile),
@@ -478,6 +479,7 @@ function renderSuccess(result: CliSuccess): string {
       return `${document(result.data.text).replace(/\s+$/u, '')}\n`;
     case 'version':
       return `${plain(result.data.version)}\n`;
+    case 'auth-login':
     case 'auth-set':
       return join([
         field('Profile', result.data.profile === null ? 'none' : plain(result.data.profile)),

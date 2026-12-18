@@ -1213,10 +1213,41 @@ describe('the input contract', () => {
     ).resolves.toBe('done');
   });
 
+  it('reuses only the exact interrupted operation on a desktop without procfs', async () => {
+    const dir = journalOf(createBase());
+    const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    try {
+      const first = await admitPending(dir);
+      await expect(admitPending(dir)).rejects.toMatchObject({ code: 'PENDING' });
+      await expect(admitPending(dir, bindingOf(), MULTI, first.operationId)).rejects.toMatchObject({
+        code: 'MISMATCH',
+      });
+      await withCreateIntent(
+        bindingOf(),
+        SINGLE,
+        first.operationId,
+        async (lease) => {
+          expect(lease.intent).toEqual(first);
+          await expect(admitPending(dir)).rejects.toMatchObject({ code: 'BUSY' });
+          lease.complete();
+          lease.complete();
+        },
+        runOptions(dir),
+      );
+      await expect(admitPending(dir, bindingOf(), SINGLE, first.operationId)).rejects.toMatchObject(
+        { code: 'MISMATCH' },
+      );
+      expect((await completeCreate(dir)).key).not.toEqual(first.key);
+    } finally {
+      Object.defineProperty(process, 'platform', original);
+    }
+  });
+
   it('refuses a platform that has no procfs descriptor directory, without touching the disk', async () => {
     const dir = journalOf(createBase());
     const original = Object.getOwnPropertyDescriptor(process, 'platform');
-    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    Object.defineProperty(process, 'platform', { value: 'freebsd', configurable: true });
     try {
       const refusal = await refusalOf(
         withCreateIntent(bindingOf(), SINGLE, null, async () => 1, runOptions(dir)),

@@ -5,15 +5,14 @@ description: Use the installed PTO Calendar CLI to check time off, find a PTO en
 
 # PTO Calendar CLI
 
-Use the verified `pto` executable. The standard 0.1.0 path is
-`$HOME/.local/share/pto-calendar/agent-slots/0.1.0/node_modules/.bin/pto`.
-Use `pto --help` for the installed syntax. In the examples, `pto` means that
-absolute path. For API calls append `--profile NAME --origin HTTPS_ORIGIN --json`.
-Use the user's profile (for example, `work`) and trusted origin. Ask if either is unclear.
+Use the verified `pto` in the user's PATH. Check `pto --help` for syntax.
+Add `--json` for API calls. Use the shared default profile unless the user
+specifies a named one. Omit `--profile` for host-managed credentials.
+Use `--origin HTTPS_ORIGIN` to check an expected site when supplied.
 
 Never ask for, retrieve, print or store a token or password. Never inspect
-credentials or run `auth set` or `auth remove`. If authentication fails, stop
-and direct the user to configure the profile privately in their own terminal.
+credentials or run `auth login`, `auth set` or `auth remove`. If access fails,
+stop and direct the user to run `pto auth login` privately in their own terminal.
 
 ## Read time off
 

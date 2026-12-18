@@ -1,5 +1,8 @@
 # Private versioned agent artifacts (#265)
 
+For public desktop downloads use [the #414 native installer](tools.md).
+The instructions below cover only the private Linux build and its offline checks.
+
 Local packaging for the terminal CLI and the local stdio MCP server.
 There is no public npm publication, no registry credential, no release tag,
 no CI artifact upload, no hosted channel, and no production activation in
@@ -33,8 +36,7 @@ historical or future version.
   unlocked default collection for setup). The plaintext file store is an
   explicit opt-in only (`--storage file` / `storage: 'file'`); it is not
   equivalent to a keyring, and a missing, locked, ambiguous or unavailable
-  keyring never downgrades silently. Windows and macOS have no supported
-  persistent adapter and fail closed. The one recorded provider preflight
+  keyring never downgrades silently. Windows and macOS use the separate native releases. The one recorded provider preflight
   (Gnome Keyring 51.1 on Fedora 45, libsecret 0.21.8.2, PyGObject 3.58.1,
   Python 3.15.2, private D-Bus) is one tested combination, not certification
   of other distributions, keychains, or production.
