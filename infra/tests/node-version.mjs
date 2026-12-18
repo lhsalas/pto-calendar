@@ -9,8 +9,7 @@
 //   - the documented `engines.node` floor.
 //
 // Keep the supported floor aligned with the reviewed Node.js runtime.
-// The December 2026 OpenSSL library fix is applied separately in the Alpine
-// base image; the Node version alone is not proof of that OS package fix.
+// The official image digest pins the Alpine packages independently of this version.
 
 export const MINIMUM_SUPPORTED_VERSION = '26.15.0';
 export const SUPPORTED_MAJOR = 26;

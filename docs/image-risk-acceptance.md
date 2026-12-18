@@ -42,13 +42,13 @@ or the available fixes change.
 | --- | --- | --- |
 | Caddy | 2.11.9 Alpine | `docker-compose.prod.yml` |
 | nginx | 1.30.9 Alpine slim | `frontend/Dockerfile` |
-| Node.js | 26.15.0 Alpine 3.24 | Both Dockerfiles |
+| Node.js | 26.15.0 Alpine 3.24 | Backend, frontend builder and MCP Dockerfiles |
 | PostgreSQL | 16.16 Alpine 3.24 | `docker-compose.prod.yml` |
 
 The ARM64 base-image review found high-severity advisories in all four
 indexes. Recheck Alpine packages and bundled dependencies when fixes ship.
-The Node build installs signed OpenSSL and BusyBox updates. Check the resulting
-runtime separately because its package versions can differ from the base.
+App and MCP builds inherit OpenSSL and BusyBox packages from the pinned Node
+image. Review the packages for each target architecture when updating the digest.
 Assess proxy exposure and database client tools as well as server features.
 
 Prefer a maintained official replacement. A custom or private recipe remains

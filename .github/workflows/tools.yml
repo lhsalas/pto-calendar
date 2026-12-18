@@ -5,7 +5,7 @@ on:
     paths:
       - '.github/workflows/tools.yml'
       - 'infra/tools/**'
-      - 'infra/runtime-base-images/install-node-alpine-fixes.sh'
+      - 'infra/tests/node-packages.sh'
       - 'backend/Dockerfile'
       - 'infra/agent-artifacts/**'
       - 'cli/**'

@@ -13,7 +13,7 @@ test "$(head -1 "$dir/Dockerfile")" = "$(head -1 backend/Dockerfile | sed 's/ AS
 context=$(mktemp -d)
 trap 'rm -r -- "$context"' EXIT
 tar -xzf "dist/tools/pto-$version-linux-$node_arch.tar.gz" -C "$context" app/pto-mcp.mjs THIRD-PARTY.txt
-cp infra/runtime-base-images/install-node-alpine-fixes.sh "$dir/Dockerfile" "$context/"
+cp "$dir/Dockerfile" "$context/"
 image="localhost/pto-calendar-mcp:$version-$arch"
 options=()
 if [[ "$engine" == docker ]]; then options+=(--provenance=false); fi
@@ -23,6 +23,7 @@ if [[ "$engine" == docker ]]; then options+=(--provenance=false); fi
   -t "$image" "$context"
 test "$("$engine" image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = "linux/$arch"
 node infra/tests/node-runtime-check.mjs --actual "$("$engine" run --rm --network none --entrypoint node "$image" --version)"
+CONTAINER_ENGINE="$engine" bash infra/tests/node-packages.sh "$image"
 CONTAINER_ENGINE="$engine" MCP_TEST_IMAGE="$image" node --test "$dir/smoke.test.mjs"
 
 if [[ "$engine" == docker && ${GITHUB_ACTIONS:-} == true ]]; then

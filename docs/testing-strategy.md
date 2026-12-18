@@ -699,7 +699,8 @@ pins a release on the Node.js LTS line, and the same value is used by:
 - `actions/setup-node` in every workflow, via `node-version-file: '.nvmrc'`, so
   a cached runner can never silently fall back to an older release;
 - the version in the Docker Official Node Alpine image tag in
-  `backend/Dockerfile` and `frontend/Dockerfile`, pinned by digest;
+  `backend/Dockerfile`, `frontend/Dockerfile` and `infra/tools/mcp-image/Dockerfile`,
+  pinned by digest;
 - the `engines.node` floor in the root `package.json` and root lockfile metadata.
 
 `npm run node:baseline:check` (`infra/tests/node-baseline.test.mjs`) asserts
@@ -710,11 +711,12 @@ patches, other majors, malformed versions and a floor override.
 The native ARM64 Docker smoke job builds and executes `backend:build`,
 `frontend:build` and `backend:runtime` from the actual Dockerfiles, then runs
 `infra/tests/node-runtime-check.mjs` with an exact `.nvmrc` match. Backend build
-is also the all-in-one migration/production bootstrap target; backend runtime
-is the production migration/API target. Each Node stage installs the signed
-Alpine OpenSSL and BusyBox fixes before it builds the app. The job also checks
-the all-in-one backend and migration services. The Node build uses BusyBox
-1.37.0-r32 on ARM64 and 1.37.0-r35 on AMD64.
+also handles all-in-one migrations and production bootstrap. The runtime stage
+handles production migrations and serves the API. The job also checks the
+all-in-one backend and migration services. For each Node stage,
+`infra/tests/node-packages.sh` compares the installed Alpine package names and
+versions with the pinned official image on the same architecture. The client
+tools workflow runs this check on the MCP image on Linux AMD64 and ARM64.
 
 Bump `.nvmrc`, the `MINIMUM_SUPPORTED_VERSION` constant in
 `infra/tests/node-version.mjs`, root engine/lock metadata and the container
