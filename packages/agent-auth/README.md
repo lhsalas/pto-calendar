@@ -119,15 +119,16 @@ browser UI.
 
 ## Execution host support
 
-Only Linux is implemented for the persistent adapters. The Linux OS store uses
+Windows Credential Manager and macOS Keychain use the bundled native
+binding with a separate account per profile and canonical origin. The local
+profile contains only policy metadata. Plaintext storage is Linux-only.
+The Linux OS store uses
 a Secret Service provider, system Python 3, PyGObject and the libsecret
 `Secret` typelib. It needs the local user's D-Bus session and an initialized
 unlocked default collection for setup. Resolving a token never attempts to
 unlock or prompt. A Linux remote or container host without that session cannot
 use an unrelated desktop's credential store. The owner-only file option is
-implemented for Linux permissions only. Windows and macOS have no supported
-persistent adapter here; they fail closed with a typed error rather than
-promising an untested keychain combination.
+implemented for Linux permissions only. See [the release guide](../../docs/tools.md).
 
 This package is not released. The recorded evidence for this workspace is 399
 package tests plus a separately compiled disposable Gnome Keyring 51.1

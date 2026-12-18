@@ -30,6 +30,7 @@ This document defines the testing and automation strategy for the PTO calendar M
 | Backend integration | Vitest + Supertest | Boots Express app in-process |
 | Frontend unit/component | Vitest + React Testing Library | `@testing-library/user-event` for interactions |
 | Shared API client unit | Vitest | Runtime-neutral Node suite; service-free loopback fixtures only |
+| Native client installation (#414) | Node test runner | [Release checks](tools.md) on x64 and ARM64 Windows, macOS and Linux. Disposable homes, synthetic PATs, loopback API, real platform credential stores and token-free MCP discovery |
 | Local agent credential unit | Vitest | Fake store/terminal ports, private Linux temporary directories; never a real user keychain |
 | CLI unit and command process | Vitest | Compiled entry point, isolated loopback service and temporary home, synthetic tokens and private terminal |
 | Local MCP unit and protocol process | Vitest | Classic initialization over actual stdio, loopback-only fake API, synthetic credentials |

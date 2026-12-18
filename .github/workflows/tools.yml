@@ -1,0 +1,107 @@
+name: Client tools
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/tools.yml'
+      - 'infra/tools/**'
+      - 'infra/agent-artifacts/**'
+      - 'cli/**'
+      - 'mcp/**'
+      - 'packages/**'
+      - 'package*.json'
+      - '.nvmrc'
+  push:
+    tags: ['tools-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify client release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a release tag on master
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^tools-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          git merge-base --is-ancestor HEAD origin/master
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:coverage -w packages/api-client -w packages/agent-auth -w cli -w mcp
+      - run: npm run agent:pack:check
+
+  native:
+    name: Install and test on ${{ matrix.runner }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+      - name: Install test keyring
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gnome-keyring dbus-daemon python3-gi gir1.2-secret-1
+      - run: npm ci --ignore-scripts
+      - run: npm run tools:build
+      - run: npm run tools:check
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: native-${{ matrix.runner }}
+          path: dist/tools/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish verified tools
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/tools-v')
+    needs: [verify, native]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          path: dist/tools
+          merge-multiple: true
+      - name: Embed verified archive digests in the installers
+        run: node infra/tools/render.mjs
+      - name: Publish an independent GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          test "$tag_sha" = "$GITHUB_SHA"
+          gh release create "$GITHUB_REF_NAME" dist/tools/* --verify-tag --latest=false \
+            --title "PTO Calendar CLI and MCP $GITHUB_REF_NAME" \
+            --notes "Install instructions: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/docs/tools.md"

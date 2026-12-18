@@ -63,7 +63,9 @@
  * may have linked the record and then been interrupted before the directory was
  * flushed.
  *
- * Trust boundary: Linux only. Every entry is reached through a descriptor of its
+ * macOS and Windows use desktop-intent with the same admission and replay
+ * rules. The following descriptor guarantees apply to the Linux adapter.
+ * Every Linux entry is reached through a descriptor of its
  * directory (`/proc/self/fd/<fd>/<name>`) with `O_NOFOLLOW`. A symbolic link, a
  * hard link, a directory, a FIFO, a socket, a foreign owner, a wider mode or a
  * record larger than its bound is refused, never read, replaced or removed.
@@ -110,6 +112,7 @@ import {
 import type { Stats } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { desktopIntent, desktopPath } from './desktop-intent.js';
 
 /** The refusals of the journal. Each code has one fixed, safe message. */
 export type CreateIntentCode = 'BUSY' | 'PENDING' | 'MISMATCH' | 'EXPIRED' | 'UNAVAILABLE';
@@ -226,6 +229,24 @@ export async function withCreateIntent<T>(
   const settings = settingsOf(options);
   const request = requestOf(binding, payload, operationId);
   settings.signal?.throwIfAborted();
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    return desktopIntent(
+      settings.segments[0]!,
+      request.owner,
+      (text) => {
+        const now = clockOf(settings.clock);
+        if (text === null) {
+          const fresh = freshRecord(request, now);
+          return { intent: intentOf(fresh), text: encodeRecord(fresh).toString('utf8') };
+        }
+        const existing = parseRecord(text, request.owner);
+        assertResumable(existing, request, now);
+        return { intent: intentOf(existing), text };
+      },
+      settings.signal,
+      act,
+    );
+  }
   const store = openStore(settings.segments);
   const outcome = await settle(() => withLock(store, request, settings, act));
   closeQuietly(store);
@@ -556,6 +577,7 @@ function defaultSegments(): string[] {
  * the root itself, and any path beyond the bounds are refused.
  */
 function splitAbsolute(path: string): string[] | null {
+  if (process.platform === 'darwin' || process.platform === 'win32') return desktopPath(path);
   if (path.length > MAX_PATH_LENGTH || !path.startsWith('/') || path.includes('\0')) return null;
   const segments = path.split('/').slice(1);
   if (segments.length > MAX_PATH_SEGMENTS) return null;
@@ -794,8 +816,7 @@ function admit(store: number, request: Request, now: number): Admitted {
   const name = `${request.owner}${RECORD_SUFFIX}`;
   const existing = pinRecord(store, name, request.owner);
   if (existing === null) {
-    if (request.operationId !== null) throw new CreateIntentError('MISMATCH');
-    return publishFresh(store, request, now);
+    return publishRecord(store, request.owner, freshRecord(request, now));
   }
   try {
     assertResumable(existing.record, request, now);
@@ -820,8 +841,9 @@ function admit(store: number, request: Request, now: number): Admitted {
 }
 
 /** A new intent: a fresh operation identifier and a fresh key, published before dispatch. */
-function publishFresh(store: number, request: Request, now: number): Admitted {
-  const record: PendingRecord = {
+function freshRecord(request: Request, now: number): PendingRecord {
+  if (request.operationId !== null) throw new CreateIntentError('MISMATCH');
+  return {
     operationId: randomUUID(),
     key: `v1.${now}.${randomUUID()}`,
     expiresAt: new Date(now + REPLAY_WINDOW_MS).toISOString(),
@@ -832,7 +854,6 @@ function publishFresh(store: number, request: Request, now: number): Admitted {
     issuedAtMs: now,
     expiresAtMs: now + REPLAY_WINDOW_MS,
   };
-  return publishRecord(store, request.owner, record);
 }
 
 /** The lease state of an admitted record, pinned by the descriptor it came with. */

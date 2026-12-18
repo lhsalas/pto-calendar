@@ -1,6 +1,6 @@
 # `@pto-calendar/cli`
 
-Terminal client for the PTO Calendar API. Use the private bundle for a
+Terminal client for the PTO Calendar API. Use the native release for a
 per-user installation or build this workspace for development. Reads are
 available by default. See [Writable commands](#writable-commands) for the
 separate local and service controls on `create`, `update` and `delete`.
@@ -12,43 +12,34 @@ mints, broadens or substitutes a token.
 
 ## Install the CLI with an agent
 
-Copy this prompt into a local agent with shell access on Linux. A fresh
-install needs Node.js 26.15.0 or newer, npm 10 or newer, a warmed npm cache,
-the private bundle and a separately trusted `SHA256SUMS`. The bundle includes
-both executables. This prompt sets up the CLI and its optional global skill
-without signing in.
+The [native setup guide](../docs/tools.md) covers Windows, macOS and Linux.
+One verified download includes both tools. Use the prompt once the
+[`tools-v0.1.0` release](https://github.com/lhsalas/pto-calendar/releases/tag/tools-v0.1.0) is available.
 
 ```text
-Install the PTO Calendar 0.1.0 CLI for my user. Never ask for, look up,
-store or print an access token or password. Leave credential stores and
-.env files alone. Do not run auth commands, enable writes or query PTO.
-
-Use only $HOME/.local/share/pto-calendar/agent-slots/0.1.0/node_modules/.bin
-for PTO commands. Reuse that slot only if I identified it as verified.
-Otherwise install into a fresh slot. Never overwrite an install.
-
-Follow "Install in a fresh private slot" in a trusted local copy of
-docs/agent-artifacts.md or read it anonymously at
-https://github.com/lhsalas/pto-calendar/blob/b181b806cbc69dcbdfb0f9ae6424a909fc284b50/docs/agent-artifacts.md#install-in-a-fresh-private-slot-consumer
-Check Linux, Node >=26.15.0, npm >=10, Bash, GNU tar and GNU mv as documented.
-Ask only for missing non-secret paths (guide, private bundle, separately
-trusted SHA256SUMS outside it, warmed npm cache, optional local SKILL.md).
-Verify and install offline. Stop on missing prerequisites or failed checks.
-Never sign in to fetch files or install PTO from a registry.
-
-Check pto --version and pto --help by absolute path. If supported, copy
-cli/skills/pto-calendar-cli/SKILL.md from a trusted local source into
-pto-calendar-cli/ in your user-level skills directory for all projects.
-If unavailable or already present, report it. Do not clone or overwrite.
-Report paths, checks and how to reload. Leave authentication to me.
+Install the PTO Calendar CLI for my user.
+Use the official tools-v0.1.0 release and its instructions at
+https://github.com/lhsalas/pto-calendar/blob/tools-v0.1.0/docs/tools.md
+Stop if unavailable or verification fails. Never request, look up, store
+or display a token. Leave .env files, environment values and credentials
+alone. Do not sign in, enable writes, run auth commands or access PTO data.
+Offer the global CLI skill. Leave MCP registration alone.
+Preserve other settings and custom files. Check pto --version and --help.
+Report the installed paths and reload steps. Leave private login to me.
 ```
+
+Run `pto auth login` yourself in a private terminal after installation.
+Confirm your PTO site and enter the PAT only at the hidden prompt. Both
+tools share the default profile. A trusted host can instead supply
+`PTO_API_ORIGIN` and `PTO_API_TOKEN` together without `--profile`.
 
 ## Global CLI skill
 
 The `pto-calendar-cli` skill teaches the agent to use the installed CLI
 across projects. It lives in the [source repository](https://github.com/lhsalas/pto-calendar)
-at `cli/skills/pto-calendar-cli/SKILL.md`. The private bundle omits this
-file. MCP clients can discover tools directly from the server.
+at `cli/skills/pto-calendar-cli/SKILL.md`. Select `--skill` (Windows `-Skill`) for
+`~/.agents/skills`, or copy `~/.pto-calendar/tools/SKILL.md` to another agent.
+MCP clients discover tools directly from the server.
 
 To copy it yourself, choose the personal skills directory for your agent.
 
@@ -75,30 +66,16 @@ https://pto.example.com as placeholders. Don't run it.”
 
 ## Connect your account privately
 
-Skip this step if the `work` profile is already configured. Once access is
-approved, create a read-only token under **API access** (`/settings/tokens`)
-in your browser. Replace `https://pto.example.com` with your approved HTTPS
-origin and run these commands **yourself in a separate private terminal**
-with `PTO_API_ORIGIN` and `PTO_API_TOKEN` unset.
-Enter the token only at the hidden prompt. Never send it to the agent.
-
-```sh
-pto_bin="$HOME/.local/share/pto-calendar/agent-slots/0.1.0/node_modules/.bin/pto"
-origin='https://pto.example.com'
-"$pto_bin" auth set --profile work --origin "$origin" --storage keyring &&
-  "$pto_bin" auth status --profile work --origin "$origin"
-```
-
-`auth status` contacts the service. Keep the keyring unlocked and use the
-same `work` profile for MCP. If the keyring is unavailable, fix it before
-continuing. See [Auth setup](#auth-setup) for options.
+Create a narrowly scoped token under **API access** in your browser. Use
+`pto auth login`, then `pto auth status` to verify access online. Keep the OS
+store unlocked. For a named profile see [Auth setup](#auth-setup).
 
 ## Requirements and build
 
 The workspace targets the repository Node.js baseline, `>=26.15.0`. The local
 credential layer defaults to the validated keyring backend and never downgrades
 to a file by itself; `--storage file` is an explicit plaintext opt-in.
-Persistent profiles use the supported Linux backends documented in
+Persistent profiles use the native stores documented in
 [`packages/agent-auth`](../packages/agent-auth/README.md).
 
 Build the local workspaces in dependency order:
@@ -114,11 +91,7 @@ Run the local executable as `node cli/bin/pto.mjs <command>`. The examples
 below use `pto` for brevity. Do not publish or redistribute this workspace
 as an npm package.
 
-For versioned use outside this checkout, install only a verified private
-bundle into a fresh per-version slot; see the install guide at
-<https://github.com/lhsalas/pto-calendar/blob/master/docs/agent-artifacts.md>.
-The guide lives in the source repository and is not bundled in the install
-artifacts. Never use `npx <package>@latest` as the setup.
+For end-user installation see [native releases](../docs/tools.md).
 
 ## Commands
 
@@ -126,6 +99,7 @@ artifacts. Never use `npx <package>@latest` as the setup.
 | ----------------- | --------------------------------------------------------- |
 | `pto help`        | Show fixed help; also `pto`, `pto --help` and `pto -h`.   |
 | `pto version`     | Print the package version; also `pto --version`.          |
+| `pto auth login`  | Confirm a site and sign in privately for both clients.    |
 | `pto auth set`    | Store one origin-bound credential in a local profile.     |
 | `pto auth status` | Verify the selected credential with `GET /auth/me`.       |
 | `pto auth remove` | Remove the local credential without revoking it remotely. |
@@ -147,7 +121,7 @@ write values and pagination values are rejected the same way.
 
 Help and version are offline: they read no profile store, environment
 credential, stdin or network, and they accept no setup, read or write flags.
-Only explicit `auth set` asks for a credential; reads never prompt. A write may
+Only `auth login` and `auth set` accept credentials. Reads never prompt. A write may
 print a preview and ask for confirmation, as described below.
 
 ### Auth setup
@@ -169,7 +143,7 @@ accepted in argv and never appears in this README.
   secrets.
 - `--storage keyring` is the default. A locked, missing, ambiguous or
   unavailable keyring fails closed; setup does not fall back to plaintext.
-- `--storage file` is an explicit plaintext opt-in in the owner-only local
+- `--storage file` is a Linux-only plaintext opt-in in the owner-only local
   store. Prefer the keyring. Owner processes and backups may be able to read
   the file.
 - `--allow-loopback-http` is required for plain HTTP. Only the literal hosts
@@ -394,6 +368,10 @@ also fails closed. A verified success clears the pending record only after
 the CLI delivers the result to stdout. A fresh attempt with a definite
 no-write result may also clear it. A broken output stream, ambiguous result,
 or unsuccessful resume does not.
+
+Windows and macOS commit the same pending record to a per-owner SQLite
+database before dispatch. The CLI holds a transaction while the operation
+runs. Closing it without completion preserves the record for recovery.
 
 On Linux the pending state is written through directory descriptors that never
 follow a symbolic link, and it is made durable before anything is dispatched.

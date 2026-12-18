@@ -5,6 +5,9 @@
 The [#246 delivery plan / ADR](agent-access-delivery-plan.md) records the complete
 serial order, prerequisites and approved parallel waves.
 
+**#414** — [Native CLI and MCP distribution](tools.md) precedes #415
+(public MCP container) and #413 (in-app setup once both are published).
+
 **17 December 2026 · #409** — [Manual OCI rollback](deploy.md#application-rollback)
 requires the exact tag and proof of a successful prior deployment. New tags
 keep the current CI checks.

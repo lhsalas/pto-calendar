@@ -12,6 +12,7 @@
  * this module did not already remove.
  */
 
+import { createInterface } from 'node:readline/promises';
 import { createHash } from 'node:crypto';
 
 import {
@@ -41,6 +42,7 @@ import {
 
 import {
   CLI_SCHEMA_VERSION,
+  DEFAULT_PROFILE,
   LIST_TIMEOUT_MS,
   MAX_PAGES,
   MAX_PAGE_SIZE,
@@ -775,7 +777,41 @@ type AuthRemoveCommand = Extract<Operation, { readonly kind: 'auth-remove' }>;
 type ListCommand = Extract<Operation, { readonly kind: 'list' }>;
 type GetCommand = Extract<Operation, { readonly kind: 'get' }>;
 
-async function authSet(run: Run, command: AuthSetCommand): Promise<CliResult> {
+/** Only non-secret questions use cooked input. Close readline before entering raw mode. */
+async function login(run: Run): Promise<CliResult> {
+  const { input, interactive, prompt, signal, env } = run.context;
+  if (!interactive || input.isTTY !== true)
+    throw usageError('Run pto auth login in your private terminal.');
+  if (Object.hasOwn(env, 'PTO_API_TOKEN') || Object.hasOwn(env, 'PTO_API_ORIGIN')) {
+    throw new AgentAuthError('AMBIGUOUS_CREDENTIALS');
+  }
+  assertNotCancelled(signal);
+  const lines = createInterface({ input, terminal: false });
+  let origin: string;
+  try {
+    prompt('PTO site (https://...): ');
+    origin = requireOrigin(await lines.question('', { signal }), false);
+    prompt(`Use ${origin} for the CLI and local MCP server? Type yes to confirm: `);
+    if ((await lines.question('', { signal })) !== 'yes')
+      throw new AgentAuthError('INPUT_CANCELLED');
+  } finally {
+    lines.close();
+  }
+  return authSet(
+    run,
+    {
+      kind: 'auth-set',
+      profile: DEFAULT_PROFILE,
+      origin,
+      storage: 'keyring',
+      tokenStdin: false,
+      allowLoopbackHttp: false,
+    },
+    true,
+  );
+}
+
+async function authSet(run: Run, command: AuthSetCommand, loginAlias = false): Promise<CliResult> {
   const profile = requireProfile(command.profile);
   const allowLoopbackHttp = requireFlag(command.allowLoopbackHttp);
   const origin = requireOrigin(command.origin, allowLoopbackHttp);
@@ -794,11 +830,12 @@ async function authSet(run: Run, command: AuthSetCommand): Promise<CliResult> {
     allowLoopbackHttp,
     storage,
   });
-  return success('auth-set', {
+  const data = {
     profile: stored.profile,
     origin: scrubberForCredential(token)(stored.origin),
     source: stored.source,
-  });
+  };
+  return loginAlias ? success('auth-login', data) : success('auth-set', data);
 }
 
 async function authStatus(run: Run, command: AuthStatusCommand): Promise<CliResult> {
@@ -980,6 +1017,8 @@ export async function executeWithDependencies(
   const run: Run = { dependencies, context, scrub: PLAIN_SCRUB };
   try {
     switch (command.kind) {
+      case 'auth-login':
+        return await login(run);
       case 'auth-set':
         return await authSet(run, command);
       case 'auth-status':

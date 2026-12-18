@@ -10,9 +10,8 @@ This document defines the technical specification for an internal PTO/vacation c
 > write contract (#256) is implemented here: a failed `If-Match` is
 > **412 STALE_WRITE**, a missing precondition is **428 PRECONDITION_REQUIRED**,
 > and business/idempotency conflicts stay **409**. Owning implementation PRs
-> update this specification, OpenAPI and browser callers together. The CLI and
-> the local MCP server are still not distributed, and this documentation alone
-> makes no route or security scheme available.
+> update this specification, OpenAPI and browser callers together. [Native client releases](tools.md)
+> use separate `tools-v*` tags and leave server permissions unchanged.
 
 ## 2. Scope
 The application will support:
@@ -124,11 +123,12 @@ Confirmed architecture:
 - **Shared API client module** (`packages/api-client/`) — the runtime-neutral typed REST client shared by the planned CLI and local MCP adapters: origin binding and credential injection, bounded read retries with real abort/deadline handling, the sanitized error envelope and the paged-read traversal with completeness metadata
 - **Local agent credential module** (`packages/agent-auth/`) — trusted-host
   profile selection, exact origin binding, hidden setup input, and
-  separately redacted local status. Prefer a supported Linux Secret Service
-  store, with owner-only file storage only by explicit opt-in. Resolve
+  separately redacted local status. Use Windows Credential Manager,
+  macOS Keychain or Linux Secret Service. Linux also supports explicit
+  owner-only file storage. Resolve
   without prompting, and treat local removal separately from remote revoke.
   No requests, browser state or CLI/MCP protocol behavior are introduced.
-- **Read-only terminal client** (`cli/`) — the private `pto` executable
+- **Terminal client** (`cli/`) — the `pto` executable
   composes those two packages. Explicit setup handles hidden TTY or stdin;
   status checks the same origin at `/auth/me`. List/get expose bounded reads,
   sanitized output, and an explicit incomplete result. No cookie reuse,

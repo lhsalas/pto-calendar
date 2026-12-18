@@ -203,6 +203,20 @@ describe('the machine envelope', () => {
     });
   });
 
+  it('renders login like local credential setup without a secret', () => {
+    const data = {
+      profile: 'default',
+      origin: 'https://pto.example.com',
+      source: 'keyring' as const,
+    };
+    const result = success('auth-login', data);
+    expect(envelope(renderResult(result, true).stdout)).toMatchObject({
+      command: 'auth-login',
+      data,
+    });
+    expect(renderResult(result, false).stdout).toContain('Source: keyring');
+  });
+
   it('reports a failure in the envelope and keeps the diagnostic on stderr', () => {
     const rendered = renderResult(
       failure('PERMISSION', 'The credential may not read the calendar.', {

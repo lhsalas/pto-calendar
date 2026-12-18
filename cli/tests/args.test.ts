@@ -127,6 +127,17 @@ describe('the strict flag rules', () => {
 });
 
 describe('the auth commands', () => {
+  it('offers login without credential arguments, profile or storage overrides', () => {
+    expect(command(['auth', 'login'])).toEqual({ kind: 'auth-login' });
+    for (const flags of [
+      ['--storage', 'file'],
+      ['--token-stdin'],
+      ['--profile', 'work'],
+      ['extra'],
+    ]) {
+      usage(['auth', 'login', ...flags]);
+    }
+  });
   it('stores a credential with the documented defaults', () => {
     expect(command(['auth', 'set', '--origin', 'https://api.example.com'])).toEqual({
       kind: 'auth-set',

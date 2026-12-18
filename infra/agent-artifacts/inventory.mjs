@@ -17,6 +17,7 @@ export const SOURCE_MEMBERS = Object.freeze({
     'confirmation.ts',
     'contract.ts',
     'create-intent.ts',
+    'desktop-intent.ts',
     'execute-command.ts',
     'execute-write.ts',
     'help.ts',
@@ -46,6 +47,7 @@ export const SOURCE_MEMBERS = Object.freeze({
     'wire.ts',
   ]),
   'packages/agent-auth': Object.freeze([
+    'desktop.ts',
     'errors.ts',
     'index.ts',
     'keyring.ts',
