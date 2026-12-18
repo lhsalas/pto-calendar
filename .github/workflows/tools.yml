@@ -154,7 +154,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
           source="oci:$RUNNER_TEMP/mcp-index:tested"
           test "sha256:$(skopeo inspect --raw "$source" | sha256sum | cut -d' ' -f1)" = "$DIGEST"
           ref="ghcr.io/lhsalas/pto-calendar-mcp:${GITHUB_REF_NAME#tools-v}"
@@ -222,7 +222,7 @@ jobs:
           DIGEST: ${{ needs.image-index.outputs.digest }}
         run: |
           set -euo pipefail
-          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs%2Ftags%2F$GITHUB_REF_NAME" --jq .sha)
           test "$tag_sha" = "$GITHUB_SHA"
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           pin="ghcr.io/lhsalas/pto-calendar-mcp:${GITHUB_REF_NAME#tools-v}@$DIGEST"

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,7 +40,8 @@ test(
     t.after(() => rmSync(dir, { recursive: true, force: true }));
     // The test file lives in a private directory. UID 1000 can differ from the CI user.
     const file = join(dir, 'synthetic');
-    writeFileSync(file, token + '\n', { mode: 0o444 });
+    writeFileSync(file, token + '\n', { mode: 0o600 });
+    chmodSync(file, 0o444); // Do not let a restrictive CI umask affect this synthetic fixture.
     const calls = [];
     const server = createServer((req, res) => {
       const valid =
@@ -58,7 +59,7 @@ test(
     const environment = { ...origin, PTO_API_TOKEN: token };
     const mounted = { ...origin, PTO_API_TOKEN_FILE: secret };
 
-    async function check(settings, { mount, ok = false, profile = false } = {}) {
+    async function check(settings, { mount, ok = false, profile = false, owner = false } = {}) {
       const before = calls.length;
       const writes = settings.PTO_MCP_WRITES === '1';
       const args = [
@@ -69,6 +70,8 @@ test(
         '--network=host',
         '--cap-drop=ALL',
         '--security-opt=no-new-privileges',
+        ...(owner && engine === 'podman' ? ['--userns=keep-id'] : []),
+        ...(owner ? ['--user', process.getuid() + ':' + process.getgid()] : []),
         ...Object.keys(settings).flatMap((name) => ['-e', name]),
         ...(mount
           ? ['-v', file + ':' + secret + ':' + mount + (engine === 'podman' ? ',Z' : '')]
@@ -148,5 +151,19 @@ test(
     await check({ ...environment, ...mounted }, { mount: 'ro' });
     await check(mounted, { mount: 'ro', profile: true });
     await check({ ...mounted, PTO_MCP_WRITES: '1' }, { mount: 'ro', ok: true });
+
+    // The owner's numeric IDs work with a conventional Docker daemon. Rootless
+    // Podman can preserve them explicitly. Docker remapped users need other IDs.
+    const remapped =
+      engine === 'docker' &&
+      /rootless|userns/.test(
+        execFileSync(engine, ['info', '--format', '{{json .SecurityOptions}}'], {
+          encoding: 'utf8',
+        }),
+      );
+    if (!remapped && process.getuid() !== 0) {
+      chmodSync(file, 0o600);
+      await check(mounted, { mount: 'ro', ok: true, owner: true });
+    }
   },
 );

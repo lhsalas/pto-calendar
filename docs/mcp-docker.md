@@ -94,8 +94,13 @@ Forward the origin and mount that regular file directly at
 `PTO_API_TOKEN` out of this container. The server checks the read-only mount
 on each authenticated call and refuses missing, writable or conflicting inputs.
 
-On Linux, use your non-root UID and GID so the container can read your
-owner-only file. The default image runs as the unprivileged `node` user.
+The command below is for a non-root Linux user with a rootful Docker daemon
+and no user namespace remapping. It uses your UID and GID so the container
+can read your owner-only file. The default image runs as the unprivileged
+`node` user. With [rootless Docker](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/)
+the numeric IDs map differently. Use the environment method or arrange
+read access for the mapped non-root account. Keep the host file private.
+
 For an MCP client, put each argument in the array separately and use the
 actual absolute host path and numeric IDs. Clients do not expand shell syntax.
 
