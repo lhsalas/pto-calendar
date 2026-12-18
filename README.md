@@ -212,7 +212,7 @@ Frontend runs on http://localhost:5173, backend on http://localhost:3000. Sign i
 
 ## Running with Docker (all-in-one)
 
-If you only have Docker installed (no Node.js / npm), you can run the entire stack with a single command:
+Start the local stack with Docker or Podman. With Docker alone, use the Compose command in the comment.
 
 ```bash
 npm run app:up          # or: docker compose -f docker-compose.app.yml up --build
@@ -220,7 +220,20 @@ npm run app:up          # or: docker compose -f docker-compose.app.yml up --buil
 
 This builds and starts four containers — Postgres, a one-shot migrate+seed job, the backend, and an nginx-served SPA. Only **localhost port 5173** is exposed; the database and backend live on an internal Docker network. The stack is development-only and refuses the development seed when `NODE_ENV=production`. The seeded users are created automatically; log in at <http://localhost:5173> with any of the [seeded dev users](#seeded-dev-users) below. Stop with Ctrl+C and `npm run app:down` to remove the containers; add `-v` (`npm run app:reset`) to wipe the database volume too.
 
-The standalone host flow (`npm run dev`) and the dev-only Postgres (`npm run db:up`) are unchanged — the new compose file lives at `docker-compose.app.yml` and is purely additive.
+To test CLI or MCP access locally, enable the backend switches for that run.
+Both default to `false`. For read-only access, set only `PAT_AUTH_ENABLED=true`.
+
+```bash
+npm run app:down
+PAT_AUTH_ENABLED=true PAT_WRITES_ENABLED=true npm run app:up
+```
+
+`app:up` already builds the images. If you still see an older page, `app:down`
+removes the old containers and keeps the database volume. Sign in at
+<http://localhost:5173> and open **API access** to create a local token. Use
+`http://localhost:5173` and `--allow-loopback-http` for native clients.
+Keep the token out of Compose. Writes also require the appropriate scopes
+and explicit client opt-in.
 
 > Works on any OS as long as Docker or Podman 5.x+ is installed — see [`docs/podman.md`](docs/podman.md) for the Podman path. The `npm run db:*` / `app:*` scripts auto-detect the engine via a tiny `bin/container.mjs` wrapper; no separate scripts or compose files.
 

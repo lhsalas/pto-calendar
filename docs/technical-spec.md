@@ -506,8 +506,9 @@ In all environments the backend accepts only the strings `true` and `false`
 for `PAT_AUTH_ENABLED` and `PAT_WRITES_ENABLED`. Both default to `false`.
 The OCI deploy step reads them from repository variables, substitutes
 `false` for missing or empty values, and validates both strings before SSH.
-Production Compose exposes them only to the backend. A write needs both
-settings enabled plus the usual scope, role and record checks.
+Both production and local all-in-one Compose expose these settings only to
+the backend. Local runs take their values from the Compose environment.
+A write needs both settings enabled plus the usual scope, role and record checks.
 
 Read scope grants shared calendar metadata; list notes are always null.
 Create scope grants only owner creation. Updates/deletes require the matching

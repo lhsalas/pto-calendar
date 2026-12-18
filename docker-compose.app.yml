@@ -53,6 +53,8 @@ services:
       CORS_ORIGIN: http://localhost:5173
       BCRYPT_ROUNDS: '10'
       LOG_LEVEL: info
+      PAT_AUTH_ENABLED: '${PAT_AUTH_ENABLED:-false}'
+      PAT_WRITES_ENABLED: '${PAT_WRITES_ENABLED:-false}'
       # Every limiter value can be overridden from the operator environment.
       # The defaults stay conservative: the shared address high-water is the
       # emergency cap, and an office behind one address needs a higher

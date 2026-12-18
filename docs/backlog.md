@@ -5,6 +5,9 @@
 The [#246 delivery plan / ADR](agent-access-delivery-plan.md) records the complete
 serial order, prerequisites and approved parallel waves.
 
+**#419** — The [local Compose stack](../README.md#running-with-docker-all-in-one)
+supports opt-in token authentication and writes for CLI and MCP testing.
+
 **#413, #414 and #415** — **API access** offers separate agent prompts for
 the [native CLI and MCP](tools.md) and [Docker MCP](mcp-docker.md).
 Check anonymous downloads and image pulls before changing the release in the prompts.

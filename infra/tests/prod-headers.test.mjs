@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Static checks for the Caddy -> nginx -> backend OCI production topology.
+// Static checks for the OCI production topology and shared Compose settings.
 
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -61,18 +61,23 @@ check('backend uses exact HTTPS CORS origin', /CORS_ORIGIN: \$\{CORS_ORIGIN:\?/.
 check('backend uses secure lax host cookies', /COOKIE_SECURE: 'true'[\s\S]*?COOKIE_SAME_SITE: lax[\s\S]*?COOKIE_DOMAIN: ''/.test(compose));
 check('backend uses the Upstash URL', /RATE_LIMIT_REDIS_URL: \$\{RATE_LIMIT_REDIS_URL:\?/.test(compose));
 check('backend trusts Caddy and nginx', /TRUST_PROXY_HOPS: '2'/.test(compose));
-const backendEnv = compose.match(/^  backend:\n(?: {4}.*\n)*?    environment:\n((?: {6}.*\n)+)/m)?.[1] ?? '';
-const configLines = compose.split('\n').filter((line) => !line.trimStart().startsWith('#'));
-for (const key of ['PAT_AUTH_ENABLED', 'PAT_WRITES_ENABLED']) {
-  const mapping = `      ${key}: '\${${key}:-false}'`;
-  check(`only the backend receives ${key} with a false default`,
-    backendEnv.split('\n').includes(mapping) &&
-    configLines.filter((line) => line.includes(key)).length === 1);
-}
 check('production image bases are digest-pinned',
   /^\s+image: postgres:16-alpine3\.24@sha256:[0-9a-f]{64}$/m.test(compose) &&
   /^FROM nginx:1\.30-alpine-slim@sha256:[0-9a-f]{64} AS runtime$/m.test(frontend) &&
   /caddy:2-alpine@sha256:[0-9a-f]{64}/.test(compose));
+
+console.log('\nCompose personal access tokens:');
+const localCompose = readFileSync(resolve(root, 'docker-compose.app.yml'), 'utf8');
+for (const [stack, config] of [['production', compose], ['local', localCompose]]) {
+  const backendEnv = config.match(/^  backend:\n(?: {4}.*\n)*?    environment:\n((?: {6}.*\n)+)/m)?.[1] ?? '';
+  const configLines = config.split('\n').filter((line) => !line.trimStart().startsWith('#'));
+  for (const key of ['PAT_AUTH_ENABLED', 'PAT_WRITES_ENABLED']) {
+    const mapping = `      ${key}: '\${${key}:-false}'`;
+    check(`only the ${stack} backend receives ${key} with a false default`,
+      backendEnv.split('\n').includes(mapping) &&
+      configLines.filter((line) => line.includes(key)).length === 1);
+  }
+}
 
 const inlineScript = indexHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 if (inlineScript !== undefined) {
@@ -81,7 +86,7 @@ if (inlineScript !== undefined) {
 }
 
 if (failures > 0) {
-  console.error(`\n${failures} production configuration assertion(s) failed`);
+  console.error(`\n${failures} configuration assertion(s) failed`);
   process.exit(1);
 }
-console.log('\nAll production configuration assertions passed.');
+console.log('\nAll configuration assertions passed.');
