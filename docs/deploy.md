@@ -125,7 +125,7 @@ the deployment sunset.
 ### Personal access tokens for CLI and MCP
 
 Use **Settings → Secrets and variables → Actions → Variables** in the repository.
-The maintainer selected both flags for the next production release (#403).
+Production enabled both flags in [v3.0.1](agent-access-rollout.md) (#403, #269).
 These are nonsecret switches. Never put a user's access token in either value.
 
 | Desired access | `PAT_AUTH_ENABLED` | `PAT_WRITES_ENABLED` |
@@ -149,9 +149,44 @@ receives them. The VM's `.env` stays unchanged. A manual container recreation
 without the settings uses the disabled defaults. Keep existing data and tokens
 intact. Never drop tables to disable access.
 
-Verify the two flags without printing the full container configuration.
-Check browser login and an authorized read using the CLI or MCP. Keep production
+After deployment, inspect only the two flags on the running backend. Never
+print the full environment. On the VM, run the following read-only check.
+
+```sh
+docker exec pto-calendar-backend-prod sh -c '
+  printf "PAT_AUTH_ENABLED=%s\nPAT_WRITES_ENABLED=%s\n" "$PAT_AUTH_ENABLED" "$PAT_WRITES_ENABLED"
+'
+```
+
+Check browser login, an authorized read from each enabled client and the
+[rate-limit signals](#81-rate-limit-tuning-and-alerts-253). Keep production
 checks read-only unless the maintainer approves a disposable account for writes.
+
+#### Replace an expiring token
+
+Tokens expire after 90 days by default, with a 365-day maximum. In **API access**,
+create a replacement with the minimum scopes. At the ten-token limit, revoke an
+unused token first. For the shared profile, run `pto auth login` privately and
+verify with `pto auth status`. For managed credentials, replace the value in
+the trusted launcher or the [Docker secret file](mcp-docker.md). Restart the
+affected clients, verify a read and revoke the old token in **API access**.
+Removing a local profile or stopping a container leaves the token valid.
+
+#### Respond to suspected disclosure
+
+1. Revoke the affected token immediately in **API access**. If the extent is
+   unclear, choose **Revoke all tokens** for that account.
+2. Stop affected clients. For a shared profile, use [`pto auth remove`](../cli/README.md#local-removal)
+   on the affected profile. Clear any exposed value from launchers and secret
+   files. Restart clients only with credentials you trust.
+3. Review the affected time window for unexpected access or changes using
+   request IDs and audit events. Keep tokens, cookies and note text out of
+   incident reports.
+4. For a wider incident, disable writes or all token access using the table
+   above and redeploy. Verify browser access and the effective flags. Preserve
+   PTO records and audit history.
+5. Issue a replacement only after containing the exposure. Re-enabling access
+   leaves revoked and expired tokens unusable.
 
 For a replacement VM that will restore an existing OCI backup, skip bootstrap
 so no temporary user is created:

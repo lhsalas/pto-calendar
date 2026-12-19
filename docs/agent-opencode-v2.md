@@ -1,8 +1,9 @@
 # OpenCode V2: read-only PTO access
 
-Read-only slice of [#266](https://github.com/lhsalas/pto-calendar/issues/266).
-**#266 stays OPEN**: a fresh `Reject` (zero dispatch, zero audit row) passed
-in an isolated lab, but full writable approval certification is **deferred**.
+The maintainer accepted [#266](https://github.com/lhsalas/pto-calendar/issues/266).
+This lab record covers the earlier read-only setup and a rejection that
+produced no dispatch or audit row. See [production acceptance](agent-access-rollout.md)
+for the released clients. The permission limitations below still apply.
 No write recipe, no remote/hosted coverage, no Code Mode coverage. Tested
 surface: packed CLI `auth status` + `list`, and native `pto_pto_list` /
 `pto_pto_get`. The packed CLI `get` was not exercised in the native trial.

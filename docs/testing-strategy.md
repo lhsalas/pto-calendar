@@ -152,8 +152,9 @@ against an identity-validated disposable lease with both API rollout modes
 and the existing reset procedure, checking exact row/version/audit effects,
 rollback or no-op on denial, update/delete concurrency and one committed
 create/audit under a lost response and replay; the baseline read probe stays
-intact. These tests do not certify a host permission flow. Actual per-call
-host approve/reject evidence belongs to #266–#268, and production stays closed.
+intact. These tests do not certify a host permission flow. The maintainer
+confirmed functionality in #266–#268. See [#269 production acceptance](agent-access-rollout.md)
+for live checks and the limits of the earlier permission tests.
 
 **Known baseline diagnostic (2026-11-15):** the coordinator reproduced
 `npm run test:coverage -w backend` failure on unchanged master `156cc6f` and the
@@ -1122,5 +1123,5 @@ cookie/PAT/CSRF isolation, atomic audit/overlap/idempotency, complete queries,
 adapter process tests, clean packed installs and actual OpenCode V2/Claude
 Code/VS Code Copilot approve/reject evidence. Preserve #235–#237 browser note
 regressions. Manual permission checks supplement automation; plausible chat output
-or tool annotations are not consent evidence. #269 owns dated staging go/no-go;
-production rollout/mutations still require explicit maintainer approval.
+or tool annotations are not consent evidence. [#269](agent-access-rollout.md)
+records the v3.0.1 decision. Keep write and revocation tests on disposable data.
