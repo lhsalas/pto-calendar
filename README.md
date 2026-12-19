@@ -26,6 +26,10 @@ The [`tools-v0.1.0` release](https://github.com/lhsalas/pto-calendar/releases/ta
 includes both tools in one download. In the app, open **API access → CLI and local MCP setup**
 to copy a prompt for the CLI, MCP, both tools or Docker MCP. Install first, then sign in privately.
 
+Production supports scoped reads and writes as of `v3.0.1`. See the
+[rollout record](docs/agent-access-rollout.md) for supported clients, approval
+requirements and what to do if a token expires or leaks.
+
 ```text
 Install the PTO Calendar CLI and local MCP server for my user.
 First ask me "Do you want read-only access (recommended) or read/write

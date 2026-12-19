@@ -1,6 +1,8 @@
 # Claude Code: read-only PTO access
 
-This is the read-only setup for [#267](https://github.com/lhsalas/pto-calendar/issues/267).
+The maintainer accepted [#267](https://github.com/lhsalas/pto-calendar/issues/267).
+This lab record covers the earlier read-only setup. See [production acceptance](agent-access-rollout.md)
+for the released clients.
 The packed CLI and native Claude Code reads passed against disposable data. No `apply` was
 approved. This guide does not cover hosted inference, hosted MCP, other clients, or production.
 
@@ -168,4 +170,4 @@ note stays out of the model unless the user permits note text in context.
 A preview or a separate transcript is not consent. Before enabling writes, verify that the pending
 dialog shows the record, owner, dates, and change for each `create`, `update`, and `delete`, with
 one-time approval for each and a separate fresh rejection that dispatches nothing. Until then,
-keep Claude Code read-only and leave #267 open.
+keep Claude Code read-only.

@@ -8,14 +8,14 @@ uses an independent `tools-v*` GitHub Release with a shared private login.
 [#415](mcp-docker.md) adds an optional multi-platform MCP image to the same
 release. #413 adds setup prompts to **API access** after release verification.
 
-**17 December 2026 · #403** — The maintainer selected both personal-token
-authentication and scoped writes for the next OCI release. [Repository
-variables](deploy.md#personal-access-tokens-for-cli-and-mcp) control the two
-settings independently. #269 tracks live verification. The
+**18 December 2026 · #269** — [Production acceptance](agent-access-rollout.md)
+confirmed CLI and MCP access on `v3.0.1`. Both personal-token authentication
+and scoped writes are enabled. [Repository variables](deploy.md#personal-access-tokens-for-cli-and-mcp)
+control the two settings independently. The
 [manual rollback procedure](deploy.md#application-rollback) in #409 covers
 previously deployed versions when the release checks on `master` have changed.
 
-> **Proposed next initiative (#246; approved plan recorded 2026-11-15):**
+> **Original delivery plan (#246, 15 November 2026)**
 > [Personal-token CLI + local stdio MCP delivery plan / ADR](agent-access-delivery-plan.md)
 > defines the shared contract and parallel waves. All 11 pre-existing issues
 > #227–#237 must be delivered with green CI before feature implementation.

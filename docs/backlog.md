@@ -1,6 +1,6 @@
 # PTO / Vacation Calendar App Backlog
 
-## Approved next-initiative roadmap (proposal only)
+## CLI and MCP delivery
 
 The [#246 delivery plan / ADR](agent-access-delivery-plan.md) records the complete
 serial order, prerequisites and approved parallel waves.
@@ -17,9 +17,10 @@ Check anonymous downloads and image pulls before changing the release in the pro
 requires the exact tag and proof of a successful prior deployment. New tags
 keep the current CI checks.
 
-**17 December 2026 · #403** — The next OCI release will use GitHub repository
-variables for personal-token authentication and writes. Both settings have
-maintainer approval. #269 tracks the release and live verification.
+**18 December 2026 · #403 and #269** — [Production acceptance](agent-access-rollout.md)
+covered `v3.0.1` with authentication and scoped writes enabled. The maintainer
+confirmed the CLI and MCP in production. Publishing a new Docker MCP image
+requires a separate [tools release](tools.md).
 
 **Owner update (2026-12-16)** — The owner closed #247 and removed it as a
 prerequisite for #269 and #386. [Independent image review](image-risk-acceptance.md)

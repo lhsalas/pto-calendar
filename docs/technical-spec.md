@@ -1319,9 +1319,10 @@ create. Only the explicit exact same credential/payload/key within the
 proven window may resume a lost create. Annotations, IDs and booleans are
 hints only; the host must show the exact proposed change and obtain actual
 per-call approval, omitting denied calls and never recommending
-auto-approve-all. Actual host approval evidence belongs to #266–#268. This
-contract enables no hosted distribution, production access or deployment, and
-keeps the pinned private stdio SDK 1.32.2 through 2025-11-25.
+auto-approve-all. The [production acceptance record](agent-access-rollout.md)
+links the functional sign-offs from #266–#268 and describes the limits of the
+host permission tests. The local stdio server uses SDK
+1.32.2 and supports MCP through 2025-11-25.
 
 ## 15. Suggested Implementation Choices
 

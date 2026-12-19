@@ -1,8 +1,8 @@
 # ADR: Personal-token CLI and local MCP delivery
 
-**Status:** approved delivery plan; **not implemented or released by this document**.
-Tracking: [#246]. Owner decisions: **2026-11-12**; approved parallel execution
-plan recorded **2026-11-15**.
+**Delivered in v3.0.1.** See [#269] and the [production acceptance record](agent-access-rollout.md)
+for the deployed settings, published tools versions and maintainer sign-off. This ADR
+preserves the original [#246] plan of 15 November 2026 and its dated checkpoints.
 
 The [assessment](ai-agent-access-report.html) retains its **2026-11-12** source
 snapshot, `fc6b7d7`. Planning verified master
@@ -154,12 +154,9 @@ are recorded in `docs/deploy.md` §8.1.
 
 ## 3. Shared REST and compatibility contract
 
-Entries below remain **proposed** except #250's session-only token management,
-#251's deliberately scoped current PTO/identity methods and #255's owner
-filter/paged query rows, all documented in
-OpenAPI. The latter remain behind disabled-by-default flags, not enabled
-production bearer access. Existing cookie calendar behavior stays supported;
-client packages, new routes and pilot rollout remain separate gates.
+The table records the planned contracts. See [OpenAPI](openapi.yaml) for the
+implemented routes. The token flags default to disabled and the v3.0.1
+deployment explicitly enabled both. Browser sessions remain supported.
 
 | Contract | Required behavior | Deliverable |
 | --- | --- | --- |
@@ -699,7 +696,7 @@ apply. No threshold reductions, scan bypasses, broad suppressions or unrelated
 upgrades. Independent review checks exact diff/PR file list and acceptance
 evidence; sole merge authority remains with the orchestrator.
 
-**[#269] go/no-go (not deployment permission):**
+**[#269] release criteria** — [Evidence for v3.0.1](agent-access-rollout.md)
 
 - Exercise staging/disposable accounts through **HTTPS -> Caddy -> nginx ->
   Express -> PostgreSQL**, with shared Redis: Authorization forwarding, no-store,
@@ -731,7 +728,7 @@ proposal addendum and affected README/API/testing/deployment docs together.
 The temporary pause applied to older revisions in response to
 [the November findings](https://github.com/lhsalas/pto-calendar/issues/247#issuecomment-7065745045).
 The [current testing strategy](testing-strategy.md) replaces the tag-only
-and PR-only exceptions. Keep deployment disabled pending separate owner approval.
+and PR-only exceptions. The maintainer separately approved the v3.0.1 release.
 
 [#227]: https://github.com/lhsalas/pto-calendar/issues/227
 [#228]: https://github.com/lhsalas/pto-calendar/issues/228
