@@ -23,18 +23,18 @@ the existing Firebase-to-OCI redirect.
 
 The supported Node.js version is **26.15.0**. `.nvmrc` determines the Node
 version in the container base image tag, CI runtime, and `engines.node`
-floor. `backend/Dockerfile` and `frontend/Dockerfile` pin the same Docker
-Official Node 26 Alpine index by digest. Each Node stage installs the signed
-Alpine OpenSSL and BusyBox fixes using
-`infra/runtime-base-images/install-node-alpine-fixes.sh`. Native ARM64 smoke
-tests check the resulting versions. CI audits the application's npm dependencies.
+floor. The app and MCP Dockerfiles pin the same Docker Official Node 26
+Alpine index by digest and use its packages unchanged. The app builds
+without BuildKit bind mounts. Native ARM64 smoke tests compare the installed
+packages with the official image. CI audits the application's npm dependencies.
 [Image review](image-risk-acceptance.md) runs separately from release verification.
 
 Update these pins together for a new Node.js LTS release.
 
 1. `.nvmrc`.
 2. `MINIMUM_SUPPORTED_VERSION` in `infra/tests/node-version.mjs`.
-3. The `FROM` digest in `backend/Dockerfile` and `frontend/Dockerfile`.
+3. The Node `FROM` digest in `backend/Dockerfile`, `frontend/Dockerfile` and
+   `infra/tools/mcp-image/Dockerfile`.
 4. The `engines.node` floor in the root and agent workspace manifests and lockfile.
 5. For an LTS major upgrade, `SUPPORTED_MAJOR`, the `@types/node` versions, and
    the Dependabot rule for the Node types.

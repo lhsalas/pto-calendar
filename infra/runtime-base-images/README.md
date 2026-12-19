@@ -1,8 +1,9 @@
 # PTO Calendar runtime base images (OpenSSL remediation)
 
-The app's Node 26 stages use the Docker Official Alpine index and run
-`install-node-alpine-fixes.sh` during the application build. The standalone
-Node recipe below records the earlier published Node 24 base.
+The app and MCP use the digest-pinned Docker Official Node 26 Alpine image
+with its original packages. The recipes here are manual fallbacks for issues
+that affect the app. The standalone Node recipe below records the earlier
+published Node 24 base.
 
 Build/test source for native-architecture Nginx and Node.js runtime base
 images patched for `CVE-2026-124709`. This directory deliberately performs
@@ -453,8 +454,7 @@ master-only, `workflow_dispatch`-only and `inputs.publish` guards, and its
   (`verify-busybox.sh` with the hand-off enabled)
 
 `busybox-r32` supports `nginx` and `postgres` only; requesting `node` with it
-fails the plan job. The application uses the official Node 26 image and
-installs the signed Alpine updates during the build.
+fails the plan job. The app and MCP use the official Node 26 image directly.
 
 Local hand-off rerun, using the same verified binaries as above:
 

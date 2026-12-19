@@ -414,9 +414,7 @@ jobs:
             actual="$(docker run --rm --network none --entrypoint node "${image}" -p 'process.version')"
             echo "${target} reports Node.js ${actual}"
             node infra/tests/node-runtime-check.mjs --actual "${actual}" --floor "${floor}"
-            docker run --rm --network none --entrypoint apk "${image}" --no-network info -e \
-              libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
-              busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32
+            bash infra/tests/node-packages.sh "${image}"
           done
       - name: Build and start all-in-one compose
         run: |
@@ -434,7 +432,7 @@ jobs:
       - name: Verify production backend image excludes development tooling
         run: |
           docker compose -f docker-compose.app.yml exec -T backend node -e "const fs=require('node:fs'); if (fs.existsSync('/app/backend/src')) process.exit(1); try { require.resolve('vitest'); process.exit(1) } catch {}"
-      - name: Verify the images run the patched Node.js baseline
+      - name: Verify the images run the pinned Node.js version
         run: |
           set -euo pipefail
           floor="$(cat .nvmrc)"

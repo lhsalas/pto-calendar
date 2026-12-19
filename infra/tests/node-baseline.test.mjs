@@ -5,7 +5,7 @@
 // to an older release. They complement the executable runtime
 // assertion in `node-runtime-check.mjs`, which runs against the real image.
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -55,23 +55,24 @@ if (pinnedVersion) {
 const nodeReferencePattern = new RegExp(
   `^node:${pinned.replaceAll('.', '\\.')}-alpine3\\.24@sha256:[0-9a-f]{64}$`,
 );
-const alpinePatchScript = 'infra/runtime-base-images/install-node-alpine-fixes.sh';
-const alpinePatchMount = '/tmp/install-node-alpine-fixes.sh';
-const alpinePatchCommand = `RUN --mount=type=bind,source=${alpinePatchScript},target=${alpinePatchMount} sh ${alpinePatchMount}`;
-check('the signed Alpine package installer exists', existsSync(resolve(root, alpinePatchScript)));
+const mcpDockerfile = 'infra/tools/mcp-image/Dockerfile';
 const expectedNodeStages = {
   'backend/Dockerfile': ['build', 'runtime'],
   'frontend/Dockerfile': ['build'],
+  [mcpDockerfile]: ['runtime'],
 };
 const nodeImages = new Set();
 const nodeTargets = new Set();
 for (const [dockerfile, expected] of Object.entries(expectedNodeStages)) {
   const content = read(dockerfile);
+  // The production builder accepts shell commands but cannot process RUN flags.
+  const instructions = content.replace(/\\\r?\n/g, '');
+  check(`${dockerfile} builds without BuildKit RUN flags`, !/^\s*RUN\s+--/im.test(instructions));
   const stages = content.split(/^[ \t]*(?=FROM\b)/im).filter((part) => /^FROM\b/i.test(part));
   const from = stages.map((block) => {
-    const [header, firstInstruction] = block.split('\n', 2);
+    const [header] = block.split('\n', 1);
     const [, reference, name] = /^FROM\s+(\S+)\s+AS\s+(\S+)$/i.exec(header) ?? [];
-    return { reference, name, firstInstruction };
+    return { reference, name };
   });
   const names = dockerfile.startsWith('frontend/') ? [...expected, 'runtime'] : expected;
   check(
@@ -86,12 +87,9 @@ for (const [dockerfile, expected] of Object.entries(expectedNodeStages)) {
       `${dockerfile}:${stage} pins the official Alpine image at the .nvmrc version (${pinned})`,
       refs.length === 1 && nodeReferencePattern.test(reference),
     );
-    check(
-      `${dockerfile}:${stage} installs the signed Alpine package fixes before other build steps`,
-      stageConfig?.firstInstruction === alpinePatchCommand,
-    );
     nodeImages.add(reference);
-    nodeTargets.add(`${dockerfile.split('/')[0]}:${stage}`);
+    // The client tools workflow builds and exercises MCP on both Linux architectures.
+    if (dockerfile !== mcpDockerfile) nodeTargets.add(`${dockerfile.split('/')[0]}:${stage}`);
   }
 }
 check('all Node stages use the same immutable image', nodeImages.size === 1);
