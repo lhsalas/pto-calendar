@@ -27,7 +27,7 @@
     "format:check": "oxfmt --ignore-path ../.gitignore --check \"**/*.{ts,mjs,js,json,md}\""
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@pto-calendar/agent-auth": "0.1.0",
     "@pto-calendar/api-client": "0.1.0"
   },
