@@ -17,29 +17,29 @@
     "test:e2e": "DATABASE_URL=postgresql://pto:pto@localhost:5432/pto_test?schema=public playwright test"
   },
   "dependencies": {
-    "lucide-react": "^1.90.0",
-    "motion": "^15.0.2",
+    "lucide-react": "^1.94.0",
+    "motion": "^15.0.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7"
+    "react-router-dom": "^7.18.8"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.15",
     "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^5.1.2",
     "eslint-plugin-react-hooks": "7.1.1",
-    "jsdom": "^31.2.0",
-    "msw": "^3.0.10",
+    "jsdom": "^31.3.0",
+    "msw": "^3.0.11",
     "tailwindcss": "^4.0.0",
     "typescript": "~6.0.3",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.0"
   }
 }
